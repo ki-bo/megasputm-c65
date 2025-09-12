@@ -6,13 +6,13 @@ LN = ln6502
 
 CONFIG ?= default
 
-GAME_ID = mm
-DISK1_NAME = mm1.d81
-DISK2_NAME = mm2.d81
-DISK1_HEADER = maniac mansion
-DISK2_HEADER = maniac mansion
-DISK1_INDEX = m1
-DISK2_INDEX = m2
+GAME_ID = zak
+DISK1_NAME = zak1.d81
+DISK2_NAME = zak2.d81
+DISK1_HEADER = zak mckracken
+DISK2_HEADER = zak mckracken
+DISK1_INDEX = z1
+DISK2_INDEX = z2
 
 SAVE_FILES = $(wildcard $(GAME_ID).sav.*)
 

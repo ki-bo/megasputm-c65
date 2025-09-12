@@ -1593,7 +1593,7 @@ void gfx_helpscreen(void)
       print_helpscreen_en();
       break;
   }
-  print_helpscreen_text(72,  23, "1.3-MM", 0x0d);
+  print_helpscreen_text(71,  23, "1.4-ZAK", 0x0d);
 
 
   ASCIIKEY = 0; // ack any keypress still pending
@@ -2036,7 +2036,7 @@ static void print_helpscreen_en(void)
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Mouse     Port 2 - Joystick", color1);
   print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm", color2);
-  print_helpscreen_text(64,  23, "Version", color2);
+  print_helpscreen_text(63,  23, "Version", color2);
 }
 
 static void print_helpscreen_de(void)
@@ -2077,7 +2077,7 @@ static void print_helpscreen_de(void)
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Maus     Port 2 - Joystick", color1);
   print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm", color2);
-  print_helpscreen_text(64,  23, "Version", color2);
+  print_helpscreen_text(63,  23, "Version", color2);
 }
 
 static void print_helpscreen_es(void)

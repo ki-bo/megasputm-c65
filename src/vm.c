@@ -112,8 +112,8 @@ uint8_t last_selected_actor;
 
 uint8_t use_sid_sounds;
 
-static const uint8_t savegame_magic[] = {'M', '6', '5', 'M', 'C', 'M', 'N'};
-static char savegame_file[] = "MM.SAV.0";
+static const uint8_t savegame_magic[] = {'M', '6', '5', 'Z', 'A', 'K', 'M'};
+static char savegame_file[] = "ZAK.SAV.0";
 static const uint8_t verb_keys[] = {
   0x71, 0x77, 0x65, 0x72, 0x74, // q w e r t
   0x61, 0x73, 0x64, 0x66, 0x67, // a s d f g

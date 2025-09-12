@@ -385,10 +385,10 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
       return;
   }
 
-  __auto_type cel_anim           = local_actors.cel_anim[local_id];
-  __auto_type cel_level_cur_cmd  = local_actors.cel_level_cur_cmd[local_id];
-  __auto_type cel_level_cmd_ptr  = local_actors.cel_level_cmd_ptr[local_id];
-  __auto_type cel_level_last_cmd = local_actors.cel_level_last_cmd[local_id];
+  __auto_type cel_anim                 = local_actors.cel_anim[local_id];
+  __auto_type cel_level_cmd_offs       = local_actors.cel_level_cmd_offs[local_id];
+  __auto_type cel_level_first_cmd_offs = local_actors.cel_level_first_cmd_offs[local_id];
+  __auto_type cel_level_num_cmd_offs   = local_actors.cel_level_num_cmd_offs[local_id];
 
   SAVE_DS_AUTO_RESTORE
   map_ds_resource(local_actors.res_slot[local_id]);
@@ -403,28 +403,30 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
   anim_ptr += 2;
   for (int8_t level = 0; level < 16; ++level) {
     if (cel_level_mask & 0x8000) {
-      uint8_t cmd_offset = *anim_ptr++;
+      uint8_t cmd_offset = *anim_ptr;
+      ++anim_ptr;
       //debug_out("  cel level: %d", level);
       //debug_out("    cmd offset: %x", cmd_offset);
       //debug_out("    prev anim: %x", *cel_anim);
       if (cmd_offset == 0xff) {
-        *cel_level_cur_cmd  = 0xff;
-        *cel_level_cmd_ptr  = 0;
-        *cel_level_last_cmd = 0;
+        *cel_level_cmd_offs       = 0xff;
+        *cel_level_first_cmd_offs = 0;
+        *cel_level_num_cmd_offs   = 0;
       }
       else {
-        *cel_level_cur_cmd  = 0;
-        *cel_level_cmd_ptr  = NEAR_U8_PTR(RES_MAPPED + costume_hdr->animation_commands_offset + cmd_offset);
-        *cel_level_last_cmd = *anim_ptr++;
+        *cel_level_cmd_offs       = cmd_offset;
+        *cel_level_first_cmd_offs = cmd_offset;
+        *cel_level_num_cmd_offs   = *anim_ptr;
+        ++anim_ptr;
       }
       *cel_anim = animation;
       //debug_out("    cur %d last %d cmd_ptr %x", *cel_level_cur_cmd, *cel_level_last_cmd, (uint16_t)*cel_level_cmd_ptr);
     }  
     cel_level_mask <<= 1;
     ++cel_anim;
-    ++cel_level_cur_cmd;
-    ++cel_level_cmd_ptr;
-    ++cel_level_last_cmd;
+    ++cel_level_cmd_offs;
+    ++cel_level_first_cmd_offs;
+    ++cel_level_num_cmd_offs;
   }
 
   vm_update_actors();
@@ -435,33 +437,51 @@ void actor_update_animation(uint8_t local_id)
   uint8_t redraw_needed = 0;
 
   map_ds_resource(local_actors.res_slot[local_id]);
-  __auto_type cel_level_cur_cmd  = local_actors.cel_level_cur_cmd[local_id];
-  __auto_type cel_level_last_cmd = local_actors.cel_level_last_cmd[local_id];
+  __auto_type hdr = (struct costume_header *)RES_MAPPED;
+  __auto_type anim_cmds = NEAR_U8_PTR(RES_MAPPED + hdr->animation_commands_offset);
+
+  __auto_type cel_level_cmd_offs       = local_actors.cel_level_cmd_offs[local_id];
+  __auto_type cel_level_first_cmd_offs = local_actors.cel_level_first_cmd_offs[local_id];
+  __auto_type cel_level_num_cmd_offs   = local_actors.cel_level_num_cmd_offs[local_id];
+
   for (uint8_t level = 0; level < 16; ++level) {
-    uint8_t cmd_offset = *cel_level_cur_cmd;
+    uint8_t cmd_offset = *cel_level_cmd_offs;
+
+    if (anim_cmds[cmd_offset] & 0x80) {
+      debug_out("anim sound");
+    }
+
     if (cmd_offset != 0xff) {
+      uint8_t num_cmd_offs    = *cel_level_num_cmd_offs;
+      uint8_t no_loop = num_cmd_offs & 0x80;
+      num_cmd_offs &= 0x7f;
+      uint8_t last_cmd_offset = *cel_level_first_cmd_offs + num_cmd_offs;
       while (1) {
-        uint8_t last_cmd_offset = *cel_level_last_cmd;
-        if (cmd_offset == (last_cmd_offset & 0x7f)) {
-          if (!(last_cmd_offset & 0x80)) {
+        if (cmd_offset == last_cmd_offset) {
+          if (!no_loop) {
             //debug_out("  loop to 0");
-            *cel_level_cur_cmd = 0;
-            if (cmd_offset != 0) {
-              redraw_needed = 1;
-            }
+            *cel_level_cmd_offs = *cel_level_first_cmd_offs;
+            redraw_needed = cmd_offset != *cel_level_cmd_offs;
           }
-          break;
         }
         else {
-          (*cel_level_cur_cmd)++;
+          ++(*cel_level_cmd_offs);
           //debug_out("  advance to next cmd %d", *cel_level_cur_cmd);
           redraw_needed = 1;
-          break;
         }
+        /*uint8_t anim = anim_cmds[*cel_level_cmd_offs];
+        if (anim == 0x7c || anim == 0x78) {
+          if (num_cmd_offs != 0) {
+            cmd_offset = *cel_level_cmd_offs;
+            continue;
+          }
+        }*/
+        break;
       }
     }
-    ++cel_level_cur_cmd;
-    ++cel_level_last_cmd;
+    ++cel_level_cmd_offs;
+    ++cel_level_first_cmd_offs;
+    ++cel_level_num_cmd_offs;
   }
   
   if (redraw_needed) {
@@ -545,8 +565,9 @@ void actor_draw(uint8_t local_id)
 
   map_ds_resource(local_actors.res_slot[local_id]);
   __auto_type hdr = (struct costume_header *)RES_MAPPED;
-  __auto_type cel_level_cmd_ptr = local_actors.cel_level_cmd_ptr[local_id];
-  __auto_type cel_level_cur_cmd = local_actors.cel_level_cur_cmd[local_id];
+  __auto_type anim_cmds = NEAR_U8_PTR(RES_MAPPED + hdr->animation_commands_offset);
+
+  __auto_type cel_level_cmd_offs = local_actors.cel_level_cmd_offs[local_id];
   __auto_type cel_level_table_offset = hdr->level_table_offsets;
 
   // step 1: determine bounding box, relative position and image pointers for all cels
@@ -557,51 +578,50 @@ void actor_draw(uint8_t local_id)
   for (uint8_t level = 0; level < 16; ++level) {
     //debug_out("level %d", level);
     
-    uint8_t cmd_offset = *cel_level_cur_cmd;
+    uint8_t cmd_offset = *cel_level_cmd_offs;
     cel_data[level] = NULL;
 
     if (cmd_offset != 0xff) {
-      uint8_t *cmd_ptr = *cel_level_cmd_ptr;
-      uint8_t cmd = cmd_ptr[cmd_offset];
+      uint8_t cmd = anim_cmds[cmd_offset] & 0x7f;
 
-      if (cmd < 0x79) {
-        __auto_type cel_ptrs_for_cur_level = NEAR_U16_PTR(RES_MAPPED + *cel_level_table_offset);
-        __auto_type cur_cel_data = (struct costume_cel*)(RES_MAPPED + cel_ptrs_for_cur_level[cmd]);
-        cel_data[level] = cur_cel_data;
+      __auto_type cel_ptrs_for_cur_level = NEAR_U16_PTR(RES_MAPPED + *cel_level_table_offset);
 
-        // calculate scene x position in pixels for this actor cel image
-        int16_t cel_x    = pos_x;
-        int16_t dx_level = dx + cur_cel_data->offset_x;
-        if (mirror) {
-          cel_x -= dx_level + cur_cel_data->width - 16;
-        }
-        else {
-          cel_x += dx_level + 8;
-        }
+      uint16_t cel_offs = cel_ptrs_for_cur_level[cmd];
 
-        // calculate scene y position in pixels for this actor cel image
-        int16_t dy_level = dy + cur_cel_data->offset_y;
-        int16_t cel_y    = pos_y + dy_level;
-        
-        // adjust bounding box for all cels
-        //debug_out("min_y %d, cel_y %d, max_y %d", min_y, cel_y, max_y);
-        min_x = min(min_x, cel_x);
-        min_y = min(min_y, cel_y);
-        max_x = max(max_x, cel_x + (int16_t)cur_cel_data->width);
-        max_y = max(max_y, cel_y + (int16_t)cur_cel_data->height);
+      __auto_type cur_cel_data = (struct costume_cel*)(RES_MAPPED + cel_offs);
+      cel_data[level] = cur_cel_data;
 
-        // remember position for this cel level
-        level_pos_x[level] = cel_x;
-        level_pos_y[level] = cel_y;
-
-        // adjust actor global cel offsets (for offsetting subsequent cels)
-        dx += cur_cel_data->move_x;
-        dy -= cur_cel_data->move_y;
+      // calculate scene x position in pixels for this actor cel image
+      int16_t cel_x    = pos_x;
+      int16_t dx_level = dx + cur_cel_data->offset_x;
+      if (mirror) {
+        cel_x -= dx_level + cur_cel_data->width - 16;
+      }
+      else {
+        cel_x += dx_level + 8;
       }
 
+      // calculate scene y position in pixels for this actor cel image
+      int16_t dy_level = dy + cur_cel_data->offset_y;
+      int16_t cel_y    = pos_y + dy_level;
+      
+      // adjust bounding box for all cels
+      //debug_out("min_y %d, cel_y %d, max_y %d", min_y, cel_y, max_y);
+      min_x = min(min_x, cel_x);
+      min_y = min(min_y, cel_y);
+      max_x = max(max_x, cel_x + (int16_t)cur_cel_data->width);
+      max_y = max(max_y, cel_y + (int16_t)cur_cel_data->height);
+
+      // remember position for this cel level
+      level_pos_x[level] = cel_x;
+      level_pos_y[level] = cel_y;
+
+      // adjust actor global cel offsets (for offsetting subsequent cels)
+      dx += cur_cel_data->move_x;
+      dy -= cur_cel_data->move_y;
+
     }
-    ++cel_level_cmd_ptr;
-    ++cel_level_cur_cmd;
+    ++cel_level_cmd_offs;
     ++cel_level_table_offset;
   }
 
@@ -993,13 +1013,13 @@ static void reset_animation(uint8_t local_id)
     return;
   }
 
-  __auto_type cel_anim          = local_actors.cel_anim[local_id];
-  __auto_type cel_level_cur_cmd = local_actors.cel_level_cur_cmd[local_id];
+  __auto_type cel_anim           = local_actors.cel_anim[local_id];
+  __auto_type cel_level_cmd_offs = local_actors.cel_level_cmd_offs[local_id];
   uint8_t dir = actors.dir[global_id];
 
   for (uint8_t i = 0; i < 16; ++i) {
-    cel_anim[i]          = 0xff;
-    cel_level_cur_cmd[i] = 0xff;
+    cel_anim[i]           = 0xff;
+    cel_level_cmd_offs[i] = 0xff;
   }
   actor_start_animation(local_id, ANIM_STANDING   + dir);
   actor_start_animation(local_id, ANIM_HEAD       + dir);

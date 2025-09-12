@@ -51,9 +51,9 @@ typedef struct {
   uint8_t       bounding_box_width[MAX_LOCAL_ACTORS];
   uint8_t       bounding_box_height[MAX_LOCAL_ACTORS];
   uint8_t       cel_anim[MAX_LOCAL_ACTORS][16];
-  uint8_t      *cel_level_cmd_ptr[MAX_LOCAL_ACTORS][16];
-  uint8_t       cel_level_cur_cmd[MAX_LOCAL_ACTORS][16];
-  uint8_t       cel_level_last_cmd[MAX_LOCAL_ACTORS][16];
+  uint8_t       cel_level_cmd_offs[MAX_LOCAL_ACTORS][16];
+  uint8_t       cel_level_first_cmd_offs[MAX_LOCAL_ACTORS][16];
+  uint8_t       cel_level_num_cmd_offs[MAX_LOCAL_ACTORS][16];
   uint8_t       walking[MAX_LOCAL_ACTORS];
   uint8_t       x_accum[MAX_LOCAL_ACTORS];
   uint8_t       y_accum[MAX_LOCAL_ACTORS];

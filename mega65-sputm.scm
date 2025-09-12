@@ -29,61 +29,70 @@
 (define memories
 '(
         ;;;; ***********************
-        ;;;; MEMORY LAYOUT OF BANK 0
+        ;;;; STARTUP AND INIT MEMORY
         ;;;; ***********************
 
-        (block stack  (size #x0100)) 
-        (block cstack (size #x07fa))
-        (block heap   (size #x2000))
-
-        (memory zeropage (address (#x2 . #xff))  (qualifier zpage)
-	        (section (registers (#x2. #x7f)))
-                (section zzpage)
-        )
-    
-        (memory stackpage (address (#x100 . #x1ff)) 
-                (section stack)
-        )
-
-        ; Memory m0-0 for the runtime module
-        ; The runtime code will be moved to 0x200 in startup
-        (memory runtime (address (#x209 . #x1fff))
-                (scatter-to runtime_copy)
-                (section
-                        code
-                        data
-                        switch
-                        cdata
-                )        
-        )
-
+        ; startup memory configuration
         ; memory for boot program (autoboot.c65)
-        ; contains copies of m00 (runtime) and m11 (diskio) and will relocate them to their final memory locations
-        (memory autoboot (address (#x1fff . #x7a7f))
+        ; contains copy of the runtime module and will relocate it to its final memory location
+        (memory autoboot (address (#x1fff . #x5fff)) (type any)
                 (section 
                         (autoboot_load_address #x1fff)
                         (programStart          #x2001) 
                         (startup               #x200e)
                         data_init_table
                         (runtime_copy          #x2200)
-                        (section
+                        (section 
                                 code_init
                                 cdata_init
-                                data_init
+                                data_init      
                                                #x4000)
-                        (diskio_copy           #x6000)
                 )
         )
 
         ; temporary memory for init program (will be discarded when init is done)
         (memory bssram-init (address (#x6000 . #x7fff))
-                (section 
+                (section
                         bss_init
                 )
         )
 
+
+        ;;;; ***********************
+        ;;;; MEMORY LAYOUT OF BANK 0
+        ;;;; ***********************
+
+        (memory zeropage (address (#x2 . #xff))  (qualifier zpage)
+	        (section (registers (#x2. #x7f)))
+                (section zzpage)
+        )
+    
+        (block stack  (size #x0100)) 
+        (memory stackpage (address (#x100 . #x1ff)) 
+                (section stack)
+        )
+
+        ; page aligned memory in lower 32kb space for hyppo filename transfer
+        (memory bss-hyppo-xfer (address (#x200 . #x20a))
+                (section
+                        data_hyppo
+                )
+        )
+
+        ; Memory for the runtime module
+        ; The runtime code will be relocated to here during startup
+        (memory m0-0 (address (#x20b . #x1fff))
+                (scatter-to runtime_copy)
+                (section
+                        code
+                        data
+                        switch
+                        cdata
+                )
+        )
+
         ; memory m0-1 for script module
-        (memory script (address (#x2000 . #x3fff))
+        (memory m0-1 (address (#x2000 . #x3fff))
                 (section
                         code_script
                         cdata_script
@@ -92,21 +101,29 @@
         )
 
         ; memory m0-2 for main program (loaded after init is done)
-        (memory main (address (#x4000 . #x7fff))
+        (memory m0-2 (address (#x4000 . #x7fff))
                 (section
                         code_main
                         data_main
                 )
         )
 
-        ; memory for heap, bss, and soft stack in bank 0
-        (memory bssram-main (address (#x8000 . #xfff9))
+        ; memory for heap and back buffers
+        (block heap   (size #x2000))
+        (memory bss_main_lo (address (#x8000 . #xcedf))
                 (section 
-                        (heap              (#x8000 . #x9fff))
-                        (backbuffer-screen (#xa000 . #xb76f))
-                        (backbuffer-color  (#xb770 . #xcedf))
-                        (zdata             (#xe380 . #xf7ff))
-                        (cstack            (#xf800 . #xfff9))
+                        (heap              #x8000)
+                        (backbuffer_screen #xa000)
+                        (backbuffer_colram #xb770)
+                )
+        )
+
+        ; memory for main program bss data and soft stack
+        (block cstack (size #x06fa))
+        (memory bss_main_hi (address (#xe380 . #xfff9))
+                (section
+                        zdata
+                        cstack
                 )
         )
 
@@ -133,15 +150,15 @@
         ;;;; **** BANKED MEMORY gfx2 ****
 
         ; memory in bank 0 for mapping screenram
-        (memory banked-bss-0 (address (#x2000 . #x37ff)) 
+        (memory banked-bss-0 (address (#x2000 . #x376f)) 
                 (scatter-to bank1_0000)
                 (section
                         bss_screenram
                 )
         )
         ; memory in bank 0 for mapping additional gfx module (gfx2)
-        (memory banked-code-0 (address (#x3800 . #x3fff)) 
-                (scatter-to bank1_1800)
+        (memory banked-code-0 (address (#x3770 . #x3fbf)) 
+                (scatter-to bank1_1770)
                 (section
                         code_gfx2
                         cdata_gfx2
@@ -154,7 +171,7 @@
 
         ; memory in bank 0 for mapping diskio module
         (memory banked-code-1 (address (#x2000 . #x3a7f)) 
-                (scatter-to diskio_copy)
+                (scatter-to bank1_2000)
                 (section
                         code_diskio
                         cdata_diskio
@@ -262,14 +279,16 @@
                 )
         )
 
-        (memory m1-0 (address (#x11800 . #x11fff))
+        (memory m1-0 (address (#x11770 . #x11fff))
                 (section 
-                        (bank1_1800 #x11800)
+                        (bank1_1770 #x11770)
+                        (sprites    #x11fc0)
                 )
         )
 
         (memory m1-1 (address (#x12000 . #x13fff))
-                (section 
+                (section
+                        (bank1_2000 #x12000)
                         (bank1_3a80 #x13a80)
                 )
         )

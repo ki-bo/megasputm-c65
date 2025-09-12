@@ -1114,9 +1114,8 @@ static uint8_t check_disk(uint8_t disk_num)
 {
   if (!diskio_is_real_drive() && current_disk != disk_num && disk_num < MAX_DISKS) {
     // we try to automatically mount the requested disk
-    strcpy((char *)0x0200, "zak1.d81");
-    *(char *)0x0203 = '1' + disk_num;
-    hyppo_mount();
+    disk_image[DISK_ID_POS] = '1' + disk_num;
+    hyppo_mount(disk_image);
   }
 
   load_block(0xff, 40, 0);

@@ -23,3 +23,4 @@
 
 // code_init functions
 void global_init(void);
+void relocate_runtime(void);

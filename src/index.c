@@ -32,3 +32,5 @@ uint16_t index_lang_chks[LANG_COUNT] = {
   [LANG_EN] = 0x8213,
   [LANG_DE] = 0xcfe5 // change this to the correct checksum for ZAK DE
 };
+
+char disk_image[] = "zak0.d81";

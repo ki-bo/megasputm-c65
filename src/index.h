@@ -33,6 +33,8 @@
 #define NUM_SOUNDS 120
 
 #define MAX_DISKS 2
+#define DISK_ID_POS 3
 
 extern char disk_header[29];
 extern uint16_t index_lang_chks[LANG_COUNT];
+extern char disk_image[];

@@ -93,7 +93,7 @@ void actor_init(void)
   * @brief Map a palette from one index to another for the given actor.
   *
   * This function maps a palette entry for the given actor. A new custom palette is created if the
-  * if the actor is not yet using one, as a copy of the default palette for actors. The palette index
+  * actor is not yet using one, as a copy of the default palette for actors. The palette index
   * dest_idx will be overwritten with the default palette entry at src_idx.
   *
   * Actors are using a slightly different palette than the background and object rendering, as index
@@ -331,8 +331,8 @@ void actor_next_step(uint8_t local_id)
   uint8_t actor_id = local_actors.global_id[local_id];
   vm_update_actors();
 
-  if (is_walk_to_done(actor_id, local_id)) {
-    stop_walking(local_id);
+  if (is_walk_to_done(actor_id, local_id)) {  // if actor x/y pos equals walk_to x/y pos
+    stop_walking(local_id); // handles stopping state machine (eg. turning to target dir if needed, which can take multiple frames)
     return;
   }
 
@@ -347,6 +347,8 @@ void actor_next_step(uint8_t local_id)
   }
 
   if (local_actors.walk_dir[local_id] != old_walk_dir) {
+    // If the start_walking calls changed the walk direction, we stop here as the turning shall only begin the following frame.
+    // This behavior was validated with the original interpreter.
     return;
   }
 
@@ -367,6 +369,14 @@ void actor_next_step(uint8_t local_id)
 void actor_start_animation(uint8_t local_id, uint8_t animation)
 {
   switch (animation & 0xfc) {
+    case 0xf4: {
+      // turn actor to new direction while keeping current animation
+      POKE(0xd020, 1);
+      uint8_t actor_id = local_actors.global_id[local_id];
+      uint8_t new_dir = animation & 0x03;
+      actor_stop_and_turn(actor_id, new_dir);
+      return;
+    }
     case 0xf8: {
       uint8_t new_dir = animation & 0x03;
       // keep animation but just change direction
@@ -381,7 +391,12 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
     case 0xfc:
       // stop walk-to animation
       local_actors.target_dir[local_id] = 0xff;   // keep direction as is when stopping
+      // Stop walking will make the actor stop in this cycle already, but will only set
+      // the walking state to WALKING_STATE_STOPPING, as it needs to finish turning the
+      // character to its target direction in following steps. As we want to stop immediately
+      // here, we set the walking state to WALKING_STATE_STOPPED directly.
       stop_walking(local_id);
+      local_actors.walking[local_id] = WALKING_STATE_STOPPED;
       return;
   }
 
@@ -447,9 +462,9 @@ void actor_update_animation(uint8_t local_id)
   for (uint8_t level = 0; level < 16; ++level) {
     uint8_t cmd_offset = *cel_level_cmd_offs;
 
-    if (anim_cmds[cmd_offset] & 0x80) {
+    /*if (anim_cmds[cmd_offset] & 0x80) {
       debug_out("anim sound");
-    }
+    }*/
 
     if (cmd_offset != 0xff) {
       uint8_t num_cmd_offs    = *cel_level_num_cmd_offs;
@@ -704,10 +719,10 @@ void actor_change_direction(uint8_t local_id, uint8_t dir)
 
   __auto_type cel_anim = local_actors.cel_anim[local_id];
   for (uint8_t level = 0; level < 16; ++level) {
-    if (cel_anim[level] != 0xff) {
-      uint8_t cur_anim = cel_anim[level];
+    uint8_t cur_anim = cel_anim[level];
+    if (cur_anim != 0xff) {
       if ((cur_anim & 3) != dir) {
-        uint8_t new_anim = (cel_anim[level] & 0xfc) | dir;
+        uint8_t new_anim = (cur_anim & 0xfc) | dir;
         actor_start_animation(local_id, new_anim);
       }
     }
@@ -1029,9 +1044,11 @@ static void reset_animation(uint8_t local_id)
 /**
   * @brief Update the walk direction of the actor.
   *
-  * This function updates the walk direction of the actor. The function determines the target
-  * direction the actor should face based on the current walk direction and the walk box direction.
-  * The function will update the walk direction of the actor to face the target direction.
+  * This function updates the local actor's walk direction if needed.
+  *
+  * If the actor's current walkbos forces a specific direction, the walk direction is overriden.
+  * If the actor is not currently walking, the walk direction is set to the actor's current direction.
+  * Otherwise the walk direction remains unchanged.
   *
   * @param local_id The local id of the actor.
   */

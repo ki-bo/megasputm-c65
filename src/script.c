@@ -794,6 +794,17 @@ static void proc_slot_table_insert(uint8_t slot)
   ++vm_state.num_active_proc_slots;
 }
 
+/**
+ * @brief Finds a running script matching the given criteria
+ *
+ * Iterates over all running scripts and returns the index of the first script
+ * slot that matches the given criteria.
+ *
+ * @param type_mask Mask to apply to the script type
+ * @param type_match Value to match after applying the mask
+ * @param script_or_object_id Script or object id to match
+ * @return The index of the matching script slot, or 0xff if no match is found
+ */
 static uint8_t find_matching_running_script(uint8_t type_mask, uint8_t type_match, uint16_t script_or_object_id)
 {
   for (uint8_t s = 0; s < NUM_SCRIPT_SLOTS; ++s) {
@@ -1897,7 +1908,7 @@ static void do_sentence(void)
     fatal_error(ERR_UNKNOWN_VERB);
   }
 
-  uint16_t sentence_noun1 = resolve_next_param16();
+  uint16_t sentence_noun1 = resolve_next_param16(); // will be script id in case of a "special verb"
   uint16_t sentence_noun2 = resolve_next_param16();
 
   uint8_t sub_opcode = read_byte();
@@ -1924,6 +1935,15 @@ static void do_sentence(void)
     uint8_t background;
     if (sentence_verb == 0xfd) {
       background = 1;
+    }
+    else if (sentence_verb == 0xfe) {
+      // search for a non-global script (object or inventory) with given id
+      uint8_t mask = PROC_TYPE_GLOBAL;
+      uint8_t slot = find_matching_running_script(mask, 0, sentence_noun1);
+      if (slot != 0xff) {
+        script_stop_slot(slot);
+      }
+      break;
     }
     else {
       background = 0;

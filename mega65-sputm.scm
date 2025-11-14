@@ -170,19 +170,17 @@
         ;;;; **** BANKED MEMORY diskio ****
 
         ; memory in bank 0 for mapping diskio module
-        (memory banked-code-1 (address (#x2000 . #x3a7f)) 
+        (memory banked-code-1 (address (#x2000 . #x3fff)) 
                 (scatter-to bank1_2000)
-                (section
-                        code_diskio
-                        cdata_diskio
-                        data_diskio
+                (placement-group diskio-bits
+                        (section
+                                code_diskio
+                                cdata_diskio
+                                data_diskio
+                        )
                 )
-        )
-        ; memory in bank 0 for mapping diskio bss section
-        (memory banked-bss-1 (address (#x3a80 . #x3fff)) 
-                (scatter-to bank1_3a80)
-                (section
-                        bss_diskio
+                (placement-group diskio-nobits
+                        (section bss_diskio)
                 )
         )
  
@@ -190,19 +188,17 @@
         ;;;; **** BANKED MEMORY gfx ****
 
         ; memory in bank 0 for mapping gfx module
-        (memory banked-code-2 (address (#x2000 . #x38ff)) 
+        (memory banked-code-2 (address (#x2000 . #x3fff)) 
                 (scatter-to bank1_4000)
-                (section
-                        code_gfx
-                        cdata_gfx
-                        data_gfx
+                (placement-group gfx-bits
+                        (section
+                                code_gfx
+                                cdata_gfx
+                                data_gfx
+                        )
                 )
-        )
-        ; memory in bank 0 for mapping gfx bss section
-        (memory banked-bss-2 (address (#x3900 . #x3fff)) 
-                (scatter-to bank1_5900)
-                (section
-                        bss_gfx
+                (placement-group gfx-nobits
+                        (section bss_gfx)
                 )
         )
 
@@ -287,17 +283,11 @@
         )
 
         (memory m1-1 (address (#x12000 . #x13fff))
-                (section
-                        (bank1_2000 #x12000)
-                        (bank1_3a80 #x13a80)
-                )
+                (section bank1_2000)
         )
 
         (memory m1-2 (address (#x14000 . #x15fff))
-                (section 
-                        (bank1_4000 #x14000)
-                        (bank1_5900 #x15900)
-                )
+                (section bank1_4000)
         )
 
         (memory m1-3 (address (#x16000 . #x17fff))

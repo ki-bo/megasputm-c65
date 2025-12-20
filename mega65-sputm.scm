@@ -205,16 +205,14 @@
         ; memory in colram for mapping gfx helpscreen module
         (memory banked-code-3 (address (#x2000 . #x3fff)) 
                 (scatter-to bankc_2000)
-                (section
-                        code_gfx_helpscreen
-                        cdata_gfx_helpscreen
+                (placement-group gfx-helpscreen-bits
+                        (section
+                                code_gfx_helpscreen
+                                cdata_gfx_helpscreen
+                        )
                 )
-        )
-        ; memory in colram for mapping gfx helpscreen bss section
-        (memory banked-bss-3 (address (#x3f00 . #x3fff)) 
-                (scatter-to bankc_3f00)
-                (section
-                        bss_gfx_helpscreen
+                (placement-group gfx-helpscreen-nobits
+                        (section bss_gfx_helpscreen)
                 )
         )
  
@@ -222,37 +220,31 @@
         ;;;; **** BANKED MEMORY sound ****
 
         ; memory in bank 0 for mapping mod sound module
-        (memory banked-code-4 (address (#x2000 . #x3dff)) 
+        (memory banked-code-4 (address (#x2000 . #x3fff)) 
                 (scatter-to bank1_6000_mod)
-                (section
-                        code_sound_mod
-                        cdata_sound_mod
+                (placement-group sound-mod-bits
+                        (section
+                                code_sound_mod
+                                cdata_sound_mod
+                        )
                 )
-        )
-
-        ; memory in bank 0 for mapping mod sound bss section
-        (memory banked-bss-4 (address (#x3e00 . #x3fff)) 
-                (scatter-to bank1_7e00_mod)
-                (section
-                        bss_sound_mod
+                (placement-group sound-mod-nobits
+                        (section bss_sound_mod)
                 )
         )
 
         ; memory in bank 0 for mapping sid sound module
-        (memory banked-code-5 (address (#x2000 . #x3dff)) 
+        (memory banked-code-5 (address (#x2000 . #x3fff)) 
                 (scatter-to bank1_6000_sid)
-                (section
-                        code_sound_sid
-                        data_sound_sid
-                        cdata_sound_sid
+                (placement-group sound-sid-bits
+                        (section
+                                code_sound_sid
+                                data_sound_sid
+                                cdata_sound_sid
+                        )
                 )
-        )
-
-        ; memory in bank 0 for mapping sid sound bss section
-        (memory banked-bss-5 (address (#x3e00 . #x3fff)) 
-                (scatter-to bank1_7e00_sid)
-                (section
-                        bss_sound_sid
+                (placement-group sound-sid-nobits
+                        (section bss_sound_sid)
                 )
         )
 
@@ -291,23 +283,14 @@
         )
 
         (memory m1-3 (address (#x16000 . #x17fff))
-                (section 
-                        (bank1_6000_mod #x16000)
-                        (bank1_7e00_mod #x17e00)
-                )
+                (section bank1_6000_mod)
         )
 
         (memory m1-4 (address (#x16000 . #x17fff))
-                (section 
-                        (bank1_6000_sid #x16000)
-                        (bank1_7e00_sid #x17e00)
-                )
+                (section bank1_6000_sid)
         )
 
         (memory mc-0 (address (#xff82000 . #xff83fff))
-                (section
-                        (bankc_2000 #xff82000)
-                        (bankc_3f00 #xff83f00)
-                )
+                (section bankc_2000)
         )
 ))

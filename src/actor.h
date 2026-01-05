@@ -50,7 +50,7 @@ typedef struct {
   uint8_t       bounding_box_y[MAX_LOCAL_ACTORS];                         // bounding box for actor collision detection (upper left y), in 2-pixel units
   uint8_t       bounding_box_width[MAX_LOCAL_ACTORS];                     // bounding box for actor collision detection (width), in chars (8 pixels)
   uint8_t       bounding_box_height[MAX_LOCAL_ACTORS];                    // bounding box for actor collision detection (height), in 2-pixel units
-  uint8_t       cel_anim[MAX_LOCAL_ACTORS][CEL_LEVELS];                   // current animation for each cel level
+  uint8_t       cel_level_animation[MAX_LOCAL_ACTORS][CEL_LEVELS];        // current animation for each cel level
   uint8_t       cel_level_cmd_offs[MAX_LOCAL_ACTORS][CEL_LEVELS];         // current command offset for each cel level
   uint8_t       cel_level_first_cmd_offs[MAX_LOCAL_ACTORS][CEL_LEVELS];   // first command offset for each cel level
   uint8_t       cel_level_num_cmd_offs[MAX_LOCAL_ACTORS][CEL_LEVELS];     // number of commands for each cel level

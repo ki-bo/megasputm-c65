@@ -32,6 +32,14 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#pragma clang section bss="zzpage"
+
+uint8_t __zpage cel_arrays_cur_actor;
+uint8_t * __attribute__((zpage)) cel_level_animation;
+uint8_t * __attribute__((zpage)) cel_level_cmd_offs;
+uint8_t * __attribute__((zpage)) cel_level_first_cmd_offs;
+uint8_t * __attribute__((zpage)) cel_level_num_cmd_offs;
+
 #pragma clang section data="data_main" rodata="cdata_main" bss="zdata"
 
 actors_t actors;
@@ -60,6 +68,7 @@ static void update_walk_direction(uint8_t local_id);
 static uint8_t turn_to_target_direction(uint8_t local_id);
 static uint8_t turn_to_direction(uint8_t local_id, uint8_t target_dir);
 static void turn(uint8_t local_id);
+static void set_cel_arrays(uint8_t local_id);
 
 //-----------------------------------------------------------------------------------------------
 
@@ -77,6 +86,8 @@ void actor_init(void)
       local_actors.global_id[i] = 0xff;
     }
   }
+
+  cel_arrays_cur_actor = 0xff;
 }
 
 /// @} // actor_init
@@ -400,15 +411,7 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
       return;
   }
 
-  // __auto_type cel_anim                 = local_actors.cel_anim[local_id];
-  // __auto_type cel_level_cmd_offs       = local_actors.cel_level_cmd_offs[local_id];
-  // __auto_type cel_level_first_cmd_offs = local_actors.cel_level_first_cmd_offs[local_id];
-  // __auto_type cel_level_num_cmd_offs   = local_actors.cel_level_num_cmd_offs[local_id];
-  uint8_t actor_offset = local_id * CEL_LEVELS;
-  uint8_t *cel_anim                 = (uint8_t *)local_actors.cel_anim + actor_offset;
-  uint8_t *cel_level_cmd_offs       = (uint8_t *)local_actors.cel_level_cmd_offs + actor_offset;
-  uint8_t *cel_level_first_cmd_offs = (uint8_t *)local_actors.cel_level_first_cmd_offs + actor_offset;
-  uint8_t *cel_level_num_cmd_offs   = (uint8_t *)local_actors.cel_level_num_cmd_offs + actor_offset;
+  set_cel_arrays(local_id);
 
   SAVE_DS_AUTO_RESTORE
   // makes sure we can access the costume resource with MAPPED_COSTUME macro
@@ -427,7 +430,7 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
       ++anim_ptr;
       //debug_out("  cel level: %d", level);
       //debug_out("    cmd offset: %x", cmd_offset);
-      //debug_out("    prev anim: %x", *cel_anim);
+      //debug_out("    prev anim: %x", *cel_level_animation);
       if (cmd_offset == 0xff) {
         cel_level_cmd_offs[level]       = 0xff;
         cel_level_first_cmd_offs[level] = 0;
@@ -439,11 +442,10 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
         cel_level_num_cmd_offs[level]   = *anim_ptr;
         ++anim_ptr;
       }
-      *cel_anim = animation;
+      cel_level_animation[level] = animation;
       //debug_out("    cur %d last %d cmd_ptr %x", *cel_level_cur_cmd, *cel_level_last_cmd, (uint16_t)*cel_level_cmd_ptr);
     }  
     cel_level_mask <<= 1;
-    ++cel_anim;
   }
 
   vm_update_actors();
@@ -454,51 +456,46 @@ void actor_update_animation(uint8_t local_id)
   uint8_t redraw_needed = 0;
 
   map_ds_resource(local_actors.res_slot[local_id]);
-  __auto_type hdr = (struct costume_header *)RES_MAPPED;
-  __auto_type anim_cmds = NEAR_U8_PTR(RES_MAPPED + hdr->animation_commands_offset);
+  __auto_type anim_cmds = NEAR_U8_PTR(RES_MAPPED + MAPPED_COSTUME->animation_commands_offset);
 
-  __auto_type cel_level_cmd_offs       = local_actors.cel_level_cmd_offs[local_id];
-  __auto_type cel_level_first_cmd_offs = local_actors.cel_level_first_cmd_offs[local_id];
-  __auto_type cel_level_num_cmd_offs   = local_actors.cel_level_num_cmd_offs[local_id];
+  set_cel_arrays(local_id);
 
   for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
-    uint8_t cmd_offset = *cel_level_cmd_offs;
+    uint8_t cmd_offset = cel_level_cmd_offs[level];
 
     /*if (anim_cmds[cmd_offset] & 0x80) {
       debug_out("anim sound");
     }*/
 
     if (cmd_offset != 0xff) {
-      uint8_t num_cmd_offs    = *cel_level_num_cmd_offs;
+      uint8_t num_cmd_offs    = cel_level_num_cmd_offs[level];
       uint8_t no_loop = num_cmd_offs & 0x80;
       num_cmd_offs &= 0x7f;
-      uint8_t last_cmd_offset = *cel_level_first_cmd_offs + num_cmd_offs;
+      uint8_t last_cmd_offset = cel_level_first_cmd_offs[level] + num_cmd_offs;
       while (1) {
         if (cmd_offset == last_cmd_offset) {
           if (!no_loop) {
             //debug_out("  loop to 0");
-            *cel_level_cmd_offs = *cel_level_first_cmd_offs;
-            redraw_needed = cmd_offset != *cel_level_cmd_offs;
+            cel_level_cmd_offs[level] = cel_level_first_cmd_offs[level];
+            //redraw_needed = cmd_offset != cel_level_cmd_offs[level];
+            redraw_needed = 1;
           }
         }
         else {
-          ++(*cel_level_cmd_offs);
+          ++cel_level_cmd_offs[level];
           //debug_out("  advance to next cmd %d", *cel_level_cur_cmd);
           redraw_needed = 1;
         }
-        /*uint8_t anim = anim_cmds[*cel_level_cmd_offs];
+        /*uint8_t anim = anim_cmds[cel_level_cmd_offs[level]];
         if (anim == 0x7c || anim == 0x78) {
           if (num_cmd_offs != 0) {
-            cmd_offset = *cel_level_cmd_offs;
+            cmd_offset = cel_level_cmd_offs[level];
             continue;
           }
         }*/
         break;
       }
     }
-    ++cel_level_cmd_offs;
-    ++cel_level_first_cmd_offs;
-    ++cel_level_num_cmd_offs;
   }
   
   if (redraw_needed) {
@@ -581,27 +578,26 @@ void actor_draw(uint8_t local_id)
   int16_t max_y   = 0;
 
   map_ds_resource(local_actors.res_slot[local_id]);
-  __auto_type hdr = (struct costume_header *)RES_MAPPED;
-  __auto_type anim_cmds = NEAR_U8_PTR(RES_MAPPED + hdr->animation_commands_offset);
+  __auto_type anim_cmds = NEAR_U8_PTR(RES_MAPPED + MAPPED_COSTUME->animation_commands_offset);
 
-  __auto_type cel_level_cmd_offs = local_actors.cel_level_cmd_offs[local_id];
-  __auto_type cel_level_table_offset = hdr->level_table_offsets;
+  __auto_type cmd_offsets = local_actors.cel_level_cmd_offs[local_id];
+  __auto_type cel_level_table_offset = MAPPED_COSTUME->level_table_offsets;
 
   // step 1: determine bounding box, relative position and image pointers for all cels
-  uint8_t mirror = actors.dir[global_id] == 0 && !(hdr->disable_mirroring_and_format & 0x80);
+  uint8_t mirror = actors.dir[global_id] == 0 && !(MAPPED_COSTUME->disable_mirroring_and_format & 0x80);
   int16_t dx = -72;
   int16_t dy = -100;
 
   for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
     //debug_out("level %d", level);
     
-    uint8_t cmd_offset = *cel_level_cmd_offs;
+    uint8_t cmd_offset = cmd_offsets[level];
     cel_data[level] = NULL;
 
     if (cmd_offset != 0xff) {
       uint8_t cmd = anim_cmds[cmd_offset] & 0x7f;
 
-      __auto_type cel_ptrs_for_cur_level = NEAR_U16_PTR(RES_MAPPED + *cel_level_table_offset);
+      __auto_type cel_ptrs_for_cur_level = NEAR_U16_PTR(RES_MAPPED + cel_level_table_offset[level]);
 
       uint16_t cel_offs = cel_ptrs_for_cur_level[cmd];
 
@@ -638,8 +634,6 @@ void actor_draw(uint8_t local_id)
       dy -= cur_cel_data->move_y;
 
     }
-    ++cel_level_cmd_offs;
-    ++cel_level_table_offset;
   }
 
   uint8_t width  = max_x - min_x;
@@ -719,9 +713,9 @@ void actor_change_direction(uint8_t local_id, uint8_t dir)
   uint8_t actor_id = local_actors.global_id[local_id];
   actors.dir[actor_id] = dir;
 
-  __auto_type cel_anim = local_actors.cel_anim[local_id];
+  __auto_type cel_level_animation = local_actors.cel_level_animation[local_id];
   for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
-    uint8_t cur_anim = cel_anim[level];
+    uint8_t cur_anim = cel_level_animation[level];
     if (cur_anim != 0xff) {
       if ((cur_anim & 3) != dir) {
         uint8_t new_anim = (cur_anim & 0xfc) | dir;
@@ -1030,13 +1024,12 @@ static void reset_animation(uint8_t local_id)
     return;
   }
 
-  __auto_type cel_anim           = local_actors.cel_anim[local_id];
-  __auto_type cel_level_cmd_offs = local_actors.cel_level_cmd_offs[local_id];
+  set_cel_arrays(local_id);
   uint8_t dir = actors.dir[global_id];
 
   for (uint8_t i = 0; i < CEL_LEVELS; ++i) {
-    cel_anim[i]           = 0xff;
-    cel_level_cmd_offs[i] = 0xff;
+    cel_level_animation[i] = 0xff;
+    cel_level_cmd_offs[i]  = 0xff;
   }
   actor_start_animation(local_id, ANIM_STANDING   + dir);
   actor_start_animation(local_id, ANIM_HEAD       + dir);
@@ -1112,6 +1105,33 @@ static void turn(uint8_t local_id)
   uint8_t actor_id = local_actors.global_id[local_id];
   uint8_t current_dir = actors.dir[actor_id];
   actor_change_direction(local_id, turn_dir[current_dir]);
+}
+
+/**
+ * @brief Updates the cel array pointers in zero page
+ * 
+ * Some pointers in zero page used for cel animation starting and updating
+ * are cached. They need to be updated when switching between local actors.
+ *
+ * The function checks if the current cached actor id matches the provided local id.
+ * If they match, no action is taken. If they don't match, the cached actor id is updated
+ * to the provided local id, and the cel array pointers are updated to point to
+ * the arrays of the provided local id.
+ *
+ * @param local_id The local id of the actor to set the cel arrays for.
+ */
+static void set_cel_arrays(uint8_t local_id)
+{
+  if (cel_arrays_cur_actor == local_id) {
+    return;
+  }
+
+  cel_arrays_cur_actor     = local_id;
+  uint8_t actor_offset     = local_id * CEL_LEVELS;
+  cel_level_animation      = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_animation) + actor_offset);
+  cel_level_cmd_offs       = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_cmd_offs) + actor_offset);
+  cel_level_first_cmd_offs = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_first_cmd_offs) + actor_offset);
+  cel_level_num_cmd_offs   = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_num_cmd_offs) + actor_offset);
 }
 
 /// @} // actor_private

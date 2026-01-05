@@ -127,5 +127,6 @@ void actor_change_direction(uint8_t local_id, uint8_t dir);
 #pragma clang section text="code_main" data="data_main" rodata="cdata_main" bss="zdata"
 static inline uint8_t actor_is_in_current_room(uint8_t actor_id)
 {
-    return actors.local_id[actor_id] != 0xff;
+  // This will return 0 (false) if local_id is 0xff, otherwise non-zero (true)
+  return actors.local_id[actor_id] + 1;
 }

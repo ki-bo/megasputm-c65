@@ -2340,8 +2340,7 @@ static void read_walk_boxes(void)
   walk_boxes = (struct walk_box *)box_ptr;
   //debug_out("Reading %d walk boxes", num_walk_boxes);
   for (uint8_t i = 0; i < num_walk_boxes; ++i) {
-    __auto_type box = (struct walk_box *)box_ptr;
-    box_ptr += sizeof(struct walk_box);
+    //__auto_type box = (struct walk_box *)box_ptr;
     //debug_out("Walk box %d:", i);
     //debug_out("  uy:  %d", box->top_y);
     //debug_out("  ly:  %d", box->bottom_y);
@@ -2351,6 +2350,7 @@ static void read_walk_boxes(void)
     //debug_out("  lrx: %d", box->bottomright_x);
     //debug_out("  mask: %x", box->mask);
     //debug_out("  classes: %x", box->classes);
+    box_ptr += sizeof(struct walk_box);
   }
   walk_box_matrix = box_ptr;
   /*

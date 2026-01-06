@@ -641,8 +641,8 @@ void actor_draw(uint8_t local_id)
 
   local_actors.bounding_box_x[local_id]      = min_x >> 3;
   local_actors.bounding_box_y[local_id]      = min_y >> 1;
-  local_actors.bounding_box_width[local_id]  = (width + 7) >> 3;
-  local_actors.bounding_box_height[local_id] = (max_y - min_y + 1) >> 1;
+  local_actors.bounding_box_width[local_id]  = U8(width + 7) >> 3;         // rounding up to next multiple of 8 pixels
+  local_actors.bounding_box_height[local_id] = U8(height + 1) >> 1; // rounding up to next multiple of 2 pixels
 
   // step 2: allocate an empty canvas for the actor 
   //debug_out("prepare min_x %d, min_y %d, width %d, height %d", min_x, min_y, width, height);

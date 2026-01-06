@@ -135,6 +135,7 @@ struct bam_block {
 };
 
 static uint16_t times_1600[MAX_DISKS + 1];
+static uint8_t times_6[40];
 static uint8_t current_disk;
 static uint8_t enable_prompt_for_disk_change;
 static uint8_t room_list_disk_num;
@@ -174,6 +175,7 @@ static void invalidate_disk_cache(void);
 
 // Private disk I/O functions
 static void wait_for_busy_clear(void);
+static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index);
 static void check_and_prompt_for_disk(uint8_t disk_num);
 static uint8_t check_disk(uint8_t disk_num);
 static void read_directory(uint8_t disk_num);
@@ -224,8 +226,14 @@ void diskio_init(void)
 
   init_dma_lists();
 
-  for (uint8_t i = 0; i <= MAX_DISKS; ++i) {
-    times_1600[i] = i * 1600;
+  uint16_t accu16 = 0;
+  for (uint8_t i = 0; i <= MAX_DISKS; ++i, accu16 += 1600) {
+    times_1600[i] = accu16;
+  }
+
+  uint8_t accu8 = 0;
+  for (uint8_t i = 0; i < sizeof(times_6); ++i, accu8 += 6) {
+    times_6[i] = accu8;
   }
 
   current_disk                            = 0xff;
@@ -1082,6 +1090,29 @@ inline static void wait_for_busy_clear(void)
   while (FDC.statusa & FDC_BUSY_MASK);
 }
 
+/**
+ * @brief Get pointer to bam entry for given index
+ * 
+ * This function is an optimized way to get the pointer to a bam entry, using 
+ * a precomputed table of offsets.
+ *
+ * Code section: code_diskio
+ * Private function
+ *
+ * @param bam Pointer to bam block
+ * @param index Index of the bam entry to get within that block (0-39)
+ *
+ * @return struct bam_entry* Pointer to the bam entry within bam->bam_entries
+ */
+static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index)
+{
+  _Static_assert(sizeof(struct bam_entry) == 6, "get_bam_entry optimisation uses times_6 table, which assumes bam_entry size of 6 bytes");
+  _Static_assert(ARRAY_LEN(times_6) >= ARRAY_LEN(bam->bam_entries), "Insufficient entries in times_6 table");
+  uint8_t *bam_entries_ptr = (uint8_t *)bam->bam_entries;
+  bam_entries_ptr += times_6[index];
+  return (struct bam_entry *)bam_entries_ptr;
+}
+
 static void check_and_prompt_for_disk(uint8_t disk_num)
 {
   // if drive is already spinning with confirmed correct disk, we're done
@@ -1828,9 +1859,9 @@ static uint16_t allocate_sector(uint8_t start_track)
       bam           = (struct bam_block *)0x8000;
       bam_entry_idx = track - 1;
     }
-    bam_entry  = bam->bam_entries;
+    bam_entry  = get_bam_entry(bam, bam_entry_idx);
     //debug_out("bam_e1 %x", (uint16_t)bam_entry);
-    bam_entry += bam_entry_idx;
+    //bam_entry += bam_entry_idx;
     //debug_out("bei %d bam_e2 %x, num free %d", bam_entry_idx, (uint16_t)bam_entry, bam_entry->num_free_blocks);
 
     uint8_t sector = find_free_sector(bam_entry);
@@ -1861,7 +1892,7 @@ static uint8_t find_free_block_on_track(uint8_t track)
     ++bam;
     track -= 40;
   }
-  __auto_type bam_entry = &(bam->bam_entries[track - 1]);
+  __auto_type bam_entry = get_bam_entry(bam, track - 1);
   if (bam_entry->num_free_blocks == 0) {
     // no free blocks on this track
     return 0xff;
@@ -1935,7 +1966,7 @@ static void free_block(uint8_t track, uint8_t block)
     ++bam;
     track -= 40;
   }
-  __auto_type bam_entry = &(bam->bam_entries[track - 1]);
+  __auto_type bam_entry = get_bam_entry(bam, track - 1);
 
   uint8_t block_idx = block / 8;
   uint8_t mask = 1 << (block % 8);

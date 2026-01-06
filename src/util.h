@@ -101,6 +101,8 @@
 
 uint8_t abs8(int8_t x);
 
+#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+
 #ifdef DEBUG
 extern char msg[80];
 #define debug_out(...) sprintf(msg, __VA_ARGS__); \

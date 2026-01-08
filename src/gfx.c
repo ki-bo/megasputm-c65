@@ -251,13 +251,15 @@ void gfx_init()
 
   __auto_type screen_ptr    = FAR_U16_PTR(SCREEN_RAM);
   __auto_type colram_ptr    = FAR_U16_PTR(COLRAM);
-  __auto_type screen_bb_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
-  __auto_type colram_bb_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
-
   for (uint16_t i = 0; i < CHRCOUNT * 25; ++i) {
     *screen_ptr++    = 0x0000;
-    *screen_bb_ptr++ = 0x0000;
     *colram_ptr++    = 0xff00;
+  }
+
+  __auto_type screen_bb_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
+  __auto_type colram_bb_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
+  for (uint16_t i = 0; i < CHRCOUNT * 16; ++i) {
+    *screen_bb_ptr++ = 0x0000;
     *colram_bb_ptr++ = 0xff00;
   }
 
@@ -389,7 +391,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0x00,
     .command    = DMA_CMD_COPY | DMA_CMD_CHAIN,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_SCREEN + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_SCREEN,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(SCREEN_RAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(SCREEN_RAM)
@@ -399,7 +401,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0xff,
     .command    = DMA_CMD_COPY,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_COLRAM + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_COLRAM,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(COLRAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(COLRAM)
@@ -420,7 +422,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0x00,
     .command    = DMA_CMD_COPY | DMA_CMD_CHAIN,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_SCREEN + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_SCREEN,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(SCREEN_RAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(SCREEN_RAM)
@@ -430,7 +432,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0xff,
     .command    = DMA_CMD_COPY,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_COLRAM + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_COLRAM,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(COLRAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(COLRAM)
@@ -1168,8 +1170,8 @@ void gfx_draw_bg(uint8_t lights)
   uint16_t left_char_offset = camera_x - 20;
   screen_pixel_offset_x = left_char_offset * 8;
 
-  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2;
-  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + CHRCOUNT * 2;
+  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
+  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
   uint16_t char_data = BG_BITMAP / 64 + left_char_offset * 16;
 
   for (uint8_t x = 0; x < 41; ++x) {
@@ -1228,7 +1230,7 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
 
   do {
     if (row >= 0 && row < 16) {
-      screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2 + times_chrcount[row] + 1;
+      screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + times_chrcount[row] + 1;
       width = initial_width;
       col = x;
       char_num_col = char_num_row;
@@ -1274,8 +1276,8 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
 void gfx_enable_flashlight(void)
 {
   UNMAP_DS
-  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2 + 41;
-  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + CHRCOUNT * 2 + 41;
+  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + 41;
+  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + 41;
 
   // 1x gotox for flashlight (+ flashlight_width for flashlight chars),
   // 2x gotox + 2x char for flashlight corners
@@ -1463,8 +1465,8 @@ void gfx_finalize_actor_drawing(void)
   UNMAP_DS
   //static uint8_t max_end_of_row = 0;
 
-  __auto_type screen_start_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2;
-  __auto_type colram_start_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + CHRCOUNT * 2;
+  __auto_type screen_start_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
+  __auto_type colram_start_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
   for (uint8_t y = 0; y < 16; ++y) {
     uint8_t end_of_row = num_chars_at_row[y];
     //max_end_of_row = max(max_end_of_row, end_of_row);
@@ -1508,7 +1510,7 @@ void gfx_reset_actor_drawing(void)
 
   // start at the end of the first row of the background image
   uint8_t num_bg_bytes = bg_chars_per_row * 2;
-  uint16_t colram_addr = BACKBUFFER_COLRAM + CHRCOUNT * 4 + num_bg_bytes;
+  uint16_t colram_addr = BACKBUFFER_COLRAM + num_bg_bytes;
   dmalist_reset_rrb.count = (CHRCOUNT * 2) - num_bg_bytes;
   for (uint8_t y = 0; y < 16; ++y) {
     dmalist_reset_rrb.dst_addr = colram_addr;
@@ -1794,8 +1796,8 @@ static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t scr
   
   __auto_type screen_start_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
   
-  uint8_t  start_row = max(char_row, 0);
-  uint16_t offset    = times_chrcount[start_row + 2];
+  uint8_t  start_row = char_row >= 0 ? U8(char_row) : 0;
+  uint16_t offset    = times_chrcount[start_row];
   screen_start_ptr += offset;
 
   __auto_type colram_start_ptr = screen_start_ptr + (BACKBUFFER_COLRAM - BACKBUFFER_SCREEN) / 2;

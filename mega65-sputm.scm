@@ -110,11 +110,11 @@
 
         ; memory for heap and back buffers
         (block heap   (size #x2000))
-        (memory bss_main_lo (address (#x8000 . #xcedf))
+        (memory bss_main_lo (address (#x8000 . #xbddf))
                 (section 
                         (heap              #x8000)
                         (backbuffer_screen #xa000)
-                        (backbuffer_colram #xb770)
+                        (backbuffer_colram #xaf00)
                 )
         )
 
@@ -137,8 +137,8 @@
         ;;;; **** BANKED MEMORY code_main_private ****
 
         ; memory in bank 0 for mapping private vm code
-        (memory main_private (address (#x2ee0 . #x3fff))
-                (scatter-to bank0_cee0)
+        (memory main_private (address (#x2000 . #x3fff))
+                (scatter-to bank0_c000)
                 (section
                         code_main_private
                         cdata_main_private
@@ -253,9 +253,9 @@
         ;;;; ********************************************
 
         ; memory holding code_main_private section (will be mapped to 0x3000 during execution)
-        (memory m0-3 (address (#xcee0 . #xe37f))
+        (memory m0-3 (address (#xc000 . #xe37f))
                 (section
-                        (bank0_cee0 #xcee0)
+                        (bank0_c000 #xc000)
                         (data_sound_mod #xe000)
                         cdata_main
                 )

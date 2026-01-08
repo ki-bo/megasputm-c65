@@ -1730,9 +1730,19 @@ static void read_whole_track(uint8_t track)
 
     if (*cache_block == -1) {
       *NEAR_U8_PTR(0xd689) &= 0x7f; // see floppy buffer, not SD buffer
+      char *buf_ptr = buf;
       for (uint16_t i = 0; i < 512; ++i) {
-        while (FDC.statusa & FDC_EQ_MASK && FDC.statusa & FDC_BUSY_MASK) continue; // wait for DRQ set and EQ cleared
-        buf[i] = FDC.data;
+        // We wait until the next byte is read by the floppy controller into the buffer.
+        // This will make EQ get cleared, as the FDC write pointer is not equal to the CPU
+        // read pointer. We can read bytes as long as EQ is cleared.
+        // However, it also could happen that we got interrupted and the whole sector has
+        // already been read into the buffer. In that case, EQ will be set as well, but never
+        // get cleared anymore. When this happens, the BUSY flag will be cleared once the
+        // sector read is completed. So, we also check for BUSY getting cleared to avoid
+        // getting stuck in the loop.
+        while ((FDC.statusa & (FDC_EQ_MASK | FDC_BUSY_MASK)) == (FDC_EQ_MASK | FDC_BUSY_MASK)) continue; // wait for DRQ set and EQ cleared
+        *buf_ptr = FDC.data;
+        ++buf_ptr;
       }
     }
     else {

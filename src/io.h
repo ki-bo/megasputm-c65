@@ -31,22 +31,16 @@ struct __cpu_vectors {
 };
 
 struct __f011 {
-  uint8_t fdc_control;
-  uint8_t command;
-  union {
-    uint16_t status;
-    struct {
-      uint8_t statusa;
-      uint8_t statusb;
-    };
-  };
-  uint8_t track;
-  uint8_t sector;
-  uint8_t side;
-  uint8_t data;
-  uint8_t clock;
-  uint8_t step;
-  uint8_t pcode;
+  volatile uint8_t fdc_control;
+  volatile uint8_t command;
+           uint16_t status;
+  volatile uint8_t track;
+  volatile uint8_t sector;
+  volatile uint8_t side;
+  volatile uint8_t data;
+  volatile uint8_t clock;
+  volatile uint8_t step;
+  volatile uint8_t pcode;
 };
 
 enum fdc_status_mask_t
@@ -65,21 +59,21 @@ enum fdc_status_mask_t
   /** The floppy controller has generated an interrupt (read only). Note that in- terrupts are not currently implemented on the 45GS27. */
   FDC_IRQ_MASK = 0b10000000,
   /** F011 Head is over track 0 flag (read only) */
-  FDC_TK0_MASK = 0x01,
+  FDC_TK0_MASK = 0x0001,
   /** F011 FDC CRC check failure flag (read only) */
-  FDC_CRC_MASK = 0x08,
+  FDC_CRC_MASK = 0x0008,
   /** F011 FDC Request Not Found (RNF), i.e., a sector read or write operation did not find the requested sector (read only) */
-  FDC_RNF_MASK = 0x10,
+  FDC_RNF_MASK = 0x0010,
   /** F011 FDC CPU and disk pointers to sector buffer are equal, indicating that the sector buffer is either full or empty. (read only) */
-  FDC_EQ_MASK = 0x20,
+  FDC_EQ_MASK = 0x0020,
   /** F011 FDC DRQ flag (one or more bytes of data are ready) (read only) */
-  FDC_DRQ_MASK = 0x40,
+  FDC_DRQ_MASK = 0x0040,
   /** F011 FDC busy flag (command is being executed) (read only) */
-  FDC_BUSY_MASK = 0x80,
+  FDC_BUSY_MASK = 0x0080,
   /** F011 Write Request flag, i.e., the requested sector was found during a write operation (read only) */
-  FDC_WTREQ_MASK = 0x40,
+  FDC_WTREQ_MASK = 0x4000,
   /** F011 Read Request flag, i.e., the requested sector was found during a read operation (read only) */
-  FDC_RDREQ_MASK = 0x80
+  FDC_RDREQ_MASK = 0x8000
 };
 
 enum fdc_command_t
@@ -178,7 +172,7 @@ struct __sid_raw {
 };
 
 #define CPU_VECTORS (*(volatile struct __cpu_vectors *) 0xfffa)
-#define FDC         (*(volatile struct __f011 *)        0xd080)
+#define FDC         (*(         struct __f011 *)        0xd080)
 #define SID1_RAW    (*(volatile struct __sid_raw *)     0xd400)
 #define SID2_RAW    (*(volatile struct __sid_raw *)     0xd420)
 #define SID3_RAW    (*(volatile struct __sid_raw *)     0xd440)

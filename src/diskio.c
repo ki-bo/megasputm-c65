@@ -248,7 +248,7 @@ void diskio_init(void)
   memset(room_block_list, 0, sizeof(room_block_list));
 
   prepare_drive();
-  while (!(FDC.statusa & FDC_TK0_MASK)) {
+  while (!(FDC.status & FDC_TK0_MASK)) {
     // not yet on track 0, so step outwards
     FDC.command = FDC_CMD_STEP_OUT;
     wait_for_busy_clear();
@@ -492,7 +492,7 @@ void diskio_switch_to_real_drive(void)
   FDC.fdc_control |= FDC_MOTOR_MASK | FDC_LED_MASK; // enable LED and motor
   FDC.command = FDC_CMD_SPINUP;
   wait_for_busy_clear();
-  while (!(FDC.statusa & FDC_TK0_MASK)) {
+  while (!(FDC.status & FDC_TK0_MASK)) {
     // not yet on track 0, so step outwards
     FDC.command = FDC_CMD_STEP_OUT;
     wait_for_busy_clear();
@@ -1087,7 +1087,7 @@ void diskio_close_for_writing(const char *filename, uint8_t file_type)
   */
 inline static void wait_for_busy_clear(void)
 {
-  while (FDC.statusa & FDC_BUSY_MASK);
+  while (FDC.status & FDC_BUSY_MASK);
 }
 
 /**
@@ -1614,22 +1614,17 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
         //       disk images are used. So, we dont check for EQ when the sector is read.
         //       Usually, when BUSY is cleared, the status should report DRQ and EQ set.
         //       We just rely on the data being in the buffer once BUSY is cleared.
-        uint8_t statusa;
-        uint8_t statusb;
-        do {
-          statusa = FDC.statusa;
-          statusb = FDC.statusb;
-        } while ((statusb & FDC_RDREQ_MASK) == 0 && (statusa & (FDC_RNF_MASK | FDC_CRC_MASK)) == 0); // wait for sector found (RDREQ) or error (RNF or CRC)
+        while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
         //while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
-        if (!(statusb & FDC_RDREQ_MASK)) { // sector not found (RNF or CRC error)
+        if (!(FDC.status & FDC_RDREQ_MASK)) { // sector not found (RNF or CRC error)
           //debug_out("unable to find track %d, sector %d, side %d\n", track, physical_sector, side);
           disk_error(ERR_SECTOR_NOT_FOUND);
         }
 
         wait_for_busy_clear(); // sector reading to buffer completed when BUSY is cleared
 
-        //if ((status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
-        if (FDC.statusa & (FDC_RNF_MASK | FDC_CRC_MASK)) {
+        //if ((FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
+        if (FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK)) {
           //debug_out("FDC status: %x", FDC.status)
           disk_error(ERR_SECTOR_DATA_CORRUPT);
         }
@@ -1713,20 +1708,16 @@ static void read_whole_track(uint8_t track)
     FDC.command = FDC_CMD_CLR_BUFFER_PTRS;
     FDC.command = FDC_CMD_READ_SECTOR;
 
-    uint8_t statusa, statusb;
-    do {
-      statusa = FDC.statusa;
-      statusb = FDC.statusb;
-    } while ((statusb & FDC_RDREQ_MASK) == 0 && (statusa & (FDC_RNF_MASK | FDC_CRC_MASK)) == 0); // wait for sector found (RDREQ) or error (RNF or CRC)
+    while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
     //while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
-    if (!(statusb & FDC_RDREQ_MASK)) { // sector not found (RNF or CRC error)
+    if (!(FDC.status & FDC_RDREQ_MASK)) { // sector not found (RNF or CRC error)
       //debug_out("unable to find track %d, sector %d, side %d\n", track, physical_sector, side);
       disk_error(ERR_SECTOR_NOT_FOUND);
     }
 
     cache_block = get_cache_ptr(current_disk, current_track, s);
 
-    while (!(FDC.statusa & FDC_DRQ_MASK)) continue; // wait for DRQ set
+    while (!(FDC.status & FDC_DRQ_MASK)) continue; // wait for DRQ set
 
     if (*cache_block == -1) {
       *NEAR_U8_PTR(0xd689) &= 0x7f; // see floppy buffer, not SD buffer
@@ -1740,7 +1731,7 @@ static void read_whole_track(uint8_t track)
         // get cleared anymore. When this happens, the BUSY flag will be cleared once the
         // sector read is completed. So, we also check for BUSY getting cleared to avoid
         // getting stuck in the loop.
-        while ((FDC.statusa & (FDC_EQ_MASK | FDC_BUSY_MASK)) == (FDC_EQ_MASK | FDC_BUSY_MASK)) continue; // wait for DRQ set and EQ cleared
+        while ((FDC.status & (FDC_EQ_MASK | FDC_BUSY_MASK)) == (FDC_EQ_MASK | FDC_BUSY_MASK)) continue; // wait for DRQ set and EQ cleared
         *buf_ptr = FDC.data;
         ++buf_ptr;
       }
@@ -2071,8 +2062,8 @@ static void write_sector_from_fdc_buf(uint8_t track, uint8_t sector)
 
   wait_for_busy_clear(); // sector writing from buffer completed when BUSY is cleared
 
-  //if ((status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
-  if (FDC.statusa & (FDC_RNF_MASK | FDC_CRC_MASK)) {
+  //if ((FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
+  if (FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK)) {
     disk_error(ERR_SECTOR_DATA_CORRUPT);
   }
 

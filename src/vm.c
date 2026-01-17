@@ -258,6 +258,9 @@ void vm_init(void)
   * Graphics update is triggered if at least one script has requested a screen update by setting
   * the screen_update_needed flag.
   *
+  * Defining this as task as it will never return, and __task will skip saving registers on the
+  * stack when entering the function.
+  *
   * Code section: code_main
   */
 __task void vm_mainloop(void)

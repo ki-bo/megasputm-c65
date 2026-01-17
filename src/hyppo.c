@@ -32,12 +32,13 @@ void hyppo_mount(char *filename)
   strncpy(hyppo_xferbuf, filename, sizeof(hyppo_xferbuf) - 1);
   hyppo_xferbuf[sizeof(hyppo_xferbuf) - 1] = '\0'; // Ensure null termination
 
-  __asm(" ldy #.byte1 hyppo_xferbuf\n"
+  __asm(" .extern HTRAP00\n"
+        " ldy #.byte1 hyppo_xferbuf\n"
 		    " lda #0x2e\n"
-		    " sta 0xd640\n"
+		    " sta HTRAP00\n"
 		    " clv\n"
 		    " lda #0x40\n"
-		    " sta 0xd640\n"
+		    " sta HTRAP00\n"
 		    " clv\n"
         :
         :

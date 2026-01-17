@@ -35,17 +35,17 @@
         ; startup memory configuration
         ; memory for boot program (autoboot.c65)
         ; contains copy of the runtime module and will relocate it to its final memory location
-        (memory autoboot (address (#x1fff . #x5fff)) (type any)
+        (memory autoboot (address (#x1fff . #x5fff))
                 (section 
                         (autoboot_load_address #x1fff)
                         (programStart          #x2001) 
                         (startup               #x200e)
                         data_init_table
                         (runtime_copy          #x2200)
-                        (section 
+                        (section
                                 code_init
                                 cdata_init
-                                data_init      
+                                data_init
                                                #x4000)
                 )
         )

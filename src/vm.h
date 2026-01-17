@@ -243,7 +243,7 @@ struct sentence_stack_t {
 extern struct sentence_stack_t sentence_stack;
 
 void vm_init(void);
-__task void vm_mainloop(void);
+void vm_mainloop(void);
 uint8_t vm_get_proc_state(uint8_t slot);
 uint8_t vm_get_active_proc_state_and_flags(void);
 void vm_change_ui_flags(uint8_t flags);

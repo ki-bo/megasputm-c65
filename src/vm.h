@@ -90,6 +90,7 @@ enum {
   VAR_INPUT_EVENT = 32,
   VAR_SELECTED_VERB = 33,
   VAR_CLICKED_NOUN = 35,
+  VAR_REAL_SELECTED_ROOM = 36,
   VAR_DEFAULT_VERB = 38,
   VAR_CURRENT_KEY = 39,
   VAR_OVERRIDE_KEY = 40,
@@ -201,7 +202,10 @@ struct vm
 
   // verb data
   struct verb verbs;
-  
+
+  // mapping of pseudo rooms
+  uint8_t pseudo_room_map[128];
+
   uint8_t             inv_num_objects;
   struct object_code *inv_objects[MAX_INVENTORY];
   uint8_t             reserved1;

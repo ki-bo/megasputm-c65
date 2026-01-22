@@ -381,8 +381,7 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
 {
   switch (animation & 0xfc) {
     case 0xf4: {
-      // turn actor to new direction while keeping current animation
-      POKE(0xd020, 1);
+      // stop and turn actor to new direction
       uint8_t actor_id = local_actors.global_id[local_id];
       uint8_t new_dir = animation & 0x03;
       actor_stop_and_turn(actor_id, new_dir);
@@ -390,8 +389,7 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
     }
     case 0xf8: {
       uint8_t new_dir = animation & 0x03;
-      // keep animation but just change direction
-      //debug_out(" changing direction: state %d cur dir %d new dir %d", local_actors.walking[local_id], local_actors.walk_dir[local_id], new_dir);
+      // keep animation and just change direction (but immediately, no turning)
       if (local_actors.walking[local_id] == WALKING_STATE_FINISHED) {
         local_actors.walking[local_id] = WALKING_STATE_STOPPED;
       }

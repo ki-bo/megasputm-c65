@@ -483,6 +483,7 @@ void sound_process(void)
 #pragma clang section text="code_sound_mod" data="data_sound_mod" rodata="cdata_sound_mod" bss="bss_sound_mod"
 static void play(uint8_t sound_id)
 {
+  return;
   // debug_out("sound play %d", sound_id);
   if (sounds[sound_id].type == SOUND_TYPE_NONE) {
     fatal_error(ERR_UNIMPLEMENTED_SOUND);
@@ -564,6 +565,7 @@ static void stop(uint8_t sound_id)
 
 static void play_music(uint8_t music_id)
 {
+  return;
   // debug_out("music play %d", music_id);
 
   struct music_params *params;

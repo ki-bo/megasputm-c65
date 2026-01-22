@@ -587,6 +587,7 @@ void vm_set_current_room(uint8_t room_no)
   }
 
   vm_write_var(VAR_SELECTED_ROOM, room_no);
+  vm_write_var(VAR_REAL_SELECTED_ROOM, room_no & 0x80 ? vm_state.pseudo_room_map[room_no & 0x7f] : room_no);
   actor_remove_all();
 
   if (room_no == 0) {
@@ -2255,6 +2256,8 @@ static void reset_game_state(void)
     vm_state.proc_wait_timer[i]          = 0;
   }
 
+  memset(vm_state.pseudo_room_map, 0, sizeof(vm_state.pseudo_room_map));
+
   UNMAP_DS
   for (uint8_t i = 0; i < MAX_VERBS; ++i) {
     vm_state.verbs.id[i] = 0xff;
@@ -2565,7 +2568,13 @@ static void verb_delete(uint8_t slot)
 static void freeze_non_active_scripts(void)
 {
   for (uint8_t slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot) {
-    if (slot != active_script_slot && vm_state.proc_state[slot] != PROC_STATE_FREE) {
+    // Mark script slot as frozen (paused during cutscenes) if
+    // - the slot is not executing the currently active script
+    // - the slot has an active script (not a free slot)
+    // - the script in the slot does not have the background flag set
+    if (slot != active_script_slot && 
+        vm_state.proc_state[slot] != PROC_STATE_FREE && 
+        !(vm_state.proc_type[slot] & PROC_TYPE_BACKGROUND)) {
       vm_state.proc_state[slot] |= PROC_FLAGS_FROZEN;
     }
   }

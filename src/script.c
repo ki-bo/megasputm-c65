@@ -97,6 +97,7 @@ static void come_out_door(void);
 static void jump_if_or_if_not_equal_zero(void);
 static void set_owner_of(void);
 static void sleep_for_variable(void);
+static void blank_else_draw_sentence(void);
 static void put_actor_in_room(void);
 static void subtract(void);
 static void wait_for_actor(void);
@@ -121,6 +122,7 @@ static void jump_if_smaller_or_equal(void);
 static void increment_or_decrement(void);
 static void jump_if_not_equal(void);
 static void chain_script(void);
+static void blank_else_psuedo_room(void);
 static void jump_if_object_active_or_not_active(void);
 static void pick_up_object(void);
 static void camera_follows_actor(void);
@@ -180,7 +182,7 @@ static uint8_t backup_break_script;
 /**
   * @brief Initializes the script module.
   * 
-  * Initializes the opcode jump table with the corespinding function
+  * Initializes the opcode jump table with the corresponding function
   * pointers for each opcode.
   *
   * Code section: code_init
@@ -230,6 +232,7 @@ void script_init(void)
   opcode_jump_table[0x28] = &jump_if_or_if_not_equal_zero;
   opcode_jump_table[0x29] = &set_owner_of;
   opcode_jump_table[0x2b] = &sleep_for_variable;
+  opcode_jump_table[0x2c] = &blank_else_draw_sentence;
   opcode_jump_table[0x2d] = &put_actor_in_room;
   opcode_jump_table[0x2e] = &sleep_for_or_wait_for_message;
   opcode_jump_table[0x2f] = &jump_if_or_if_not_locked;
@@ -259,6 +262,7 @@ void script_init(void)
   opcode_jump_table[0x48] = &jump_if_not_equal;
   opcode_jump_table[0x49] = &face_towards;
   opcode_jump_table[0x4a] = &chain_script;
+  opcode_jump_table[0x4c] = &blank_else_psuedo_room;
   opcode_jump_table[0x4d] = &walk_to_actor;
   opcode_jump_table[0x4e] = &put_actor_at_object;
   opcode_jump_table[0x4f] = &jump_if_object_active_or_not_active;
@@ -654,8 +658,8 @@ static uint8_t run_active_slot(void)
   }
   pc = NEAR_U8_PTR(RES_MAPPED) + vm_state.proc_pc[active_script_slot];
   ++proc_exec_count[active_script_slot];
-  // check for PROC_STATE_RUNNING only will also mean we won't continue executing if
-  // PROC_FLAGS_FROZEN is set.
+  // check for PROC_STATE_RUNNING only is sufficient and will also mean we won't continue executing if
+  // flag PROC_FLAGS_FROZEN is set in addition.
   while (vm_get_active_proc_state_and_flags() == PROC_STATE_RUNNING && !(break_script)) {
     opcode = read_byte();
     param_mask = 0x80;
@@ -1120,11 +1124,6 @@ static void draw_object(void)
   uint8_t x = resolve_next_param8();
   uint8_t y = resolve_next_param8();
 
-  if (x != 255 || y != 255) {
-    //debug_scr("draw-object %d at %d, %d", obj_id, x, y);
-    fatal_error(ERR_NOT_IMPLEMENTED);
-  }
-
   //debug_scr("draw-object %d", obj_id);
   vm_state.global_game_objects[obj_id] |= OBJ_STATE;
   uint8_t local_object_id = vm_get_local_object_id(obj_id);
@@ -1315,8 +1314,8 @@ static void resource_cmd(void)
       res_lock(RES_TYPE_SOUND, resource_id, 0);
       break;
     default:
-      //debug_out("unknown sub-opcode %x", sub_opcode);
-      fatal_error(ERR_UNKNOWN_RESOURCE_OPERATION);
+      debug_out("unknown sub-opcode %x", sub_opcode);
+      //fatal_error(ERR_UNKNOWN_RESOURCE_OPERATION);
   }
 }
 
@@ -1386,7 +1385,7 @@ static void do_animation(void)
   //debug_scr("do-animation (actor=)%d (anim=)%d", actor_id, animation_id);
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id != 0xff) {
-    if (animation_id < 0xf8) {
+    if (animation_id < 0xf4) {
       animation_id &= ~0x03;
       animation_id |= actors.dir[actor_id];
     }
@@ -1774,6 +1773,13 @@ static void sleep_for_variable(void)
   vm_set_script_wait_timer(negative_ticks);
 }
 
+static void blank_else_draw_sentence(void)
+{
+  if (opcode & 0x80) {
+    vm_print_sentence();
+  }
+}
+
 /**
   * @brief Opcode 0x2D: put-actor a in-room r
   *
@@ -1903,10 +1909,6 @@ static void do_sentence(void)
     script_stop(SCRIPT_ID_SENTENCE);
     return;
   }
-  else if (sentence_verb == 0xfa) {
-    //debug_scr("  unimplemented sentence verb 0xfa, needed only in Zak?");
-    fatal_error(ERR_UNKNOWN_VERB);
-  }
 
   uint16_t sentence_noun1 = resolve_next_param16(); // will be script id in case of a "special verb"
   uint16_t sentence_noun2 = resolve_next_param16();
@@ -1932,9 +1934,10 @@ static void do_sentence(void)
     // execute a sentence directly
     //debug_msg("  execute a sentence directly");
 
-    uint8_t background;
-    if (sentence_verb == 0xfd) {
+    uint8_t background = 0;
+    if (sentence_verb == 0xfa) {
       background = 1;
+      sentence_verb = 0xfd;
     }
     else if (sentence_verb == 0xfe) {
       // search for a non-global script (object or inventory) with given id
@@ -1945,8 +1948,7 @@ static void do_sentence(void)
       }
       break;
     }
-    else {
-      background = 0;
+    else if (sentence_verb != 0xfd) {
       vm_write_var(VAR_CURRENT_VERB, sentence_verb);
       vm_write_var(VAR_CURRENT_NOUN1, sentence_noun1);
       vm_write_var(VAR_CURRENT_NOUN2, sentence_noun2);
@@ -2268,6 +2270,25 @@ void chain_script(void)
   //script_print_slot_table();
 
   pc = NEAR_U8_PTR(RES_MAPPED) + vm_state.proc_pc[active_script_slot];
+}
+
+/**
+  * @brief Opcode 0x4C: No operation or pseudo-room
+  */
+static void blank_else_psuedo_room(void)
+{
+  if (opcode & 0x80) {
+    // pseudo-room opcode
+    uint8_t real_room_idx = read_byte();
+    uint8_t pseudo_room_idx;
+    debug_out("real room %d", real_room_idx);
+    while ((pseudo_room_idx = read_byte()) != 0) {
+      if (pseudo_room_idx > 0x80) {
+        debug_out("pseudo %d", pseudo_room_idx);
+        vm_state.pseudo_room_map[pseudo_room_idx & 0x7F] = real_room_idx;
+      }
+    }
+  }
 }
 
 /**

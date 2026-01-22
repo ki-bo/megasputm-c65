@@ -34,7 +34,6 @@
 
 //-----------------------------------------------------------------------------------------------
 
-#define ROOM_SID_SOUNDS 54
 #define FDC_BUF FAR_U8_PTR(0xffd6c00)
 #define DISK_CACHE 0x8000000UL
 #define UNBANKED_PTR(ptr) ((void __far *)((uint32_t)(ptr) + 0x10000UL))
@@ -111,10 +110,10 @@ static struct {
   uint8_t script_room[NUM_SCRIPTS];
   uint16_t script_offset[NUM_SCRIPTS];
 
-  uint8_t sound_mod_room[70];
-  uint16_t sound_mod_offset[70];
+  uint8_t sound_mod_room[NUM_SOUNDS];
+  uint16_t sound_mod_offset[NUM_SOUNDS];
 
-  uint16_t sound_sid_offset[70];
+  uint16_t sound_sid_offset[NUM_SOUNDS];
 } lfl_index;
 
 struct bam_entry {
@@ -139,8 +138,8 @@ static uint8_t times_6[40];
 static uint8_t current_disk;
 static uint8_t enable_prompt_for_disk_change;
 static uint8_t room_list_disk_num;
-static uint8_t room_track_list[55];
-static uint8_t room_block_list[55];
+static uint8_t room_track_list[NUM_ROOMS];
+static uint8_t room_block_list[NUM_ROOMS];
 
 static uint8_t current_track;
 static uint8_t last_disk;
@@ -1274,7 +1273,7 @@ static uint8_t read_lfl_file_entry(uint8_t disk_num)
     return i;
   }
   room_number += tmp - 0x30;
-  if (room_number > 54) {
+  if (room_number >= NUM_ROOMS) {
     // room number out of range
     return i;
   }

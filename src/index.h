@@ -21,7 +21,6 @@
 
 #pragma once
 
-#include "vm.h"
 #include <stdint.h>
 
 #define NUM_GAME_OBJECTS 780
@@ -33,6 +32,13 @@
 
 #define MAX_DISKS 2
 #define DISK_ID_POS 3
+
+enum {
+  LANG_EN,
+  LANG_DE,
+  LANG_ES,
+  LANG_COUNT
+};
 
 extern char disk_header[29];
 extern uint16_t index_lang_chks[LANG_COUNT];

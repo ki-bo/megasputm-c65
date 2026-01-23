@@ -228,7 +228,6 @@ void vm_init(void)
   camera_follow_actor_id = 0xff;
   actor_talking = 0xff;
   ui_state = 0;
-  vm_write_var(VAR_CURSOR_STATE, 3);
   vm_state.message_speed = 6;
   prev_verb_highlighted = 0xff;
   prev_inventory_highlighted = 0xff;
@@ -999,6 +998,7 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
   SAVE_CS_AUTO_RESTORE
   MAP_CS_MAIN_PRIV
   clear_all_other_object_states(local_id);
+  MAP_CS_GFX
 
   map_ds_resource(obj_page[local_id]);
   __auto_type obj_hdr = (struct object_code *)NEAR_U8_PTR(RES_MAPPED + obj_offset[local_id]);
@@ -1008,9 +1008,21 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
 
   if (x == 0xff) {
     x = obj_hdr->pos_x;
-  }
-  if (y == 0xff) {
     y = obj_hdr->pos_y_and_parent_state & 0x7f;
+  }
+  else {
+    // if a position is provided, we overwrite the default object position in the room data
+    uint8_t old_pos_x = obj_hdr->pos_x;
+    uint8_t old_pos_y = obj_hdr->pos_y_and_parent_state & 0x7f;
+    uint8_t old_walk_to_y = obj_hdr->walk_to_y_and_preposition & 0x1f;
+
+    obj_hdr->walk_to_x = obj_hdr->walk_to_x + x - old_pos_x;
+    obj_hdr->walk_to_y_and_preposition = (obj_hdr->walk_to_y_and_preposition & 0xe0) | (old_walk_to_y + y - old_pos_y);
+
+    obj_hdr->pos_x = x;
+    obj_hdr->pos_y_and_parent_state = (obj_hdr->walk_to_y_and_preposition & 0x80) | y;
+
+    gfx_update_object_position(local_id, x, y);
   }
 
   int8_t screen_x = (int8_t)x - camera_x + 20;
@@ -1019,7 +1031,6 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
     return;
   }
 
-  MAP_CS_GFX
   UNMAP_DS
   gfx_draw_object(local_id, screen_x, y);
 
@@ -2306,7 +2317,6 @@ static void reset_game_state(void)
   prev_inventory_highlighted = 0xff;
 
   ui_state = UI_FLAGS_ENABLE_CURSOR | UI_FLAGS_ENABLE_INVENTORY | UI_FLAGS_ENABLE_SENTENCE | UI_FLAGS_ENABLE_VERBS;
-  vm_write_var(VAR_CURSOR_STATE, 3);
 }
 
 /**

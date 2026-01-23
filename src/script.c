@@ -122,7 +122,7 @@ static void jump_if_smaller_or_equal(void);
 static void increment_or_decrement(void);
 static void jump_if_not_equal(void);
 static void chain_script(void);
-static void blank_else_psuedo_room(void);
+static void wait_for_sentence_else_psuedo_room(void);
 static void jump_if_object_active_or_not_active(void);
 static void pick_up_object(void);
 static void camera_follows_actor(void);
@@ -262,7 +262,7 @@ void script_init(void)
   opcode_jump_table[0x48] = &jump_if_not_equal;
   opcode_jump_table[0x49] = &face_towards;
   opcode_jump_table[0x4a] = &chain_script;
-  opcode_jump_table[0x4c] = &blank_else_psuedo_room;
+  opcode_jump_table[0x4c] = &wait_for_sentence_else_psuedo_room;
   opcode_jump_table[0x4d] = &walk_to_actor;
   opcode_jump_table[0x4e] = &put_actor_at_object;
   opcode_jump_table[0x4f] = &jump_if_object_active_or_not_active;
@@ -2273,18 +2273,25 @@ void chain_script(void)
 }
 
 /**
-  * @brief Opcode 0x4C: No operation or pseudo-room
+  * @brief Opcode 0x4C: wait-for-sentence or pseudo-room
   */
-static void blank_else_psuedo_room(void)
+static void wait_for_sentence_else_psuedo_room(void)
 {
-  if (opcode & 0x80) {
+  if (!(opcode & 0x80)) {
+    // wait-for-sentence opcode
+    if (sentence_stack.num_entries == 0 && !vm_is_script_running(SCRIPT_ID_SENTENCE)) {
+      return;
+    }
+
+    --pc;
+    break_script = 1;
+  }
+  else {
     // pseudo-room opcode
     uint8_t real_room_idx = read_byte();
     uint8_t pseudo_room_idx;
-    debug_out("real room %d", real_room_idx);
     while ((pseudo_room_idx = read_byte()) != 0) {
       if (pseudo_room_idx > 0x80) {
-        debug_out("pseudo %d", pseudo_room_idx);
         vm_state.pseudo_room_map[pseudo_room_idx & 0x7F] = real_room_idx;
       }
     }

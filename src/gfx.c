@@ -1255,6 +1255,12 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
   while (--height);
 }
 
+void gfx_update_object_position(uint8_t local_id, uint8_t x, uint8_t y)
+{
+  obj_x[local_id] = x;
+  obj_y[local_id] = y;
+}
+
 /**
   * @brief Enables the flashlight rendering mode.
   *

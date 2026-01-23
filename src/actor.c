@@ -474,9 +474,11 @@ void actor_update_animation(uint8_t local_id)
         if (cmd_offset == last_cmd_offset) {
           if (!no_loop) {
             //debug_out("  loop to 0");
-            cel_level_cmd_offs[level] = cel_level_first_cmd_offs[level];
-            //redraw_needed = cmd_offset != cel_level_cmd_offs[level];
-            redraw_needed = 1;
+            uint8_t first_cmd_offset = cel_level_first_cmd_offs[level];
+            cel_level_cmd_offs[level] = first_cmd_offset;
+            if (cmd_offset != first_cmd_offset) {
+              redraw_needed = 1;
+            }
           }
         }
         else {

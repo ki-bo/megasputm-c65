@@ -54,6 +54,7 @@ void gfx_clear_dialog(void);
 void gfx_print_dialog(uint8_t color, const char *text, uint8_t num_chars);
 void gfx_draw_bg(uint8_t lights);
 void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y);
+void gfx_update_object_position(uint8_t local_id, uint8_t x, uint8_t y);
 void gfx_enable_flashlight(void);
 void gfx_disable_flashlight(void);
 void gfx_flashlight_irq_update(uint8_t enable);

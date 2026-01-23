@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include "index.h"
 #include "util.h"
 #include <stdint.h>
 
@@ -30,13 +31,6 @@
 #define MAX_INVENTORY        80
 #define CMD_STACK_SIZE        6
 #define WATCHDOG_TIMEOUT     30
-
-enum {
-  LANG_EN,
-  LANG_DE,
-  LANG_ES,
-  LANG_COUNT
-};
 
 enum {
   // bits 0-2 reserved for process state
@@ -174,7 +168,7 @@ struct object_code {
 
 struct vm
 {
-  uint8_t global_game_objects[780];
+  uint8_t global_game_objects[NUM_GAME_OBJECTS];
   uint8_t variables_lo[256];
   uint8_t variables_hi[256];
 

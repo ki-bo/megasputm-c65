@@ -90,6 +90,7 @@ static void do_sentence(void);
 static void assign_variable(void);
 static void assign_bit_variable(void);
 static void start_sound(void);
+static void jump_if_not_class_of(void);
 static void walk_to(void);
 static void savegame_operation(void);
 static void actor_y(void);
@@ -138,6 +139,7 @@ static void script_running(void);
 static void preposition(void);
 static void no_operation(void);
 static void lights(void);
+static void actor_costume(void);
 static void current_room(void);
 static void jump_if_greater_or_equal(void);
 static void verb(void);
@@ -220,6 +222,7 @@ void script_init(void)
   opcode_jump_table[0x1a] = &assign_variable;
   opcode_jump_table[0x1b] = &assign_bit_variable;
   opcode_jump_table[0x1c] = &start_sound;
+  opcode_jump_table[0x1d] = &jump_if_not_class_of;
   opcode_jump_table[0x1e] = &walk_to;
   opcode_jump_table[0x20] = &stop_or_break;
   opcode_jump_table[0x21] = &put_actor;
@@ -278,6 +281,7 @@ void script_init(void)
   opcode_jump_table[0x59] = &do_sentence;
   opcode_jump_table[0x5a] = &add;
   opcode_jump_table[0x5b] = &assign_bit_variable;
+  opcode_jump_table[0x5d] = &jump_if_not_class_of;
   opcode_jump_table[0x5e] = &walk_to;
   opcode_jump_table[0x60] = &cursor;
   opcode_jump_table[0x61] = &put_actor;
@@ -293,6 +297,7 @@ void script_init(void)
   opcode_jump_table[0x6e] = &no_operation;
   opcode_jump_table[0x6f] = &jump_if_or_if_not_locked;
   opcode_jump_table[0x70] = &lights;
+  opcode_jump_table[0x71] = &actor_costume;
   opcode_jump_table[0x72] = &current_room;
   opcode_jump_table[0x74] = &proximity;
   opcode_jump_table[0x75] = &get_object_at_position;
@@ -1591,6 +1596,17 @@ static void start_sound(void)
   }
 }
 
+static void jump_if_not_class_of(void)
+{
+  uint16_t obj_id = resolve_next_param16();
+  uint8_t class = resolve_next_param8() << 4; // classes are stored in upper four bit, so need to shift
+  int16_t offset = read_word();
+
+  if (!(vm_state.global_game_objects[obj_id] & class)) {
+    pc += offset;
+  }
+}
+
 static void walk_to(void)
 {
   uint8_t actor_id = resolve_next_param8();
@@ -2594,6 +2610,13 @@ static void lights(void)
     vm_update_flashlight();
     //debug_out("flashlight %d %d", x, y);
   }
+}
+
+static void actor_costume(void)
+{
+  uint8_t var_idx = read_byte();
+  uint8_t actor_id = resolve_next_param8();
+  vm_write_var(var_idx, actors.costume[actor_id]);
 }
 
 /**

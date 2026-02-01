@@ -1211,7 +1211,7 @@ static void face_towards(void)
 static void assign_variable_indirect(void)
 {
   uint8_t var_idx = read_byte();
-  var_idx = vm_read_var8(var_idx); // resulting variable is indirect
+  var_idx = vm_state.variables_lo[var_idx]; // direct read, avoid any automatic indirection that might happen with vm_read_var8
   uint16_t value = resolve_next_param16();
   vm_write_var(var_idx, value);
 }

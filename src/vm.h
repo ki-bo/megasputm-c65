@@ -285,13 +285,18 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk);
 
 static inline uint16_t vm_read_var(uint8_t var)
 {
-  volatile uint16_t value;
-  value = make16(vm_state.variables_lo[var], vm_state.variables_hi[var]);
+  if (var >= 14 && var <= 16) { // vars 14-16 are special and do automatic indirection
+    var = vm_state.variables_lo[var];
+  }
+  uint16_t value = make16(vm_state.variables_lo[var], vm_state.variables_hi[var]);
   return value;
 }
 
 static inline uint8_t vm_read_var8(uint8_t var)
 {
+  if (var >= 14 && var <= 16) { // vars 14-16 are special and do automatic indirection
+    var = vm_state.variables_lo[var];
+  }
   return vm_state.variables_lo[var];
 }
 

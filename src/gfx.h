@@ -49,12 +49,11 @@ void gfx_set_palette(uint8_t palette, uint8_t col_idx, uint8_t r, uint8_t g, uin
 void gfx_clear_bg_image(void);
 void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width);
 void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width);
-void gfx_set_object_image(uint8_t __huge *src, uint8_t x, uint8_t y, uint8_t width, uint8_t height);
+void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height);
 void gfx_clear_dialog(void);
 void gfx_print_dialog(uint8_t color, const char *text, uint8_t num_chars);
 void gfx_draw_bg(uint8_t lights);
-void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y);
-void gfx_update_object_position(uint8_t local_id, uint8_t x, uint8_t y);
+void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x);
 void gfx_enable_flashlight(void);
 void gfx_disable_flashlight(void);
 void gfx_flashlight_irq_update(uint8_t enable);

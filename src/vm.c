@@ -1021,8 +1021,6 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
 
     obj_hdr->pos_x = x;
     obj_hdr->pos_y_and_parent_state = (obj_hdr->walk_to_y_and_preposition & 0x80) | y;
-
-    gfx_update_object_position(local_id, x, y);
   }
 
   int8_t screen_x = (int8_t)x - camera_x + 20;
@@ -1032,7 +1030,7 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
   }
 
   UNMAP_DS
-  gfx_draw_object(local_id, screen_x, y);
+  gfx_draw_object(local_id, x, y, screen_x);
 
   vm_update_actors();
 }
@@ -1564,11 +1562,10 @@ static void read_objects(void)
     map_ds_resource(cur_obj_page);
     __auto_type obj_hdr = (struct object_code *)NEAR_U8_PTR(RES_MAPPED + cur_obj_offset);
     obj_id[i] = obj_hdr->id;
+    debug_out("obj %u is local %u", obj_id[i], i);
 
     // read object image
     gfx_set_object_image(room_ptr + cur_image_offset, 
-                         obj_hdr->pos_x, 
-                         obj_hdr->pos_y_and_parent_state & 0x7f, 
                          obj_hdr->width, 
                          obj_hdr->height_and_actor_dir >> 3);
 
@@ -1609,14 +1606,15 @@ static void redraw_screen(void)
         continue;
       }
     }
-    int8_t screen_x = obj_hdr->pos_x - camera_x + 20;
+    uint8_t x = obj_hdr->pos_x;
+    int8_t screen_x = x - camera_x + 20;
     if (screen_x >= 40 || screen_x + obj_hdr->width <= 0) {
       continue;
     }
     int8_t screen_y = obj_hdr->pos_y_and_parent_state & 0x7f;
     UNMAP_DS
 
-    gfx_draw_object(i, screen_x, screen_y);
+    gfx_draw_object(i, x, screen_y, screen_x);
   }
 }
 
@@ -1818,7 +1816,7 @@ static void update_script_timers(uint8_t elapsed_jiffies)
 
 static const char *get_object_name(uint16_t global_object_id)
 {
-  if (global_object_id <= NUM_ACTORS) {
+  if (global_object_id <= VAR_NUMBER_OF_ACTORS) {
     return actors.name[global_object_id];
   }
 

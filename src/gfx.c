@@ -32,6 +32,7 @@
 #include "resource.h"
 #include "sound_mod.h"
 #include "sound_sid.h"
+#include "util.h"
 #include "vm.h"
 #include <string.h>
 #include <stdint.h>
@@ -40,6 +41,7 @@
 
 #define GFX_HEIGHT 128
 #define CHRCOUNT 120
+#define MAX_DRAW_OBJECTS 32
 #define SCREEN_RAM_SENTENCE (SCREEN_RAM + CHRCOUNT * 2 * 18)
 #define SCREEN_RAM_VERBS (SCREEN_RAM + CHRCOUNT * 2 * 19)
 #define SCREEN_RAM_INVENTORY (SCREEN_RAM + CHRCOUNT * 2 * 22)
@@ -147,14 +149,17 @@ __attribute__((aligned(16))) static uint8_t *sprite_pointers[8];
 static uint8_t color_strip[GFX_HEIGHT];
 static uint8_t __huge *next_char_data;
 static uint8_t __huge *char_data_start_actors;
+static uint8_t num_objects_drawn;
+static uint8_t obj_draw_list[MAX_DRAW_OBJECTS];
+static int8_t obj_draw_list_next[MAX_DRAW_OBJECTS];
+static int8_t obj_draw_list_first;
+static int8_t obj_draw_list_last;
+static uint8_t obj_x[MAX_DRAW_OBJECTS];
+static uint8_t obj_y[MAX_DRAW_OBJECTS];
 static uint16_t obj_first_char[MAX_OBJECTS];
-static uint8_t obj_x[MAX_OBJECTS];
-static uint8_t obj_y[MAX_OBJECTS];
 static uint8_t obj_width[MAX_OBJECTS];
 static uint8_t obj_height[MAX_OBJECTS];
 static uint8_t __huge *obj_mask_data[MAX_OBJECTS];
-static uint8_t obj_draw_list[MAX_OBJECTS];
-static uint8_t num_objects_drawn;
 static uint8_t next_obj_slot = 0;
 static uint8_t flashlight_irq_update;
 static uint8_t bg_chars_per_row;
@@ -1087,15 +1092,14 @@ void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width)
   *
   * Code section: code_gfx
   */
-void gfx_set_object_image(uint8_t __huge *src, uint8_t x, uint8_t y, uint8_t width, uint8_t height)
+void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
 {
   obj_first_char[next_obj_slot] = (uint32_t)next_char_data / 64;
-  obj_x[next_obj_slot]          = x;
-  obj_y[next_obj_slot]          = y;
   obj_width[next_obj_slot]      = width;
   obj_height[next_obj_slot]     = height;
 
   obj_mask_data[next_obj_slot] = decode_rle_bitmap(src, width * 8, height * 8);
+  //debug_out(" image %lX mask %lX", (uint32_t)src, (uint32_t)obj_mask_data[next_obj_slot]);
 
   ++next_obj_slot;
   char_data_start_actors = next_char_data;
@@ -1212,7 +1216,7 @@ void gfx_draw_bg(uint8_t lights)
   *
   * Code section: code_gfx
   */
-void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
+void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
 {
   //debug_out("Obj %d at %d, %d", local_id, x, y);
   uint16_t *screen_ptr;
@@ -1226,13 +1230,78 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
   int8_t   col;
   uint8_t  first;
 
-  obj_draw_list[num_objects_drawn++] = local_id;
+  //debug_out("draw obj %u at %u, %u", local_id, x, y);
+
+  int8_t list_pos = obj_draw_list_first;
+  
+  if (num_objects_drawn > 0) {
+    // reuse draw list entry if duplicate exists (ie. objects with same position and size)
+    int8_t prev_list_pos = -1;
+    int8_t next_list_pos = obj_draw_list_next[list_pos];
+
+    do {
+      uint8_t id_compare = obj_draw_list[list_pos];
+      if (obj_x[list_pos] == x &&
+          obj_y[list_pos] == y &&
+          obj_width[id_compare] == width &&
+          obj_height[id_compare] == height) {
+        if (list_pos != obj_draw_list_last) {
+          if (list_pos == obj_draw_list_first) {
+            obj_draw_list_first = next_list_pos;
+          }
+          else {
+            obj_draw_list_next[prev_list_pos] = next_list_pos;
+          }
+          // put our node at end of list
+          obj_draw_list_next[obj_draw_list_last] = list_pos; // adapt current last node's next pointer
+          obj_draw_list_last = list_pos; // remember we are now the new last node in the list
+          obj_draw_list_next[list_pos] = -1; // set our new last node's next pointer to -1
+        }
+
+        obj_draw_list[list_pos] = local_id;
+        break;
+      }
+
+      prev_list_pos = list_pos;
+      list_pos = obj_draw_list_next[list_pos];
+      next_list_pos = (list_pos >= 0) ? obj_draw_list_next[list_pos] : -1;
+    }
+    while (list_pos >= 0);
+  }
+
+  if (list_pos < 0) {
+    // no existing node found to be reused, put a new one in the list
+    if (num_objects_drawn == MAX_DRAW_OBJECTS) {
+      fatal_error(ERR_MAX_OBJECTS_DRAWN)
+    }
+    obj_draw_list[num_objects_drawn] = local_id;
+    obj_x[num_objects_drawn] = x;
+    obj_y[num_objects_drawn] = y;
+    if (num_objects_drawn) {
+      obj_draw_list_next[obj_draw_list_last] = num_objects_drawn;
+    }
+    else {
+      obj_draw_list_first = 0;
+    }
+    obj_draw_list_next[num_objects_drawn] = -1;
+    obj_draw_list_last = num_objects_drawn;
+    ++num_objects_drawn;
+  }
+
+  // print out list:
+  /*list_pos = obj_draw_list_first;
+  debug_out("list (size %u):", num_objects_drawn)
+  while (list_pos >= 0) {
+    uint8_t id = obj_draw_list[list_pos];
+    debug_out(" [%u]: li %u, x %u, y %u, w %u, h %u", list_pos, obj_draw_list[list_pos], obj_x[list_pos], obj_y[list_pos], obj_width[id], obj_height[id]);
+    list_pos = obj_draw_list_next[list_pos];
+  }*/
 
   do {
     if (row >= 0 && row < 16) {
       screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + times_chrcount[row] + 1;
       width = initial_width;
-      col = x;
+      col = screen_x;
       char_num_col = char_num_row;
       first = 1;
       do {
@@ -1253,12 +1322,6 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
     ++char_num_row;
   }
   while (--height);
-}
-
-void gfx_update_object_position(uint8_t local_id, uint8_t x, uint8_t y)
-{
-  obj_x[local_id] = x;
-  obj_y[local_id] = y;
 }
 
 /**
@@ -1685,6 +1748,7 @@ void reset_objects(void)
 {
   next_obj_slot = 0;
   num_objects_drawn = 0;
+  obj_draw_list_first = -1;
 }
 
 /**
@@ -1909,21 +1973,22 @@ static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_l
     }
   }
 
-  for (uint8_t local_obj_id = 0; local_obj_id < num_objects_drawn; ++local_obj_id) {
-    decode_object_mask_column(obj_draw_list[local_obj_id], col, y_start_save, num_lines, idx_dst_start);
+  for (int8_t id = obj_draw_list_first; id >= 0; id = obj_draw_list_next[id]) {
+    decode_object_mask_column(id, col, y_start_save, num_lines, idx_dst_start);
   }
 }
 
-static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst)
+static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst)
 {
-  uint16_t obj_x1 = obj_x[local_id];
+  uint8_t local_id = obj_draw_list[draw_list_id];
+  uint16_t obj_x1 = obj_x[draw_list_id];
   uint8_t  obj_x2 = obj_x1 + obj_width[local_id];
 
   if (obj_x1 > col || obj_x2 <= col) {
     return;
   }
 
-  uint8_t obj_y1     = obj_y[local_id] * 8;
+  uint8_t obj_y1     = obj_y[draw_list_id] * 8;
   uint8_t obj_y2     = obj_y1 + obj_height[local_id] * 8;
   uint8_t iterations = 1;
   uint8_t cur_mask;
@@ -1940,6 +2005,7 @@ static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_s
   }
   
   __auto_type src = map_ds_ptr(obj_mask_data[local_id]);
+  //debug_out("obj mask %u at %lX (%X)", local_id, (uint32_t)obj_mask_data[local_id], (uint16_t)src);
 
   while (obj_x1 <= col) {
     for (uint8_t y = obj_y1; y < obj_y2; ++y) {

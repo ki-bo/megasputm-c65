@@ -24,7 +24,7 @@
 #include "vm.h"
 #include <stdint.h>
 
-#define NUM_ACTORS         25
+#define NUM_ACTORS         13
 #define MAX_LOCAL_ACTORS    6
 #define ACTOR_NAME_LEN     16
 #define CEL_LEVELS         16

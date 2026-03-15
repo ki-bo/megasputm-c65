@@ -726,6 +726,15 @@ void actor_change_direction(uint8_t local_id, uint8_t dir)
   }
 }
 
+uint8_t actor_get_walkbox(uint8_t actor_id)
+{
+  uint8_t local_id = actors.local_id[actor_id];
+  if (local_id != 0xff) {
+    return local_actors.cur_box[local_id];
+  }
+  return 0xff;
+}
+
 /// @} // actor_public
 
 //-----------------------------------------------------------------------------------------------

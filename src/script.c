@@ -144,6 +144,7 @@ static void actor_costume(void);
 static void current_room(void);
 static void jump_if_greater_or_equal(void);
 static void verb(void);
+static void actor_box(void);
 static void sound_running(void);
 static void say_line_selected_actor(void);
 static void unimplemented_opcode(void);
@@ -308,6 +309,7 @@ void script_init(void)
   opcode_jump_table[0x78] = &jump_if_greater_or_equal;
   opcode_jump_table[0x79] = &do_sentence;
   opcode_jump_table[0x7a] = &verb;
+  opcode_jump_table[0x7b] = &actor_box;
   opcode_jump_table[0x7c] = &sound_running;
   opcode_jump_table[0x7d] = &actor_elevation;
   opcode_jump_table[0x7e] = &walk_to;
@@ -2705,6 +2707,13 @@ static void verb(void)
   char name[80];
   read_null_terminated_string(name);
   vm_verb_new(slot, verb_id, x, y, name);
+}
+
+static void actor_box(void)
+{
+  uint8_t var_idx = read_byte();
+  uint8_t actor_id = resolve_next_param8();
+  vm_write_var(var_idx, actor_get_walkbox(actor_id));
 }
 
 static void sound_running(void)

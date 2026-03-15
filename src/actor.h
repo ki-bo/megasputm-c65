@@ -122,6 +122,7 @@ void actor_start_talking(uint8_t actor_id);
 void actor_stop_talking(uint8_t actor_id);
 uint8_t actor_invert_direction(uint8_t dir);
 void actor_change_direction(uint8_t local_id, uint8_t dir);
+uint8_t actor_get_walkbox(uint8_t actor_id);
 
 // inline main functions
 #pragma clang section text="code_main" data="data_main" rodata="cdata_main" bss="zdata"

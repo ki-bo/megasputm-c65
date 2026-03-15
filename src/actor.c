@@ -239,7 +239,7 @@ void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
 {
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id != 0xff) {
-    uint8_t cur_box = walkbox_correct_position_to_closest_box(&x, &y);
+    uint8_t cur_box = walkbox_correct_position_to_closest_box(actor_id, &x, &y);
     local_actors.walk_to_box[local_id] = cur_box;
     local_actors.cur_box[local_id]     = cur_box;
     local_actors.next_box[local_id]    = cur_box;
@@ -278,7 +278,7 @@ void actor_walk_to(uint8_t actor_id, uint8_t x, uint8_t y, uint8_t target_dir)
   }
 
   uint8_t local_id = actors.local_id[actor_id];
-  local_actors.walk_to_box[local_id] = walkbox_correct_position_to_closest_box(&x, &y);
+  local_actors.walk_to_box[local_id] = walkbox_correct_position_to_closest_box(actor_id, &x, &y);
   local_actors.walk_to_x[local_id]   = x;
   local_actors.walk_to_y[local_id]   = y;
   local_actors.target_dir[local_id]  = target_dir;
@@ -310,7 +310,7 @@ void actor_walk_to_object(uint8_t actor_id, uint16_t object_id)
   uint8_t y             = (object_hdr->walk_to_y_and_preposition & 0x1f) << 2;
   uint8_t obj_actor_dir = object_hdr->height_and_actor_dir & 0x03;
 
-  walkbox_correct_position_to_closest_box(&x, &y);
+  walkbox_correct_position_to_closest_box(actor_id, &x, &y);
   actor_walk_to(actor_id, x, y, obj_actor_dir);
 }
 
@@ -572,7 +572,6 @@ void actor_draw(uint8_t local_id)
   pos_y <<= 1; // convert to pixel position
 
   uint8_t masking = local_actors.masking[local_id];
-  debug_out("drawing actor %u masking %u", local_id, masking)
   int16_t min_x   = 0x7fff;
   int16_t min_y   = 0xff;
   int16_t max_x   = 0;

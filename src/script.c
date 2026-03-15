@@ -1371,7 +1371,7 @@ static void put_actor_at_object(void)
     y = 60;
   }
   else {
-    walkbox_correct_position_to_closest_box(&x, &y);
+    walkbox_correct_position_to_closest_box(actor_id, &x, &y);
   }
 
   actor_place_at(actor_id, x, y);

@@ -76,7 +76,7 @@ uint8_t walkbox_get_box_classes(uint8_t box_id)
   return classes;
 }
 
-uint8_t walkbox_correct_position_to_closest_box(uint8_t *x, uint8_t *y)
+uint8_t walkbox_correct_position_to_closest_box(uint8_t actor_id, uint8_t *x, uint8_t *y)
 {
   SAVE_DS_AUTO_RESTORE
   map_ds_resource(room_res_slot);
@@ -91,7 +91,8 @@ uint8_t walkbox_correct_position_to_closest_box(uint8_t *x, uint8_t *y)
   //debug_out("Correct pos %d, %d", *x, *y);
   for (box_idx = num_walk_boxes - 1, walk_box = &walk_boxes[num_walk_boxes - 1]; box_idx >= 0; --box_idx, --walk_box) {
     // skip invisible walk boxes when determining a point within one of the available walk boxes
-    if (walk_box->classes & WALKBOX_CLASS_BOX_INVISIBLE) {
+    uint8_t class = walk_box->classes;
+    if (class & WALKBOX_CLASS_BOX_INVISIBLE && (!(class & WALKBOX_CLASS_BOX_PLAYER_ONLY) || vm_read_var8(VAR_SELECTED_ACTOR) == actor_id)) {
       continue;
     }
     uint8_t walk_box_x = *x;

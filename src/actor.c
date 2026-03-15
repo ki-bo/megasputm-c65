@@ -119,19 +119,10 @@ void actor_init(void)
   */
 void actor_map_palette(uint8_t actor_id, uint8_t dest_idx, uint8_t src_idx)
 {
-  uint8_t actor_palette = actors.palette_idx[actor_id];
-  if (actor_palette == 1) {
-    // actor not yet using custom palette
-    if (vm_state.num_actor_palettes == 14) {
-      fatal_error(ERR_TOO_MANY_ACTOR_PALETTES);
-    }
-    actor_palette = ++vm_state.num_actor_palettes;
-    actors.palette_idx[actor_id] = actor_palette;
-  }
-
   SAVE_CS_AUTO_RESTORE
   MAP_CS_GFX
-  gfx_copy_palette(0, actor_palette, src_idx, dest_idx);
+  uint8_t palette_idx = actor_id + 1;
+  gfx_copy_palette(0, palette_idx, src_idx, dest_idx);
 }
 
 void actor_put_in_room(uint8_t actor_id, uint8_t room_no)
@@ -201,6 +192,9 @@ void actor_change_costume(uint8_t actor_id, uint8_t costume_id)
   else {
     actors.costume[actor_id] = costume_id;
   }
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_GFX
+  gfx_reset_actor_palette(actor_id + 1);
 }
 
 /**
@@ -649,7 +643,7 @@ void actor_draw(uint8_t local_id)
   //debug_out("prepare min_x %d, min_y %d, width %d, height %d", min_x, min_y, width, height);
   uint8_t palette;
   if (vm_read_var_direct8(VAR_CURRENT_LIGHTS) >= 11) {
-    palette = actors.palette_idx[global_id];
+    palette = global_id + 1;
   }
   else {
     palette = 15; // palette 15 is used for actor drawing in dark rooms

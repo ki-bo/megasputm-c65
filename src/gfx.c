@@ -926,22 +926,8 @@ void gfx_wait_vsync(void)
   */
 void gfx_reset_palettes(void)
 {
-  uint8_t c = 16;
   for (uint8_t p = 1; p < 15; ++p) {
-    for (uint8_t i = 0; i < 16; ++i) {
-      if (i == 1) {
-        // actor palettes always have black as color 1
-        PALETTE.red[c]   = 0;
-        PALETTE.green[c] = 0;
-        PALETTE.blue[c]  = 0;
-      }
-      else {
-        PALETTE.red[c]   = PALETTE.red[i];
-        PALETTE.green[c] = PALETTE.green[i];
-        PALETTE.blue[c]  = PALETTE.blue[i];
-      }
-      ++c;
-    }
+    gfx_reset_actor_palette(p);
   }
 }
 
@@ -967,6 +953,29 @@ void gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx,
   PALETTE.red[dst_idx]   = PALETTE.red[src_idx];
   PALETTE.green[dst_idx] = PALETTE.green[src_idx];
   PALETTE.blue[dst_idx]  = PALETTE.blue[src_idx];
+}
+
+void gfx_reset_actor_palette(uint8_t palette_idx)
+{
+  uint8_t target_idx = palette_idx * 16;
+  for (uint8_t src_idx = 0; src_idx < 16; ++src_idx, ++target_idx) {
+    if (src_idx == 1) {
+      PALETTE.red[target_idx]   = 0;
+      PALETTE.green[target_idx] = 0;
+      PALETTE.blue[target_idx]  = 0;
+    }
+    else {
+      // copy the color data back from the sprite palette (which is the default EGA palette still)
+      VICIV.palsel = 0b01000100;
+      uint8_t r = PALETTE.red[src_idx];
+      uint8_t g = PALETTE.green[src_idx];
+      uint8_t b = PALETTE.blue[src_idx];
+      VICIV.palsel = 0b00000100;
+      PALETTE.red[target_idx]   = r;
+      PALETTE.green[target_idx] = g;
+      PALETTE.blue[target_idx]  = b;      
+    }
+  }
 }
 
 /**

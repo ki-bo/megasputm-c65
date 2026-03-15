@@ -244,7 +244,6 @@ void script_init(void)
   opcode_jump_table[0x31] = &assign_from_bit_variable;
   opcode_jump_table[0x32] = &camera_at;
   opcode_jump_table[0x33] = &update_room;
-  opcode_jump_table[0x3e] = &walk_to;
   opcode_jump_table[0x34] = &proximity;
   opcode_jump_table[0x35] = &get_object_at_position;
   opcode_jump_table[0x36] = &walk_to_object;
@@ -255,6 +254,7 @@ void script_init(void)
   opcode_jump_table[0x3b] = &wait_for_actor;
   opcode_jump_table[0x3c] = &stop_sound;
   opcode_jump_table[0x3d] = &actor_elevation;
+  opcode_jump_table[0x3e] = &walk_to;
   opcode_jump_table[0x3f] = &jump_if_or_if_not_pickupable;
   opcode_jump_table[0x40] = &cut_scene;
   opcode_jump_table[0x41] = &put_actor;
@@ -309,7 +309,7 @@ void script_init(void)
   opcode_jump_table[0x79] = &do_sentence;
   opcode_jump_table[0x7a] = &verb;
   opcode_jump_table[0x7c] = &sound_running;
-  opcode_jump_table[0x3d] = &actor_elevation;
+  opcode_jump_table[0x7d] = &actor_elevation;
   opcode_jump_table[0x7e] = &walk_to;
   opcode_jump_table[0x7f] = &jump_if_or_if_not_pickupable;
 }

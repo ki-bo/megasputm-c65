@@ -146,7 +146,7 @@ void actor_put_in_room(uint8_t actor_id, uint8_t room_no)
   }
 
   actors.room[actor_id] = room_no;
-  if (room_no == vm_read_var8(VAR_SELECTED_ROOM)) {
+  if (room_no == vm_read_var_direct8(VAR_SELECTED_ROOM)) {
     add_local_actor(actor_id);
     vm_update_actors();
   }
@@ -156,7 +156,7 @@ void actor_remove_all(void)
 {
   SAVE_DS_AUTO_RESTORE
 
-  uint8_t new_room = vm_read_var8(VAR_SELECTED_ROOM);
+  uint8_t new_room = vm_read_var_direct8(VAR_SELECTED_ROOM);
   for (uint8_t local_id = 0; local_id < MAX_LOCAL_ACTORS; ++local_id) {
     uint8_t global_id = local_actors.global_id[local_id];
     if (global_id != 0xff && actors.room[global_id] != new_room) {
@@ -171,7 +171,7 @@ void actor_new_room(void)
 {
   SAVE_DS_AUTO_RESTORE
 
-  uint8_t new_room = vm_read_var8(VAR_SELECTED_ROOM);
+  uint8_t new_room = vm_read_var_direct8(VAR_SELECTED_ROOM);
   
   vm_update_actors();
 
@@ -179,7 +179,7 @@ void actor_new_room(void)
     return;
   }
 
-  uint8_t num_actors = vm_read_var8(VAR_NUMBER_OF_ACTORS);
+  uint8_t num_actors = vm_read_var_direct8(VAR_NUMBER_OF_ACTORS);
   for (uint8_t actor_id = 0; actor_id < num_actors; ++actor_id) {
     if (actors.room[actor_id] == new_room && actors.local_id[actor_id] == 0xff) {
       add_local_actor(actor_id);
@@ -647,7 +647,7 @@ void actor_draw(uint8_t local_id)
   // step 2: allocate an empty canvas for the actor 
   //debug_out("prepare min_x %d, min_y %d, width %d, height %d", min_x, min_y, width, height);
   uint8_t palette;
-  if (vm_read_var8(VAR_CURRENT_LIGHTS) >= 11) {
+  if (vm_read_var_direct8(VAR_CURRENT_LIGHTS) >= 11) {
     palette = actors.palette_idx[global_id];
   }
   else {

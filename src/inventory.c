@@ -165,7 +165,7 @@ void inv_update_displayed_inventory(void)
 {
   UNMAP_DS
 
-  uint8_t actor_id            = vm_read_var8(VAR_SELECTED_ACTOR);
+  uint8_t actor_id            = vm_read_var_direct8(VAR_SELECTED_ACTOR);
   uint8_t owner_inventory_pos = 0;
   uint8_t num_objects         = vm_state.inv_num_objects;
 

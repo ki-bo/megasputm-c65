@@ -92,7 +92,7 @@ uint8_t walkbox_correct_position_to_closest_box(uint8_t actor_id, uint8_t *x, ui
   for (box_idx = num_walk_boxes - 1, walk_box = &walk_boxes[num_walk_boxes - 1]; box_idx >= 0; --box_idx, --walk_box) {
     // skip invisible walk boxes when determining a point within one of the available walk boxes
     uint8_t class = walk_box->classes;
-    if (class & WALKBOX_CLASS_BOX_INVISIBLE && (!(class & WALKBOX_CLASS_BOX_PLAYER_ONLY) || vm_read_var8(VAR_SELECTED_ACTOR) == actor_id)) {
+    if (class & WALKBOX_CLASS_BOX_INVISIBLE && (!(class & WALKBOX_CLASS_BOX_PLAYER_ONLY) || vm_read_var_direct8(VAR_SELECTED_ACTOR) == actor_id)) {
       continue;
     }
     uint8_t walk_box_x = *x;

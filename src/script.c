@@ -1332,8 +1332,8 @@ static void walk_to_actor(void)
   uint8_t actor_id2 = resolve_next_param8();
   uint8_t target_distance = read_byte();
 
-  if (actor_id1 >= vm_read_var8(VAR_NUMBER_OF_ACTORS) || 
-      actor_id2 >= vm_read_var8(VAR_NUMBER_OF_ACTORS) || 
+  if (actor_id1 >= vm_read_var_direct8(VAR_NUMBER_OF_ACTORS) || 
+      actor_id2 >= vm_read_var_direct8(VAR_NUMBER_OF_ACTORS) || 
       actors.room[actor_id1] != actors.room[actor_id2]) {
     return;
   }
@@ -1350,7 +1350,7 @@ static void walk_to_actor(void)
     x += target_distance;
   }
 
-  if (actors.room[actor_id1] != vm_read_var8(VAR_SELECTED_ROOM)) {
+  if (actors.room[actor_id1] != vm_read_var_direct8(VAR_SELECTED_ROOM)) {
     actors.x[actor_id1] = x;
     actors.y[actor_id1] = y;
     return;    
@@ -1480,7 +1480,7 @@ static void say_line(void)
     msg_ptr = message_buffer;
   }
   read_encoded_string_null_terminated(msg_ptr);
-  if (actor_id == 0xff || actors.room[actor_id] == vm_read_var8(VAR_SELECTED_ROOM)) {
+  if (actor_id == 0xff || actors.room[actor_id] == vm_read_var_direct8(VAR_SELECTED_ROOM)) {
     vm_say_line(actor_id);
   }
 }
@@ -1691,7 +1691,7 @@ static void come_out_door(void)
   uint8_t walk_to_x = read_byte();
   uint8_t walk_to_y = read_byte();
 
-  uint8_t actor_id = vm_read_var8(VAR_SELECTED_ACTOR);
+  uint8_t actor_id = vm_read_var_direct8(VAR_SELECTED_ACTOR);
   
   actor_put_in_room(actor_id, new_room_id);
 
@@ -1840,7 +1840,7 @@ static void sleep_for_or_wait_for_message(void)
   }
   else {
     //debug_scr("wait-for-message");
-    if (vm_read_var8(VAR_MESSAGE_GOING)) {
+    if (vm_read_var_direct8(VAR_MESSAGE_GOING)) {
       --pc;
       break_script = 1;
     }
@@ -2392,7 +2392,7 @@ static void pick_up_object(void)
 
   uint8_t *game_object = &vm_state.global_game_objects[obj_id];
   *game_object &= 0xf0; // clear object owner
-  *game_object |= OBJ_STATE | OBJ_CLASS_UNTOUCHABLE | vm_read_var8(VAR_SELECTED_ACTOR);
+  *game_object |= OBJ_STATE | OBJ_CLASS_UNTOUCHABLE | vm_read_var_direct8(VAR_SELECTED_ACTOR);
   vm_update_bg();
   vm_update_actors();
   vm_update_inventory();
@@ -2472,7 +2472,7 @@ static void begin_override(void)
 static void say_line_selected_actor(void)
 {
   //debug_msg("say-line selected-actor");
-  uint8_t actor_id = vm_read_var8(VAR_SELECTED_ACTOR);
+  uint8_t actor_id = vm_read_var_direct8(VAR_SELECTED_ACTOR);
   read_encoded_string_null_terminated(message_buffer);
   vm_say_line(actor_id);
 }
@@ -2534,8 +2534,8 @@ static void closest_actor(void)
   uint8_t var_idx = read_byte();
   uint8_t actor_or_object_id = resolve_next_param16();
 
-  uint8_t cur_actor        = vm_read_var(VAR_ACTOR_RANGE_MAX);
-  uint8_t min_actor        = vm_read_var(VAR_ACTOR_RANGE_MIN);
+  uint8_t cur_actor        = vm_read_var_direct(VAR_ACTOR_RANGE_MAX);
+  uint8_t min_actor        = vm_read_var_direct(VAR_ACTOR_RANGE_MIN);
   uint8_t closest_actor    = 0xff;
   uint8_t closest_distance = 0xff;
 
@@ -2618,7 +2618,7 @@ static void lights(void)
     // if (x == 0) {
     //   x = 12;
     // }
-    if (vm_read_var8(VAR_CURRENT_LIGHTS) != x) {
+    if (vm_read_var_direct8(VAR_CURRENT_LIGHTS) != x) {
       vm_write_var(VAR_CURRENT_LIGHTS, x);
       vm_update_bg();
       vm_update_actors();

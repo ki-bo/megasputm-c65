@@ -195,6 +195,7 @@ void actor_change_costume(uint8_t actor_id, uint8_t costume_id)
     actors.costume[actor_id] = costume_id;
     activate_costume(actor_id);
     reset_animation(local_id);
+    actor_place_at(actor_id, actors.x[actor_id], actors.y[actor_id]);
     vm_update_actors();
   }
   else {

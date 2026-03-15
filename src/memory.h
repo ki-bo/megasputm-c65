@@ -31,7 +31,7 @@
 #define RESOURCE_BASE       0x18000UL
 #define FLASHLIGHT_CHARS    0x28000
 #define BG_BITMAP           0x28100
-#define MUSIC_DATA          0x53800
+#define MUSIC_DATA          0x58000
 #define COLRAM              0xff80800UL
 
 #define HEAP_SIZE           0x2000

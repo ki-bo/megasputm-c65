@@ -565,6 +565,7 @@ void vm_set_current_room(uint8_t room_no)
   MAP_CS_GFX
   gfx_clear_dialog();
   gfx_fade_out();
+  gfx_reset_room_palette();
   UNMAP_CS
 
   if (vm_read_var(VAR_SELECTED_ROOM) != 0) {

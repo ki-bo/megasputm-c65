@@ -35,6 +35,9 @@ enum text_color {
 // code_init functions
 void gfx_init(void);
 
+// code_main functions:
+void fwd_gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx);
+
 // code_gfx2 functions
 void gfx_update_flashlight(void);
 
@@ -44,8 +47,8 @@ void gfx_fade_out(void);
 uint8_t gfx_wait_for_jiffy_timer(void);
 void gfx_wait_vsync(void);
 void gfx_reset_palettes(void);
-void gfx_get_palette(uint8_t palette, uint8_t col_idx, uint8_t *r, uint8_t *g, uint8_t *b);
-void gfx_set_palette(uint8_t palette, uint8_t col_idx, uint8_t r, uint8_t g, uint8_t b);
+void gfx_reset_room_palette(void); 
+void gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx);
 void gfx_clear_bg_image(void);
 void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width);
 void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width);

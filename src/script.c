@@ -111,6 +111,7 @@ static void jump_if_or_if_not_locked(void);
 static void set_box(void);
 static void assign_from_bit_variable(void);
 static void camera_at(void);
+static void update_room(void);
 static void proximity(void);
 static void get_object_at_position(void);
 static void walk_to_object(void);
@@ -242,6 +243,7 @@ void script_init(void)
   opcode_jump_table[0x30] = &set_box;
   opcode_jump_table[0x31] = &assign_from_bit_variable;
   opcode_jump_table[0x32] = &camera_at;
+  opcode_jump_table[0x33] = &update_room;
   opcode_jump_table[0x3e] = &walk_to;
   opcode_jump_table[0x34] = &proximity;
   opcode_jump_table[0x35] = &get_object_at_position;
@@ -1898,6 +1900,25 @@ static void camera_at(void)
   uint16_t new_camera_x = resolve_next_param8();
   //debug_scr("camera-at %d", new_camera_x);
   vm_camera_at(new_camera_x);
+}
+
+static void update_room(void)
+{
+  uint8_t var1 = resolve_next_param8();
+  uint8_t var2 = resolve_next_param8();
+
+  uint8_t sub_opcode = read_byte();
+  switch (sub_opcode) {
+  case 1:
+    fatal_error(ERR_NOT_IMPLEMENTED);
+    break;
+  case 2:
+    //debug_out("opcode: %u v1 %u v2 %u", sub_opcode, var1, var2);
+    fwd_gfx_copy_palette(0, 0, var1, var2);
+    break;
+  default:
+    break;
+  }
 }
 
 static void proximity(void)

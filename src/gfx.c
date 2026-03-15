@@ -295,6 +295,15 @@ void gfx_init()
     PALETTE.blue[i]  = palette_blue[src_index];
   }
 
+  // sprite palette
+  VICIV.palsel = 0b01000000; // select palette 01 for editing
+  for (uint8_t i = 0; i < sizeof(palette_red); ++i) {
+    PALETTE.red[i]   = palette_red[i];
+    PALETTE.green[i] = palette_green[i];
+    PALETTE.blue[i]  = palette_blue[i];
+  }
+  VICIV.palsel = 0b00000100; // select palette 00 for editing and use in text, use palette 01 for sprites
+
   // setup cursors / sprites
   VICII.spr_bg_prio     = 0;                                       // sprites have priority over background
   VICII.spr_exp_x       = 0;                                       // no sprite expansion X
@@ -662,6 +671,13 @@ static void raster_irq ()
         : "a", "x", "y", "z");
 }
 
+void fwd_gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_GFX
+  gfx_copy_palette(src_palette, dst_palette, src_idx, dst_idx);
+}
+
 /** @} */ // gfx_runtime
 
 //-----------------------------------------------------------------------------------------------
@@ -929,22 +945,28 @@ void gfx_reset_palettes(void)
   }
 }
 
-void gfx_get_palette(uint8_t palette, uint8_t col_idx, uint8_t *r, uint8_t *g, uint8_t *b)
+void gfx_reset_room_palette(void)
 {
-  palette <<= 4;
-  col_idx |= palette;
-  *r = PALETTE.red[col_idx];
-  *g = PALETTE.green[col_idx];
-  *b = PALETTE.blue[col_idx];
+  // copy the color data back from the sprite palette (which is the default EGA palette still)
+  for (uint8_t i = 0; i < 16; ++i) {
+    VICIV.palsel = 0b01000100;
+    uint8_t r = PALETTE.red[i];
+    uint8_t g = PALETTE.green[i];
+    uint8_t b = PALETTE.blue[i];
+    VICIV.palsel = 0b00000100;
+    PALETTE.red[i]   = r;
+    PALETTE.green[i] = g;
+    PALETTE.blue[i]  = b;
+  }
 }
 
-void gfx_set_palette(uint8_t palette, uint8_t col_idx, uint8_t r, uint8_t g, uint8_t b)
+void gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
-  palette <<= 4;
-  col_idx |= palette;
-  PALETTE.red[col_idx]   = r;
-  PALETTE.green[col_idx] = g;
-  PALETTE.blue[col_idx]  = b;
+  src_idx |= src_palette << 4;
+  dst_idx |= dst_palette << 4;
+  PALETTE.red[dst_idx]   = PALETTE.red[src_idx];
+  PALETTE.green[dst_idx] = PALETTE.green[src_idx];
+  PALETTE.blue[dst_idx]  = PALETTE.blue[src_idx];
 }
 
 /**

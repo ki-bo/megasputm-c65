@@ -131,9 +131,7 @@ void actor_map_palette(uint8_t actor_id, uint8_t dest_idx, uint8_t src_idx)
 
   SAVE_CS_AUTO_RESTORE
   MAP_CS_GFX
-  uint8_t r, g, b;
-  gfx_get_palette(0, src_idx, &r, &g, &b);
-  gfx_set_palette(actor_palette, dest_idx, r, g, b);
+  gfx_copy_palette(0, actor_palette, src_idx, dest_idx);
 }
 
 void actor_put_in_room(uint8_t actor_id, uint8_t room_no)
@@ -305,6 +303,8 @@ void actor_walk_to_object(uint8_t actor_id, uint16_t object_id)
   if (!object_hdr) {
     return;
   }
+
+  debug_out("object: %u", object_id);
 
   uint8_t x             = object_hdr->walk_to_x;
   uint8_t y             = (object_hdr->walk_to_y_and_preposition & 0x1f) << 2;
@@ -572,6 +572,7 @@ void actor_draw(uint8_t local_id)
   pos_y <<= 1; // convert to pixel position
 
   uint8_t masking = local_actors.masking[local_id];
+  debug_out("drawing actor %u masking %u", local_id, masking)
   int16_t min_x   = 0x7fff;
   int16_t min_y   = 0xff;
   int16_t max_x   = 0;

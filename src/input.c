@@ -152,7 +152,7 @@ static void handle_joystick(void)
   
   if ((old_joy1 & 1) && !(joy1 & 1)) {
     // edge triggered right mouse button is handled as override key
-    input_key_pressed = vm_read_var_direct8(VAR_OVERRIDE_KEY);
+    input_key_pressed = VAR_DIRECT8(VAR_OVERRIDE_KEY);
   }
   old_joy1 = joy1;
 }
@@ -221,7 +221,7 @@ static void handle_keyboard(void)
     uint8_t key_pressed_ascii = ASCIIKEY;
     if (key_pressed_ascii != 0) {
       if (key_pressed_ascii == INPUT_ASCII_ESCAPE || key_pressed_ascii == INPUT_ASCII_RUNSTOP || key_pressed_ascii == 0xf4) {
-        input_key_pressed = vm_read_var_direct8(VAR_OVERRIDE_KEY);
+        input_key_pressed = VAR_DIRECT8(VAR_OVERRIDE_KEY);
       }
       else if (key_pressed_ascii >= 0xf1 && key_pressed_ascii <= 0xfe) {
         // handling function keys

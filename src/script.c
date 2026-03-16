@@ -62,6 +62,7 @@ static uint32_t read_24bits(void);
 static uint8_t resolve_next_param8(void);
 static uint16_t resolve_next_param16(void);
 static void read_null_terminated_string(char *dest);
+static void jump_if_or_if_not_class_set(uint8_t class);
 
 static void stop_or_break(void);
 static void put_actor(void);
@@ -104,6 +105,7 @@ static void subtract(void);
 static void wait_for_actor(void);
 static void stop_sound(void);
 static void actor_elevation(void);
+static void jump_if_or_if_not_untouchable(void);
 static void jump_if_or_if_not_pickupable(void);
 static void add(void);
 static void sleep_for_or_wait_for_message(void);
@@ -147,6 +149,7 @@ static void verb(void);
 static void actor_box(void);
 static void sound_running(void);
 static void say_line_selected_actor(void);
+static void add_or_sub_var_indirect(void);
 static void unimplemented_opcode(void);
 
 //----------------------------------------------------------------------
@@ -226,6 +229,7 @@ void script_init(void)
   opcode_jump_table[0x1c] = &start_sound;
   opcode_jump_table[0x1d] = &jump_if_not_class_of;
   opcode_jump_table[0x1e] = &walk_to;
+  opcode_jump_table[0x1f] = &jump_if_or_if_not_untouchable;
   opcode_jump_table[0x20] = &stop_or_break;
   opcode_jump_table[0x21] = &put_actor;
   opcode_jump_table[0x22] = &savegame_operation;
@@ -236,6 +240,7 @@ void script_init(void)
   opcode_jump_table[0x27] = &lock_or_unlock;
   opcode_jump_table[0x28] = &jump_if_or_if_not_equal_zero;
   opcode_jump_table[0x29] = &set_owner_of;
+  opcode_jump_table[0x2a] = &add_or_sub_var_indirect;
   opcode_jump_table[0x2b] = &sleep_for_variable;
   opcode_jump_table[0x2c] = &blank_else_draw_sentence;
   opcode_jump_table[0x2d] = &put_actor_in_room;
@@ -286,6 +291,7 @@ void script_init(void)
   opcode_jump_table[0x5b] = &assign_bit_variable;
   opcode_jump_table[0x5d] = &jump_if_not_class_of;
   opcode_jump_table[0x5e] = &walk_to;
+  opcode_jump_table[0x5f] = &jump_if_or_if_not_untouchable;
   opcode_jump_table[0x60] = &cursor;
   opcode_jump_table[0x61] = &put_actor;
   opcode_jump_table[0x62] = &stop_script;
@@ -295,6 +301,7 @@ void script_init(void)
   opcode_jump_table[0x67] = &lock_or_unlock;
   opcode_jump_table[0x68] = &script_running;
   opcode_jump_table[0x69] = &set_owner_of;
+  opcode_jump_table[0x6a] = &add_or_sub_var_indirect;
   opcode_jump_table[0x6c] = &preposition;
   opcode_jump_table[0x6d] = &put_actor_in_room;
   opcode_jump_table[0x6e] = &no_operation;
@@ -1021,6 +1028,24 @@ static void read_encoded_string_null_terminated(char *dest)
   *dest = 0;
 }
 
+static void jump_if_or_if_not_class_set(uint8_t class)
+{
+  uint16_t obj_id = resolve_next_param16();
+  int16_t  offset = read_word();
+  uint8_t  class_is_set = vm_state.global_game_objects[obj_id] & class;
+
+  if (opcode & 0x40) {
+    if (!class_is_set) {
+      pc += offset;
+    }
+  }
+  else {
+    if (class_is_set) {
+      pc += offset;
+    }
+  }
+}
+
 static void say_line_with_actor(uint8_t actor_id)
 {
   // check if old message buffer ended with 0x02 (continuation of message)
@@ -1351,8 +1376,8 @@ static void walk_to_actor(void)
   uint8_t actor_id2 = resolve_next_param8();
   uint8_t target_distance = read_byte();
 
-  if (actor_id1 >= vm_read_var_direct8(VAR_NUMBER_OF_ACTORS) || 
-      actor_id2 >= vm_read_var_direct8(VAR_NUMBER_OF_ACTORS) || 
+  if (actor_id1 >= VAR_DIRECT8(VAR_NUMBER_OF_ACTORS) || 
+      actor_id2 >= VAR_DIRECT8(VAR_NUMBER_OF_ACTORS) || 
       actors.room[actor_id1] != actors.room[actor_id2]) {
     return;
   }
@@ -1369,7 +1394,7 @@ static void walk_to_actor(void)
     x += target_distance;
   }
 
-  if (actors.room[actor_id1] != vm_read_var_direct8(VAR_SELECTED_ROOM)) {
+  if (actors.room[actor_id1] != VAR_DIRECT8(VAR_SELECTED_ROOM)) {
     actors.x[actor_id1] = x;
     actors.y[actor_id1] = y;
     return;    
@@ -1577,6 +1602,11 @@ static void assign_variable(void)
   vm_write_var(var_idx, resolve_next_param16());
 }
 
+static void jump_if_or_if_not_untouchable(void)
+{
+  jump_if_or_if_not_class_set(OBJ_CLASS_UNTOUCHABLE);
+}
+
 static void assign_bit_variable(void)
 {
   //debug_scr("assign-bit-variable");
@@ -1608,10 +1638,12 @@ static void start_sound(void)
 static void jump_if_not_class_of(void)
 {
   uint16_t obj_id = resolve_next_param16();
-  uint8_t class = resolve_next_param8() << 4; // classes are stored in upper four bit, so need to shift
+  uint8_t class = resolve_next_param8();
   int16_t offset = read_word();
 
-  if (!(vm_state.global_game_objects[obj_id] & class)) {
+  SAVE_DS_AUTO_RESTORE
+  __auto_type obj_hdr = vm_get_object_hdr(obj_id);
+  if (!obj_hdr || !(obj_hdr->classes & class)) {
     pc += offset;
   }
 }
@@ -1698,7 +1730,7 @@ static void come_out_door(void)
   uint8_t walk_to_x = read_byte();
   uint8_t walk_to_y = read_byte();
 
-  uint8_t actor_id = vm_read_var_direct8(VAR_SELECTED_ACTOR);
+  uint8_t actor_id = VAR_DIRECT8(VAR_SELECTED_ACTOR);
   
   actor_put_in_room(actor_id, new_room_id);
 
@@ -1781,6 +1813,16 @@ static void set_owner_of(void)
   vm_update_inventory();
 }
 
+static void add_or_sub_var_indirect(void)
+{
+  uint8_t var_idx = read_byte();
+  var_idx = VAR_DIRECT8(var_idx);
+  uint16_t value = VAR_DIRECT(var_idx);
+  uint16_t diff = resolve_next_param16();
+  value = (opcode & 0x40) ? value - diff : value + diff;
+  vm_write_var(var_idx, value);
+}
+
 /**
   * @brief Opcode 0x2B: sleep-for using value from a variable
   * 
@@ -1847,7 +1889,7 @@ static void sleep_for_or_wait_for_message(void)
   }
   else {
     //debug_scr("wait-for-message");
-    if (vm_read_var_direct8(VAR_MESSAGE_GOING)) {
+    if (VAR_DIRECT8(VAR_MESSAGE_GOING)) {
       --pc;
       break_script = 1;
     }
@@ -1856,19 +1898,7 @@ static void sleep_for_or_wait_for_message(void)
 
 static void jump_if_or_if_not_locked(void)
 {
-  uint16_t obj_id = resolve_next_param16();
-  int16_t offset = read_word();
-
-  if (opcode & 0x40) {
-    if (!(vm_state.global_game_objects[obj_id] & OBJ_CLASS_LOCKED)) {
-      pc += offset;
-    }
-  }
-  else {
-    if (vm_state.global_game_objects[obj_id] & OBJ_CLASS_LOCKED) {
-      pc += offset;
-    }
-  }
+  jump_if_or_if_not_class_set(OBJ_CLASS_LOCKED);
 }
 
 static void set_box(void)
@@ -2084,7 +2114,7 @@ static void subtract(void)
 {
   //debug_msg("Subtract");
   uint8_t var_idx = read_byte();
-  vm_write_var(var_idx, vm_read_var(var_idx) - resolve_next_param16());
+  vm_write_var(var_idx, VAR_DIRECT(var_idx) - resolve_next_param16());
 }
 
 static void wait_for_actor(void)
@@ -2135,19 +2165,7 @@ static void actor_elevation(void)
 
 static void jump_if_or_if_not_pickupable(void)
 {
-  uint16_t obj_id = resolve_next_param16();
-  int16_t  offset = read_word();
-
-  if (opcode & 0x40) {
-    if (!(vm_state.global_game_objects[obj_id] & OBJ_CLASS_PICKUPABLE)) {
-      pc += offset;
-    }
-  }
-  else {
-    if (vm_state.global_game_objects[obj_id] & OBJ_CLASS_PICKUPABLE) {
-      pc += offset;
-    }
-  }
+  jump_if_or_if_not_class_set(OBJ_CLASS_PICKUPABLE);
 }
 
 
@@ -2399,7 +2417,7 @@ static void pick_up_object(void)
 
   uint8_t *game_object = &vm_state.global_game_objects[obj_id];
   *game_object &= 0xf0; // clear object owner
-  *game_object |= OBJ_STATE | OBJ_CLASS_UNTOUCHABLE | vm_read_var_direct8(VAR_SELECTED_ACTOR);
+  *game_object |= OBJ_STATE | OBJ_CLASS_UNTOUCHABLE | VAR_DIRECT8(VAR_SELECTED_ACTOR);
   vm_update_bg();
   vm_update_actors();
   vm_update_inventory();
@@ -2487,7 +2505,7 @@ static void add(void)
 {
   //debug_msg("Add");
   uint8_t var_idx = read_byte();
-  vm_write_var(var_idx, vm_read_var(var_idx) + resolve_next_param16());
+  vm_write_var(var_idx, VAR_DIRECT(var_idx) + resolve_next_param16());
 }
 
 /**
@@ -2528,8 +2546,8 @@ static void closest_actor(void)
   uint8_t var_idx = read_byte();
   uint8_t actor_or_object_id = resolve_next_param16();
 
-  uint8_t cur_actor        = vm_read_var_direct(VAR_ACTOR_RANGE_MAX);
-  uint8_t min_actor        = vm_read_var_direct(VAR_ACTOR_RANGE_MIN);
+  uint8_t cur_actor        = VAR_DIRECT(VAR_ACTOR_RANGE_MAX);
+  uint8_t min_actor        = VAR_DIRECT(VAR_ACTOR_RANGE_MIN);
   uint8_t closest_actor    = 0xff;
   uint8_t closest_distance = 0xff;
 
@@ -2584,11 +2602,8 @@ static void preposition(void)
 
   SAVE_DS_AUTO_RESTORE
   uint8_t preposition = 0xff;
-  struct object_code *obj_hdr = inv_get_object_by_id(obj_id);
-  if (obj_hdr == NULL) {
-    obj_hdr = vm_get_room_object_hdr(obj_id);
-  }
 
+  struct object_code *obj_hdr = vm_get_object_hdr(obj_id);
   if (obj_hdr != NULL) {
     preposition = obj_hdr->walk_to_y_and_preposition >> 5;
   }
@@ -2612,7 +2627,7 @@ static void lights(void)
     // if (x == 0) {
     //   x = 12;
     // }
-    if (vm_read_var_direct8(VAR_CURRENT_LIGHTS) != x) {
+    if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) != x) {
       vm_write_var(VAR_CURRENT_LIGHTS, x);
       vm_update_bg();
       vm_update_actors();

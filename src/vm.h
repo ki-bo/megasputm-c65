@@ -155,7 +155,7 @@ struct object_code {
   uint8_t  unused1;
   uint8_t  unused2;
   uint16_t id;
-  uint8_t  unused3;
+  uint8_t  classes;
   uint8_t  pos_x;
   uint8_t  pos_y_and_parent_state;
   uint8_t  width;
@@ -260,6 +260,7 @@ void vm_update_flashlight(void);
 void vm_update_actors(void);
 void vm_update_sentence(void);
 void vm_update_inventory(void);
+struct object_code *vm_get_object_hdr(uint16_t global_object_id);
 struct object_code *vm_get_room_object_hdr(uint16_t global_object_id);
 uint16_t vm_get_object_at(uint8_t x, uint8_t y);
 uint8_t vm_get_object_position(uint16_t global_object_id, uint8_t *x, uint8_t *y);
@@ -283,41 +284,31 @@ uint8_t vm_save_game(uint8_t slot);
 uint8_t vm_load_game(uint8_t slot);
 void vm_handle_error_wrong_disk(uint8_t expected_disk);
 
-static inline uint16_t vm_read_var_direct(uint8_t var)
-{
-  return make16(vm_state.variables_lo[var], vm_state.variables_hi[var]);
-}
+/// Direct read of variable value (only lower 8 bits of variable are read)
+#define VAR_DIRECT8(var) (vm_state.variables_lo[var])
+/// Direct read of variable value (full 16 bits of variable are read)
+#define VAR_DIRECT(var) (make16(vm_state.variables_lo[var], vm_state.variables_hi[var]))
 
+/// Reading of 16 bits variable including indirection for special vars 14-16
 static inline uint16_t vm_read_var(uint8_t var)
 {
   if (var >= 14 && var <= 16) { // vars 14-16 are special and do automatic indirection
-    var = vm_state.variables_lo[var];
+    var = VAR_DIRECT8(var);
   }
-  return make16(vm_state.variables_lo[var], vm_state.variables_hi[var]);
+  return VAR_DIRECT(var);
 }
 
-static inline uint8_t vm_read_var_direct8(uint8_t var)
-{
-  return vm_state.variables_lo[var];
-}
-
+/// Reading of 8 bits variable value (LSB only) including indirection for special vars 14-16
 static inline uint8_t vm_read_var8(uint8_t var)
 {
   if (var >= 14 && var <= 16) { // vars 14-16 are special and do automatic indirection
-    var = vm_state.variables_lo[var];
+    var = VAR_DIRECT8(var);
   }
-  return vm_state.variables_lo[var];
+  return VAR_DIRECT8(var);
 }
 
 static inline void vm_write_var(uint8_t var, uint16_t value)
 {
   vm_state.variables_lo[var] = LSB(value);
   vm_state.variables_hi[var] = MSB(value);
-  /*__asm volatile(" lda %[val]\n"
-                 " sta variables_lo, x\n"
-                 " lda %[val]+1\n"
-                 " sta variables_hi, x"
-                 :
-                 : "Kx" (var), [val]"Kzp16" (value)
-                 : "a");*/
 }

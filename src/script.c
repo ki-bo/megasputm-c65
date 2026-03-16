@@ -1021,6 +1021,23 @@ static void read_encoded_string_null_terminated(char *dest)
   *dest = 0;
 }
 
+static void say_line_with_actor(uint8_t actor_id)
+{
+  // check if old message buffer ended with 0x02 (continuation of message)
+  uint8_t len = strlen(message_buffer);
+  char *msg_ptr;
+  if (len > 0 && message_buffer[len - 1] == 0x02) {
+    msg_ptr = message_buffer + len - 1;
+  }
+  else {
+    msg_ptr = message_buffer;
+  }
+  read_encoded_string_null_terminated(msg_ptr);
+  if (actor_id == 0xff || actors.room[actor_id] == VAR_DIRECT8(VAR_SELECTED_ROOM)) {
+    vm_say_line(actor_id);
+  }
+}
+
 /**
   * @brief Opcode 0x00: stop-script (current one) or break-here
   *
@@ -1472,19 +1489,7 @@ static void actor_ops(void)
 static void say_line(void)
 {
   uint8_t actor_id = resolve_next_param8();
-  // check if old message buffer ended with 0x02 (continuation of message)
-  uint8_t len = strlen(message_buffer);
-  char *msg_ptr;
-  if (len > 0 && message_buffer[len - 1] == 0x02) {
-    msg_ptr = message_buffer + len - 1;
-  }
-  else {
-    msg_ptr = message_buffer;
-  }
-  read_encoded_string_null_terminated(msg_ptr);
-  if (actor_id == 0xff || actors.room[actor_id] == vm_read_var_direct8(VAR_SELECTED_ROOM)) {
-    vm_say_line(actor_id);
-  }
+  say_line_with_actor(actor_id);
 }
 
 static void find_actor(void)
@@ -2443,7 +2448,7 @@ void begin_override_or_say_line_selected_actor(void)
     begin_override();
   }
   else {
-    say_line_selected_actor();
+    say_line_with_actor(VAR_DIRECT8(VAR_SELECTED_ACTOR));
   }
 }
 
@@ -2464,19 +2469,6 @@ static void begin_override(void)
   //debug_msg("Begin override");
   vm_begin_override();
   pc += 3; // Skip the jump command
-}
-
-/**
-  * @brief Opcode 0xd8 (0x58 | 0x80): Print ego
-  * 
-  * Code section: code_script
-  */
-static void say_line_selected_actor(void)
-{
-  //debug_msg("say-line selected-actor");
-  uint8_t actor_id = vm_read_var_direct8(VAR_SELECTED_ACTOR);
-  read_encoded_string_null_terminated(message_buffer);
-  vm_say_line(actor_id);
 }
 
 /**

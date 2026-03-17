@@ -615,6 +615,8 @@ void vm_set_current_room(uint8_t room_no)
   vm_update_bg();
   vm_print_sentence();
   UNMAP_CS
+
+  script_start(5);
 }
 
 uint8_t vm_get_room_object_script_offset(uint8_t verb, uint8_t local_object_id, uint8_t is_inventory)

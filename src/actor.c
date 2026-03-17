@@ -1057,6 +1057,14 @@ static void update_walk_direction(uint8_t local_id)
   uint8_t walk_box_direction = walkbox_get_box_classes(local_actors.cur_box[local_id]) & 0x07;
   
   switch (walk_box_direction) {
+    case 1:
+      if (local_actors.walking[local_id]) {
+        target_dir = local_actors.walk_step_x[local_id] < 0 ? FACING_LEFT : FACING_RIGHT;
+      }
+      else {
+        target_dir = FACING_RIGHT;
+      }
+      break;
     case 5:
       target_dir = FACING_BACK;
       break;
@@ -1064,9 +1072,6 @@ static void update_walk_direction(uint8_t local_id)
       if (!local_actors.walking[local_id]) {
         uint8_t actor_id = local_actors.global_id[local_id];
         target_dir = actors.dir[actor_id];
-      }
-      else if (walk_box_direction) {
-        target_dir = walk_box_direction;
       }
   }
 

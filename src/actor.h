@@ -31,7 +31,6 @@
 
 typedef struct {
   uint8_t       sound[NUM_ACTORS];
-  uint8_t       palette_idx[NUM_ACTORS];
   char          name[NUM_ACTORS][ACTOR_NAME_LEN];
   uint8_t       costume[NUM_ACTORS];
   uint8_t       talk_color[NUM_ACTORS];

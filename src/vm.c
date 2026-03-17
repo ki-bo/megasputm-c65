@@ -1189,16 +1189,15 @@ char *vm_verb_get_name(uint8_t slot)
 
 uint8_t vm_savegame_exists(uint8_t slot)
 {
-  savegame_file[7] = slot + 0x30;
+  SAVE_CS_AUTO_RESTORE
   MAP_CS_DISKIO
+  savegame_file[8] = slot + 0x30;
   uint8_t exists = diskio_file_exists(savegame_file);
-  UNMAP_CS
   return exists;
 }
 
 uint8_t vm_save_game(uint8_t slot)
 {
-  char    filename[11];
   uint8_t version = 0;
 
   uint8_t   heap_slot;
@@ -1217,7 +1216,7 @@ uint8_t vm_save_game(uint8_t slot)
   uint8_t *pal_ptr = NEAR_U8_PTR(RES_MAPPED + 0x200);
   memcpy(pal_ptr, (const void *)0xd100, 0x300);
 
-  savegame_file[7] = slot + 0x30;
+  savegame_file[8] = slot + 0x30;
   diskio_open_for_writing();
   diskio_write((uint8_t __huge *)savegame_magic, sizeof(savegame_magic));
   diskio_write((uint8_t __huge *)&version, 1);
@@ -1253,7 +1252,6 @@ uint8_t vm_save_game(uint8_t slot)
 
 uint8_t vm_load_game(uint8_t slot)
 {
-  char     filename[11];
   uint8_t  magic_hdr[8];
   uint8_t  num_locked_resources;
 
@@ -1275,7 +1273,7 @@ uint8_t vm_load_game(uint8_t slot)
 
   MAP_CS_DISKIO
 
-  savegame_file[7] = slot + 0x30;
+  savegame_file[8] = slot + 0x30;
   diskio_open_for_reading(savegame_file, FILE_TYPE_SEQ);
   diskio_read(magic_hdr, sizeof(magic_hdr));
   for (uint8_t i = 0; i < 7; ++i) {
@@ -1325,14 +1323,6 @@ uint8_t vm_load_game(uint8_t slot)
 
   // restore palettes
   memcpy((void *)0xd100, pal_ptr, 0x300);
-
-  // actor-in-the-dark palette (only needed to fix older broken savegames that don't have it)
-  for (uint8_t i = 0xf0; i != 0; ++i) {
-    uint8_t src_index = (i == 0xfc) ? 0 : 8;
-    PALETTE.red[i]   = PALETTE.red[src_index];
-    PALETTE.green[i] = PALETTE.green[src_index];
-    PALETTE.blue[i]  = PALETTE.blue[src_index];
-  }
 
   // ensure active scripts are in memory and update their res_slot
   for (uint8_t i = 0; i < vm_state.num_active_proc_slots; ++i) {
@@ -2313,8 +2303,7 @@ static void reset_game_state(void)
   vm_state.num_actor_palettes = 1;
   memset(&actors, 0, sizeof(actors));
   for (uint8_t i = 0; i < NUM_ACTORS; ++i) {
-    actors.local_id[i]    = 0xff;
-    actors.palette_idx[i] = 1; // default actor palette is index 1
+    actors.local_id[i] = 0xff;
     if (i < MAX_LOCAL_ACTORS) {
       local_actors.global_id[i] = 0xff;
     }

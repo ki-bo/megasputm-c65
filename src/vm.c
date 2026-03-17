@@ -998,8 +998,9 @@ uint8_t vm_calc_proximity(uint16_t actor_or_object_id1, uint16_t actor_or_object
   if (is_actor1 && !is_actor2) {
     // if object1 is an actor and object2 is an object, we need to correct the walk-to position
     // of the object to be in the closest box (seems walk-to positions are often outside of
-    // walk boxes, eg. the doorbell in MM)
-    walkbox_correct_position_to_closest_box(0, &x2, &y2);
+    // walk boxes, eg. the doorbell in MM). Use the actor id of #1 in that case, as this is
+    // then considering all reachable boxes for that actor. 
+    walkbox_correct_position_to_closest_box(actor_or_object_id1, &x2, &y2);
   }
 
   // calculate the distance between the two objects

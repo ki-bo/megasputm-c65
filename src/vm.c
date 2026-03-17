@@ -705,12 +705,7 @@ void vm_cut_scene_end(void)
   //debug_out("cut-scene ended");
   vm_write_var(VAR_OVERRIDE_HIT, 0);
   camera_state = vm_state.cs_camera_state;
-  if (camera_state & CAMERA_STATE_FOLLOW_ACTOR) {
-    vm_set_camera_follow_actor(VAR_DIRECT8(VAR_SELECTED_ACTOR));
-  }
-  else if (vm_state.cs_room != 0 && VAR_DIRECT8(VAR_SELECTED_ROOM) != vm_state.cs_room) {
-    vm_set_current_room(vm_state.cs_room);
-  }
+  vm_set_camera_follow_actor(VAR_DIRECT8(VAR_SELECTED_ACTOR));
   vm_write_var(VAR_CURSOR_STATE, vm_state.cs_cursor_state);
   vm_change_ui_flags(vm_state.cs_ui_state | UI_FLAGS_APPLY_CURSOR | UI_FLAGS_APPLY_FREEZE | UI_FLAGS_APPLY_INTERFACE);
   vm_state.cs_proc_slot = 0xff;
@@ -1099,7 +1094,7 @@ void vm_camera_pan_to(uint8_t x)
 {
   camera_target          = clamp_camera_x(x);
   camera_follow_actor_id = 0xff;
-  camera_state           = CAMERA_STATE_MOVE_TO_TARGET_POS;
+  camera_state           = CAMERA_STATE_MOVE_TO_TARGET_POS | CAMERA_STATE_MOVING;
 }
 
 void vm_print_sentence(void)

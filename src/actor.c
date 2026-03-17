@@ -353,7 +353,7 @@ void actor_next_step(uint8_t local_id)
   }
 
   if (local_actors.walk_dir[local_id] != old_walk_dir) {
-    // If the start_walking calls changed the walk direction, we stop here as the turning shall only begin the following frame.
+    // If any of the start_walking calls changed the walk direction, we stop here as the turning shall only begin the following frame.
     // This behavior was validated with the original interpreter.
     return;
   }
@@ -980,10 +980,10 @@ static void calculate_step(uint8_t local_id)
   uint8_t abs_x_diff = abs8(x_diff);
   uint8_t abs_y_diff = abs8(y_diff);
 
-  local_actors.x_accum[local_id]     = abs_x_diff;
   local_actors.x_inc[local_id]       = abs_x_diff;
-  local_actors.y_accum[local_id]     = abs_y_diff;
+  local_actors.x_accum[local_id]     = abs_x_diff / 2;
   local_actors.y_inc[local_id]       = abs_y_diff;
+  local_actors.y_accum[local_id]     = abs_y_diff / 2;
   local_actors.walk_step_x[local_id] = x_diff < 0 ? -1 : 1;
   local_actors.walk_step_y[local_id] = y_diff < 0 ? -1 : 1;
 
@@ -1064,6 +1064,9 @@ static void update_walk_direction(uint8_t local_id)
       if (!local_actors.walking[local_id]) {
         uint8_t actor_id = local_actors.global_id[local_id];
         target_dir = actors.dir[actor_id];
+      }
+      else if (walk_box_direction) {
+        target_dir = walk_box_direction;
       }
   }
 

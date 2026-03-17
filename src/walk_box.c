@@ -225,18 +225,14 @@ void walkbox_find_closest_box_point(uint8_t box_id, uint8_t *px, uint8_t *py)
   }
   else {
     // left of box
-    if (*px < box->topright_x && *px < box->bottomright_x) {
+    if (*px <= box->topleft_x && *px <= box->bottomleft_x) {
       //debug_out("  left of box");
-      uint8_t x1 = min(box->topleft_x, box->bottomleft_x);
-      uint8_t x2 = max(box->topleft_x, box->bottomleft_x);
-      find_closest_point_on_line(x1, box->top_y, x2, box->bottom_y, px, py);
+      find_closest_point_on_line(box->topleft_x, box->top_y, box->bottomleft_x, box->bottom_y, px, py);
     }
     // right of box
     else {
       //debug_out("  right of box");
-      uint8_t x1 = min(box->topright_x, box->bottomright_x);
-      uint8_t x2 = max(box->topright_x, box->bottomright_x);
-      find_closest_point_on_line(x1, box->top_y, x2, box->bottom_y, px, py);
+      find_closest_point_on_line(box->topright_x, box->top_y, box->bottomright_x, box->bottom_y, px, py);
     }
   }
 }

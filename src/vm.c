@@ -81,7 +81,6 @@ uint8_t  proc_slot_table_exec;
 uint8_t  proc_table_cleanup_needed;
 uint8_t  active_script_slot;
 uint16_t message_timer;
-uint8_t  actor_talking;
 
 uint8_t message_color;
 char message_buffer[256];
@@ -226,7 +225,6 @@ void vm_init(void)
   camera_x = 20;
   camera_state = 0;
   camera_follow_actor_id = 0xff;
-  actor_talking = 0xff;
   ui_state = 0;
   vm_state.message_speed = 6;
   prev_verb_highlighted = 0xff;
@@ -745,7 +743,7 @@ void vm_say_line(uint8_t actor_id)
     stop_current_actor_talking();
   }
 
-  actor_talking = actor_id;
+  vm_write_var(VAR_ACTOR_TALKING, actor_id);
  
   if (actor_id == 0xff) {
     // print-line " " will shut everybody's mouth
@@ -1488,6 +1486,7 @@ static void process_dialog(uint8_t jiffies_elapsed)
 
 static void stop_current_actor_talking(void)
 {
+  uint8_t actor_talking = VAR_DIRECT8(VAR_ACTOR_TALKING);
   if (actor_talking != 0xff) {
     actor_stop_talking(actor_talking);
   }
@@ -1495,6 +1494,7 @@ static void stop_current_actor_talking(void)
   vm_update_dialog();
   vm_write_var(VAR_MESSAGE_GOING, 0);
   vm_write_var(VAR_MSGLEN, 0);
+  vm_write_var(VAR_ACTOR_TALKING, 0);
 }
 
 static void stop_all_dialog(void)
@@ -1507,6 +1507,7 @@ static void stop_all_dialog(void)
   actor_stop_talking(0xff);
   vm_write_var(VAR_MESSAGE_GOING, 0);
   vm_write_var(VAR_MSGLEN, 0);
+  vm_write_var(VAR_ACTOR_TALKING, 0);
 }
 
 /**
@@ -1679,6 +1680,7 @@ static void handle_input(void)
       // handle restart key, ask user confirmation
       input_key_pressed = 0; // ack the F8 restart key
 
+      uint8_t actor_talking = VAR_DIRECT8(VAR_ACTOR_TALKING);
       if (actor_talking != 0xff) {
         actor_stop_talking(actor_talking);
       }
@@ -2312,7 +2314,6 @@ static void reset_game_state(void)
   camera_x                   = 20;
   camera_state               = 0;
   camera_follow_actor_id     = 0xff;
-  actor_talking              = 0xff;
   // this ensures that inventory_pos won't get reset to 0
   // (which should not happen when loading a savegame)
   last_selected_actor        = 0xff;

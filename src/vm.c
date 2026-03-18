@@ -598,7 +598,7 @@ void vm_set_current_room(uint8_t room_no)
   else {
     //debug_out("Activating new room %d", room_no);
     // activate new room data
-    load_room(room_no);
+    load_room(VAR_DIRECT8(VAR_REAL_SELECTED_ROOM));
     camera_x = 20;
     vm_write_var(VAR_CAMERA_X, camera_x);
     actor_new_room();

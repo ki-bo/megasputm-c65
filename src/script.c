@@ -1034,6 +1034,11 @@ static void jump_if_or_if_not_class_set(uint8_t class)
   int16_t  offset = read_word();
   uint8_t  class_is_set = vm_state.global_game_objects[obj_id] & class;
 
+  // bit 0 is unused in the classes bitfield, we use it to indicate inverted jump logic (for untouchable)
+  if (class & 1) {
+    class_is_set = !class_is_set ? class : 0;
+  }
+
   if (opcode & 0x40) {
     if (!class_is_set) {
       pc += offset;
@@ -1604,7 +1609,9 @@ static void assign_variable(void)
 
 static void jump_if_or_if_not_untouchable(void)
 {
-  jump_if_or_if_not_class_set(OBJ_CLASS_UNTOUCHABLE);
+  // Set bit 0 to indicate this jump uses inverted logic compared to the other 
+  // class-related jump opcodes
+  jump_if_or_if_not_class_set(OBJ_CLASS_UNTOUCHABLE | 1);
 }
 
 static void assign_bit_variable(void)

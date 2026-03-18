@@ -103,8 +103,7 @@ void actor_init(void)
 /**
   * @brief Map a palette from one index to another for the given actor.
   *
-  * This function maps a palette entry for the given actor. A new custom palette is created if the
-  * actor is not yet using one, as a copy of the default palette for actors. The palette index
+  * This function maps a palette entry for the given actor. The palette index
   * dest_idx will be overwritten with the default palette entry at src_idx.
   *
   * Actors are using a slightly different palette than the background and object rendering, as index
@@ -112,6 +111,8 @@ void actor_init(void)
   * index 1 for black, so the color at index 1 (blue for EGA and Amiga style rendering) is not
   * available for actors. Therefore, actors that need blue in their costume need to map blue to one
   * of the other palette entries (eg. for Dave in MM).
+  *
+  * The palette of the actor will be reset to default again when calling actor_change_costume.
   *
   * @param actor_id The id of the actor to map the palette for.
   * @param dest_idx The destination palette index to map the source palette to.
@@ -1055,24 +1056,47 @@ static void update_walk_direction(uint8_t local_id)
 {
   uint8_t target_dir = local_actors.walk_dir[local_id];
   uint8_t walk_box_direction = walkbox_get_box_classes(local_actors.cur_box[local_id]) & 0x07;
-  
+
   switch (walk_box_direction) {
+    case 0:
+      if (!local_actors.walking[local_id]) {
+        // If we are standing in a normal box the walk_dir shall be set to the actor's dir
+        uint8_t actor_id = local_actors.global_id[local_id];
+        target_dir = actors.dir[actor_id];
+      }
+      break;
     case 1:
+      // Enforce facing left/right only
       if (local_actors.walking[local_id]) {
         target_dir = local_actors.walk_step_x[local_id] < 0 ? FACING_LEFT : FACING_RIGHT;
       }
       else {
-        target_dir = FACING_RIGHT;
+        uint8_t actor_id = local_actors.global_id[local_id];
+        target_dir = actors.dir[actor_id] == FACING_RIGHT ? FACING_RIGHT : FACING_LEFT;
       }
+      break;
+    case 2:
+      // Enforce facing back/front only
+      if (local_actors.walking[local_id]) {
+        target_dir = local_actors.walk_step_y[local_id] < 0 ? FACING_BACK : FACING_FRONT;
+      }
+      else {
+        uint8_t actor_id = local_actors.global_id[local_id];
+        target_dir = actors.dir[actor_id] == FACING_FRONT ? FACING_FRONT : FACING_BACK;
+      }
+      break;
+    case 3:
+      target_dir = FACING_LEFT;
+      break;
+    case 4:
+      target_dir = FACING_RIGHT;
       break;
     case 5:
       target_dir = FACING_BACK;
       break;
-    default:
-      if (!local_actors.walking[local_id]) {
-        uint8_t actor_id = local_actors.global_id[local_id];
-        target_dir = actors.dir[actor_id];
-      }
+    case 6:
+      target_dir = FACING_FRONT;
+      break;
   }
 
   local_actors.walk_dir[local_id] = target_dir;

@@ -74,6 +74,8 @@ enum {
   VAR_ACTOR_RANGE_MIN = 19,
   VAR_ACTOR_RANGE_MAX = 20,
   VAR_CURSOR_STATE = 21,
+  VAR_CAMERA_MIN = 23,
+  VAR_CAMERA_MAX = 24,
   VAR_TIMER_NEXT = 25,
   VAR_SENTENCE_VERB = 26,
   VAR_SENTENCE_NOUN1 = 27,
@@ -214,6 +216,7 @@ extern struct vm        vm_state;
 extern uint8_t          reset_game;
 extern uint8_t          proc_slot_table_exec;
 extern char             message_buffer[256];
+extern uint16_t         room_width;
 extern volatile uint8_t script_watchdog;
 extern uint8_t          ui_state;
 extern uint16_t         camera_x;

@@ -1960,9 +1960,16 @@ static void update_room(void)
 
   uint8_t sub_opcode = read_byte();
   switch (sub_opcode) {
-  case 1:
-    fatal_error(ERR_NOT_IMPLEMENTED);
+  case 1: {
+    uint16_t max_cam = room_width - 20;
+    var1 = max(var1, 20);
+    var2 = max(var2, 20);
+    var1 = min(var1, max_cam);
+    var2 = min(var2, max_cam);
+    vm_write_var(VAR_CAMERA_MIN, var1);
+    vm_write_var(VAR_CAMERA_MAX, var2);
     break;
+  }
   case 2:
     //debug_out("opcode: %u v1 %u v2 %u", sub_opcode, var1, var2);
     fwd_gfx_copy_palette(0, 0, var1, var2);

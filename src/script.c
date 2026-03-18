@@ -1011,17 +1011,24 @@ static void read_encoded_string_null_terminated(char *dest)
       ++dest;
     }
     else {
-      if (c == 0x04) {
-        // special case char for printing integer variable
-        int16_t value = vm_read_var(read_byte());
-        dest += sprintf(dest, "%d", value);
-      }
-      else {
-        if (c == 0x07) {
+      switch (c) {
+        case 0x04: {
+          // special case char for printing integer variable
+          int16_t value = vm_read_var(read_byte());
+          dest += sprintf(dest, "%d", value);
+          break;
+        }
+        case 0x06: {
+          // insert name of object, identified by variable (id)
+          uint8_t obj_id = vm_read_var8(read_byte());
+          dest = vm_append_object_name(obj_id, dest);
+          break;
+        }
+        case 0x07:
           // special case char for printing ASCII character from variable
           c = vm_read_var8(read_byte());
-        }
-        *dest++ = c;
+        default:
+          *dest++ = c;
       }
     }
   }

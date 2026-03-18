@@ -950,6 +950,24 @@ void vm_set_object_name(uint16_t global_object_id, const char *name)
   }
 }
 
+char *vm_append_object_name(uint16_t global_object_id, char *str)
+{
+  SAVE_DS_AUTO_RESTORE
+
+  const char *name_ptr = get_object_name(global_object_id);
+  if (name_ptr) {
+    char c;
+    while ((c = *name_ptr)) {
+      if (c != '@') {
+        *str = c;
+        ++str;
+      }
+      ++name_ptr;
+    }
+  }
+  return str;
+}
+
 uint8_t vm_get_local_object_id(uint16_t global_object_id)
 {
   for (uint8_t i = 0; i < num_objects; ++i)

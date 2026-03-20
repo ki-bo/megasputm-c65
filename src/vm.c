@@ -720,6 +720,11 @@ void vm_begin_override(void)
   vm_state.cs_override_pc = script_get_current_pc();
 }
 
+uint8_t vm_is_player(uint8_t actor_id)
+{
+  return actor_id >= vm_read_var8(42) && actor_id <= vm_read_var8(43);
+}
+
 /**
   * @brief Outputs a text message on screen for the specified actor
   * 
@@ -2385,7 +2390,7 @@ static void read_walk_boxes(void)
   walk_boxes = (struct walk_box *)box_ptr;
   //debug_out("Reading %d walk boxes", num_walk_boxes);
   for (uint8_t i = 0; i < num_walk_boxes; ++i) {
-    //__auto_type box = (struct walk_box *)box_ptr;
+    __auto_type box = (struct walk_box *)box_ptr;
     //debug_out("Walk box %d:", i);
     //debug_out("  uy:  %d", box->top_y);
     //debug_out("  ly:  %d", box->bottom_y);
@@ -2395,6 +2400,9 @@ static void read_walk_boxes(void)
     //debug_out("  lrx: %d", box->bottomright_x);
     //debug_out("  mask: %x", box->mask);
     //debug_out("  classes: %x", box->classes);
+
+    walk_box_classes[i] = box->classes;
+
     box_ptr += sizeof(struct walk_box);
   }
   walk_box_matrix = box_ptr;

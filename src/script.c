@@ -1920,9 +1920,7 @@ static void set_box(void)
   uint8_t box_id = resolve_next_param8();
   uint8_t class  = read_byte();
   //debug_out("set-box %d to %d", box_id, class);
-  SAVE_DS_AUTO_RESTORE
-  map_ds_resource(room_res_slot);
-  walk_boxes[box_id].classes = class;
+  walk_box_classes[box_id] = class;
 }
 
 /**

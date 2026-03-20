@@ -44,6 +44,8 @@ extern uint8_t          num_walk_boxes;
 extern struct walk_box *walk_boxes;
 extern uint8_t         *walk_box_matrix;
 
+extern uint8_t          walk_box_classes[16];
+
 // main functions
 uint8_t walkbox_get_next_box(uint8_t cur_box, uint8_t target_box);
 uint8_t walkbox_get_box_masking(uint8_t box_id);

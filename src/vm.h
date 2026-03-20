@@ -255,7 +255,7 @@ void vm_set_script_wait_timer(int32_t negative_ticks);
 void vm_cut_scene_begin(void);
 void vm_cut_scene_end(void);
 void vm_begin_override(void);
-void vm_costume_init();
+uint8_t vm_is_player(uint8_t actor_id);
 void vm_say_line(uint8_t actor_id);
 uint8_t vm_get_first_script_slot_by_script_id(uint8_t script_id);
 uint8_t vm_is_script_running(uint8_t script_id);

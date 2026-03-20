@@ -23,6 +23,7 @@
 #include "map.h"
 #include "util.h"
 #include "vm.h"
+#include <stdint.h>
 #include <stdlib.h>
 
 //----------------------------------------------------------------------------------------------
@@ -32,6 +33,7 @@
 uint8_t          num_walk_boxes;
 struct walk_box *walk_boxes;
 uint8_t         *walk_box_matrix;
+uint8_t          walk_box_classes[16];
 
 //----------------------------------------------------------------------------------------------
 
@@ -69,11 +71,7 @@ uint8_t walkbox_get_box_masking(uint8_t box_id)
 
 uint8_t walkbox_get_box_classes(uint8_t box_id)
 {
-  SAVE_DS_AUTO_RESTORE
-  map_ds_resource(room_res_slot);
-  __auto_type box = walk_boxes[box_id];
-  uint8_t classes = box.classes;
-  return classes;
+  return walk_box_classes[box_id];
 }
 
 uint8_t walkbox_correct_position_to_closest_box(uint8_t actor_id, uint8_t *x, uint8_t *y)
@@ -91,9 +89,11 @@ uint8_t walkbox_correct_position_to_closest_box(uint8_t actor_id, uint8_t *x, ui
   //debug_out("Correct pos %d, %d", *x, *y);
   for (box_idx = num_walk_boxes - 1, walk_box = &walk_boxes[num_walk_boxes - 1]; box_idx >= 0; --box_idx, --walk_box) {
     // skip invisible walk boxes when determining a point within one of the available walk boxes
-    uint8_t class = walk_box->classes;
-    if (class & WALKBOX_CLASS_BOX_INVISIBLE && (!(class & WALKBOX_CLASS_BOX_PLAYER_ONLY) || VAR_DIRECT8(VAR_SELECTED_ACTOR) == actor_id)) {
+    uint8_t class = walk_box_classes[box_idx];
+    if (class & WALKBOX_CLASS_BOX_INVISIBLE) {
+      if (vm_is_player(actor_id) || !(class & WALKBOX_CLASS_BOX_PLAYER_ONLY)) {
         continue;
+      }
     }
     uint8_t walk_box_x = *x;
     uint8_t walk_box_y = *y;

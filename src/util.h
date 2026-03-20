@@ -105,10 +105,10 @@ uint8_t abs8(int8_t x);
 
 #ifdef DEBUG
 extern char msg[80];
-#define debug_out(...) sprintf(msg, __VA_ARGS__); \
-                       debug_msg(msg);
-#define debug_out2(...) sprintf(msg, __VA_ARGS__); \
-                        debug_msg2(msg);
+#define debug_out(...) { sprintf(msg, __VA_ARGS__); \
+                         debug_msg(msg); }
+#define debug_out2(...) { sprintf(msg, __VA_ARGS__); \
+                          debug_msg2(msg); }
 #else
 #define debug_out(...)
 #define debug_out2(...)

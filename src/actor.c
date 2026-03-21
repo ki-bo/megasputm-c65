@@ -922,7 +922,9 @@ static void calculate_next_box_point(uint8_t local_id)
   // There are boxes you can't reach (either locked or no transition to them).
   // In case of no transition, we will be told to stay in the current box.
   // Go to the closest point to the target that we can find in the current box.
-  if (next_box == cur_box || (walk_boxes[next_box].classes & WALKBOX_CLASS_BOX_LOCKED)) {
+  uint8_t actor_id   = local_actors.global_id[local_id];
+  uint8_t class = walk_box_classes[next_box];
+  if (next_box == cur_box || ((class & WALKBOX_CLASS_BOX_LOCKED) && !((class & WALKBOX_CLASS_BOX_PLAYER_ONLY) && !vm_is_player(actor_id)))) {
     uint8_t target_x = local_actors.walk_to_x[local_id];
     uint8_t target_y = local_actors.walk_to_y[local_id];
 
@@ -938,7 +940,6 @@ static void calculate_next_box_point(uint8_t local_id)
     return;
   }
 
-  uint8_t actor_id   = local_actors.global_id[local_id];
   uint8_t next_box_x = actors.x[actor_id];
   uint8_t next_box_y = actors.y[actor_id];
 

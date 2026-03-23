@@ -1247,6 +1247,7 @@ static void face_towards(void)
 
   uint8_t x2, y2;
   if (vm_get_object_position(object_or_actor_id, &x2, &y2)) {
+    walkbox_correct_position_to_closest_box(actor_id, &x2, &y2);
     uint8_t diff_x = abs8((int8_t)x2 - (int8_t)x1);
     uint8_t diff_y = abs8((int8_t)y2 - (int8_t)y1);
     uint8_t new_dir;

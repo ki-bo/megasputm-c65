@@ -27,6 +27,7 @@
 #include "gfx.h"
 #include "input.h"
 #include "inventory.h"
+#include "irq.h"
 #include "map.h"
 #include "sound_mod.h"
 #include "sound_sid.h"
@@ -134,11 +135,12 @@ void global_init(void)
   input_init();
 
   // init main engine code
-  res_init();    // resource module
-  inv_init();    // inventory
-  script_init(); // script parser
-  actor_init();  // actor module
-  vm_init();     // virtual machine and main game logic
+  res_init();           // resource module
+  inv_init();           // inventory
+  script_init();        // script parser
+  actor_init();         // actor module
+  vm_init();            // virtual machine and main game logic
+  irq_setup_handlers(); // setup irq handlers
 
   // load and init sound module (depends on use_sid_sounds, which gets set during vm_init() when loading the index)
   MAP_CS_DISKIO

@@ -27,11 +27,10 @@
 #include "error.h"
 #include "input.h"
 #include "io.h"
+#include "irq.h"
 #include "map.h"
 #include "memory.h"
 #include "resource.h"
-#include "sound_mod.h"
-#include "sound_sid.h"
 #include "util.h"
 #include "vm.h"
 #include <string.h>
@@ -366,32 +365,10 @@ void gfx_init()
   decode_flashlight_char((uint8_t *)flashlight_corner_tl_init, (uint8_t __far *)(FLASHLIGHT_CHARS + 128), 1);
   decode_flashlight_char((uint8_t *)flashlight_corner_tr_init, (uint8_t __far *)(FLASHLIGHT_CHARS + 192), 1);
 
-  setup_irq();
-
   UNMAP_CS
 }
 
 //-----------------------------------------------------------------------------------------------
-
-/**
-  * @brief Setup interrupt routine for the raster interrupt.
-  * 
-  * Code section: code_init
-  */
-void setup_irq(void)
-{
-  CPU_VECTORS.irq = &raster_irq;
-
-  VICIV.rasterline = 252;
-  VICIV.ctrl1 &= 0x7f;
-  VICIV.imr = 0x01;  // enable raster interrupt
-  VICIV.irr = VICIV.irr; // clear pending interrupts
-
-  CIA1.icr = 0x7f; // disable CIA1 interrupts
-  CIA2.icr = 0x7f; // disable CIA2 interrupts
-  CIA1.icr; // volatile reads will ack pending irqs
-  CIA2.icr;
-}
 
 /**
   * @brief Initialises the DMA lists.
@@ -580,96 +557,6 @@ static void decode_flashlight_char(uint8_t *char_data, uint8_t __far *dst, uint8
   * @{
   */
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="zdata"
-
-/// Counter increased every frame by a raster interrupt
-volatile uint8_t raster_irq_counter = 0;
-
-/**
-  * @brief Raster interrupt routine.
-  * 
-  * This function is called every frame. It updates the cursor position and
-  * appearance. A raster_irq counter is updated which will drive the timing 
-  * of the non-interrupt main loop and scripts. It is also used as vsync
-  * trigger to control the timing of the screen updates.
-  *
-  * This irq function is placed in the code section to make sure it is always
-  * visible and never overlayed by other banked code or data.
-  *
-  * Code section: code_main
-  */
-__attribute__((interrupt()))
-static void raster_irq ()
-{
-  if (!(VICIV.irr & 0x01)) {
-    // not a raster interrupt, ignore
-    return;
-  }
-
-  ++raster_irq_counter;
-
-  input_update();
-
-  if (script_watchdog < WATCHDOG_TIMEOUT) {
-    ++script_watchdog;
-  }
-
-  // set gfx MAP
-  __asm(" lda #0x20\n"
-        " ldx #0x21\n"
-        " ldy #0\n"
-        " ldz #0\n"
-        " map\n"
-        " eom\n"
-        :
-        :
-        : "a", "x", "y", "z");
-  update_cursor(script_watchdog == WATCHDOG_TIMEOUT);
-
-  /*
-  if (flashlight_irq_update) {
-    // set gfx2 MAP
-    __asm(" lda #0xe0\n"
-          " ldx #0x20\n"
-          " ldy #0x00\n"
-          " ldz #0x00\n"
-          " map\n"
-          " eom\n"
-          :
-          :
-          : "a", "x", "y", "z");
-
-    gfx_update_flashlight();
-  }
-  */
-
-  // set sound MAP
-  __asm(" lda #0x40\n"
-        " ldx #0x21\n"
-        " ldy #0\n"
-        " ldz #0\n"
-        " map\n"
-        " eom\n"
-        :
-        :
-        : "a", "x", "y", "z");
-
-  if (use_sid_sounds) {
-    c64_sound_update();
-  }
-  else {
-    sound_process();
-  }
-
-  VICIV.irr = VICIV.irr; // ack interrupt
-
-  // restore MAP
-  __asm(" ldq map_regs\n"
-        " map\n"
-        " eom\n"
-        :
-        :
-        : "a", "x", "y", "z");
-}
 
 void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
@@ -1678,6 +1565,53 @@ void gfx_clear_inventory(void)
   dma_trigger(&dmalist_clear_inventory);
 }
 
+/**
+  * @brief Updates the cursor.
+  *
+  * This function is called every frame by the raster interrupt. It updates the cursor position and
+  * appearance. It will hide and show the cursor based on ui_state flag UI_FLAGS_ENABLE_CURSOR.
+  *
+  * Code section: code_gfx
+  */
+void gfx_update_cursor(uint8_t snail_override)
+{
+  if (!(ui_state & UI_FLAGS_ENABLE_CURSOR)) {
+    VICII.spr_ena = 0xf0;
+    return;
+  }
+
+  uint16_t spr_pos_x = input_cursor_x + 24               - HOTSPOT_OFFSET_X;
+  uint8_t  spr_pos_y = input_cursor_y + (ntsc ? 26 : 50) - HOTSPOT_OFFSET_Y;
+  // cursor_image bit 1 = snail/regular cursor
+  if (!snail_override) {
+    // enable sprite 2 only = regular cursor
+    VICII.spr_ena  = 0xf2;
+    VICII.spr1_x   = LSB(spr_pos_x);
+    VICII.spr_hi_x = MSB(spr_pos_x) == 0 ? 0x00 : 0x02;
+    VICII.spr1_y   = spr_pos_y;
+  }
+  else {
+    // enable sprite 1 only = snail cursor
+    VICII.spr_ena  = 0xf1;
+    VICII.spr0_x   = LSB(spr_pos_x);
+    VICII.spr_hi_x = MSB(spr_pos_x) == 0 ? 0x00 : 0x01;
+    VICII.spr0_y   = spr_pos_y;
+  }
+
+  static const uint8_t cursor_color_rotate[] = { 8, 7, 15, 7 };
+  static uint8_t cursor_color_index = 0;
+  static uint8_t wait_frames = 8;
+
+  VICII.spr1_color = cursor_color_rotate[cursor_color_index];
+  if (--wait_frames == 0) {
+    wait_frames = 8;
+    ++cursor_color_index;
+    if (cursor_color_index == sizeof(cursor_color_rotate)) {
+      cursor_color_index = 0;
+    }
+  }
+}
+
 #pragma clang section text="code_gfx_helpscreen" rodata="cdata_gfx_helpscreen" data="data_gfx_helpscreen" bss="bss_gfx_helpscreen"
 void gfx_helpscreen(void)
 {
@@ -1785,53 +1719,6 @@ void reset_objects(void)
   next_obj_slot = 0;
   num_objects_drawn = 0;
   obj_draw_list_first = -1;
-}
-
-/**
-  * @brief Updates the cursor.
-  *
-  * This function is called every frame by the raster interrupt. It updates the cursor position and
-  * appearance. It will hide and show the cursor based on ui_state flag UI_FLAGS_ENABLE_CURSOR.
-  *
-  * Code section: code_gfx
-  */
-void update_cursor(uint8_t snail_override)
-{
-  if (!(ui_state & UI_FLAGS_ENABLE_CURSOR)) {
-    VICII.spr_ena = 0xf0;
-    return;
-  }
-
-  uint16_t spr_pos_x = input_cursor_x + 24               - HOTSPOT_OFFSET_X;
-  uint8_t  spr_pos_y = input_cursor_y + (ntsc ? 26 : 50) - HOTSPOT_OFFSET_Y;
-  // cursor_image bit 1 = snail/regular cursor
-  if (!snail_override) {
-    // enable sprite 2 only = regular cursor
-    VICII.spr_ena  = 0xf2;
-    VICII.spr1_x   = LSB(spr_pos_x);
-    VICII.spr_hi_x = MSB(spr_pos_x) == 0 ? 0x00 : 0x02;
-    VICII.spr1_y   = spr_pos_y;
-  }
-  else {
-    // enable sprite 1 only = snail cursor
-    VICII.spr_ena  = 0xf1;
-    VICII.spr0_x   = LSB(spr_pos_x);
-    VICII.spr_hi_x = MSB(spr_pos_x) == 0 ? 0x00 : 0x01;
-    VICII.spr0_y   = spr_pos_y;
-  }
-
-  static const uint8_t cursor_color_rotate[] = { 8, 7, 15, 7 };
-  static uint8_t cursor_color_index = 0;
-  static uint8_t wait_frames = 8;
-
-  VICII.spr1_color = cursor_color_rotate[cursor_color_index];
-  if (--wait_frames == 0) {
-    wait_frames = 8;
-    ++cursor_color_index;
-    if (cursor_color_index == sizeof(cursor_color_rotate)) {
-      cursor_color_index = 0;
-    }
-  }
 }
 
 /**

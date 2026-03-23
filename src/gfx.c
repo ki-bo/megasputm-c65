@@ -671,11 +671,11 @@ static void raster_irq ()
         : "a", "x", "y", "z");
 }
 
-void fwd_gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
+void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_GFX
-  gfx_copy_palette(src_palette, dst_palette, src_idx, dst_idx);
+  gfx_copy_palette(dst_palette, src_idx, dst_idx);
 }
 
 /** @} */ // gfx_runtime
@@ -946,13 +946,18 @@ void gfx_reset_room_palette(void)
   }
 }
 
-void gfx_copy_palette(uint8_t src_palette, uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
+void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
-  src_idx |= src_palette << 4;
+  VICIV.palsel = 0b01000100;
+  uint8_t r = PALETTE.red[src_idx];
+  uint8_t g = PALETTE.green[src_idx];
+  uint8_t b = PALETTE.blue[src_idx];
+
+  VICIV.palsel = 0b00000100;
   dst_idx |= dst_palette << 4;
-  PALETTE.red[dst_idx]   = PALETTE.red[src_idx];
-  PALETTE.green[dst_idx] = PALETTE.green[src_idx];
-  PALETTE.blue[dst_idx]  = PALETTE.blue[src_idx];
+  PALETTE.red[dst_idx]   = r;
+  PALETTE.green[dst_idx] = g;
+  PALETTE.blue[dst_idx]  = b;
 }
 
 void gfx_reset_actor_palette(uint8_t palette_idx)

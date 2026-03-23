@@ -123,7 +123,7 @@ void actor_map_palette(uint8_t actor_id, uint8_t dest_idx, uint8_t src_idx)
   SAVE_CS_AUTO_RESTORE
   MAP_CS_GFX
   uint8_t palette_idx = actor_id + 1;
-  gfx_copy_palette(0, palette_idx, src_idx, dest_idx);
+  gfx_copy_palette(palette_idx, src_idx, dest_idx);
 }
 
 void actor_put_in_room(uint8_t actor_id, uint8_t room_no)

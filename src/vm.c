@@ -2001,6 +2001,13 @@ static void override_cutscene(void)
     }
     vm_write_var(VAR_OVERRIDE_HIT, 1);
   }
+  else {
+    UNMAP_CS
+    // no cutscene was running, provide override key press to input event script
+    vm_write_var(VAR_INPUT_EVENT, INPUT_EVENT_KEYPRESS);
+    vm_write_var(VAR_CURRENT_KEY, VAR_DIRECT8(VAR_OVERRIDE_KEY));
+    script_start(SCRIPT_ID_INPUT_EVENT);
+  }
 }
 
 static void update_sentence_line(void)

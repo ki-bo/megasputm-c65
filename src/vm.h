@@ -284,6 +284,7 @@ void vm_verb_new(uint8_t slot, uint8_t verb_id, uint8_t x, uint8_t y, const char
 void vm_verb_delete(uint8_t slot);
 void vm_verb_set_state(uint8_t slot, uint8_t state);
 char *vm_verb_get_name(uint8_t slot);
+void vm_insert_savegames_image(void);
 uint8_t vm_savegame_exists(uint8_t slot);
 uint8_t vm_save_game(uint8_t slot);
 uint8_t vm_load_game(uint8_t slot);

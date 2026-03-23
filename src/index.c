@@ -34,3 +34,4 @@ uint16_t index_lang_chks[LANG_COUNT] = {
 };
 
 char disk_image[] = "zak0.d81";
+char disk_saves[] = "zaksaves.d81";

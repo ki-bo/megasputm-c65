@@ -23,7 +23,7 @@
 #include "hyppo.h"
 
 #pragma clang section bss="data_hyppo"
-char hyppo_xferbuf[11];
+char hyppo_xferbuf[13];
 
 #pragma clang section text="code"
 void hyppo_mount(char *filename)

@@ -529,6 +529,13 @@ void diskio_check_motor_off(uint8_t elapsed_jiffies)
   jiffies_elapsed_since_last_drive_access = 0;
 }
 
+void diskio_insert_savegames_image(void)
+{
+  if (!diskio_is_real_drive()) {
+    hyppo_mount(disk_saves);
+  }
+}
+
 uint8_t diskio_file_exists(const char *filename)
 {
   search_file(filename, 0x81);

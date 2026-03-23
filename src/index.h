@@ -43,3 +43,4 @@ enum {
 extern char disk_header[29];
 extern uint16_t index_lang_chks[LANG_COUNT];
 extern char disk_image[];
+extern char disk_saves[];

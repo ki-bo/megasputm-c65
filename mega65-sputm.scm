@@ -73,7 +73,7 @@
         )
 
         ; page aligned memory in lower 32kb space for hyppo filename transfer
-        (memory bss-hyppo-xfer (address (#x200 . #x20a))
+        (memory bss-hyppo-xfer (address (#x200 . #x20c))
                 (section
                         data_hyppo
                 )
@@ -81,7 +81,7 @@
 
         ; Memory for the runtime module
         ; The runtime code will be relocated to here during startup
-        (memory m0-0 (address (#x20b . #x1fff))
+        (memory m0-0 (address (#x20d . #x1fff))
                 (scatter-to runtime_copy)
                 (section
                         code

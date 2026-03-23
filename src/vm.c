@@ -113,6 +113,7 @@ uint8_t use_sid_sounds;
 
 static const uint8_t savegame_magic[] = {'M', '6', '5', 'Z', 'A', 'K', 'M'};
 static char savegame_file[] = "ZAK.SAV.0";
+static uint8_t savegames_image_mounted;
 static const uint8_t verb_keys[] = {
   0x71, 0x77, 0x65, 0x72, 0x74, // q w e r t
   0x61, 0x73, 0x64, 0x66, 0x67, // a s d f g
@@ -1206,6 +1207,17 @@ char *vm_verb_get_name(uint8_t slot)
   return vm_state.verbs.name[slot];
 }
 
+void vm_insert_savegames_image(void)
+{
+  if (savegames_image_mounted) {
+    return;
+  }
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_DISKIO
+  diskio_insert_savegames_image();
+  savegames_image_mounted = 1;
+}
+
 uint8_t vm_savegame_exists(uint8_t slot)
 {
   SAVE_CS_AUTO_RESTORE
@@ -1922,6 +1934,9 @@ static void execute_sentence_stack(void)
 static void load_room(uint8_t room_no)
 {
   __auto_type room_hdr = (struct room_header *)RES_MAPPED;
+
+  // reset flag indicating that a savegames image was already mounted when loading any room
+  savegames_image_mounted = 0;
 
   room_res_slot = res_provide(RES_TYPE_ROOM, room_no, 0);
   res_activate_slot(room_res_slot);

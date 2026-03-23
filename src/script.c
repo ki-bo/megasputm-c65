@@ -1715,6 +1715,7 @@ static void savegame_operation(void)
       break;
     
     case 0xc0:
+      vm_insert_savegames_image();
       if (vm_savegame_exists(savegame_slot)) {
         result = 6;
       }

@@ -296,10 +296,13 @@ void gfx_init()
   VICIV.linestep  = CHRCOUNT * 2; // 240 bytes per row (2 bytes per char)
 
   // setup EGA palette
-  for (uint8_t i = 0; i < sizeof(palette_red); ++i) {
-    PALETTE.red[i]   = palette_red[i];
-    PALETTE.green[i] = palette_green[i];
-    PALETTE.blue[i]  = palette_blue[i];
+  for (uint8_t j = 0; j < 16; ++j) {
+    for (uint8_t i = 0; i < sizeof(palette_red); ++i) {
+      uint8_t idx = (j << 4) | i;
+      PALETTE.red[idx]   = palette_red[i];
+      PALETTE.green[idx] = palette_green[i];
+      PALETTE.blue[idx]  = palette_blue[i];
+    }
   }
 
   // actor-in-the-dark palette
@@ -309,15 +312,6 @@ void gfx_init()
     PALETTE.green[i] = palette_green[src_index];
     PALETTE.blue[i]  = palette_blue[src_index];
   }
-
-  // sprite palette
-  VICIV.palsel = 0b01000000; // select palette 01 for editing
-  for (uint8_t i = 0; i < sizeof(palette_red); ++i) {
-    PALETTE.red[i]   = palette_red[i];
-    PALETTE.green[i] = palette_green[i];
-    PALETTE.blue[i]  = palette_blue[i];
-  }
-  VICIV.palsel = 0b00000100; // select palette 00 for editing and use in text, use palette 01 for sprites
 
   // setup cursors / sprites
   VICII.spr_bg_prio     = 0;                                       // sprites have priority over background
@@ -833,34 +827,33 @@ void gfx_start(void)
   */
 void gfx_reset_palettes(void)
 {
-  for (uint8_t p = 1; p < 15; ++p) {
+  // We use 13 actor palettes
+  for (uint8_t p = 1; p < 14; ++p) {
     gfx_reset_actor_palette(p);
   }
 }
 
 void gfx_reset_room_palette(void)
 {
-  // copy the color data back from the sprite palette (which is the default EGA palette still)
+  // copy the color data back from the text palette 0 (which is never modified)
   for (uint8_t i = 0; i < 16; ++i) {
-    VICIV.palsel = 0b01000100;
     uint8_t r = PALETTE.red[i];
     uint8_t g = PALETTE.green[i];
     uint8_t b = PALETTE.blue[i];
-    VICIV.palsel = 0b00000100;
-    PALETTE.red[i]   = r;
-    PALETTE.green[i] = g;
-    PALETTE.blue[i]  = b;
+    uint8_t dest = (14 << 4) | i;
+    PALETTE.red[dest]   = r;
+    PALETTE.green[dest] = g;
+    PALETTE.blue[dest]  = b;
   }
 }
 
 void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
-  VICIV.palsel = 0b01000100;
+  // Copying a color from the text palette 0 to the destination palette
   uint8_t r = PALETTE.red[src_idx];
   uint8_t g = PALETTE.green[src_idx];
   uint8_t b = PALETTE.blue[src_idx];
 
-  VICIV.palsel = 0b00000100;
   dst_idx |= dst_palette << 4;
   PALETTE.red[dst_idx]   = r;
   PALETTE.green[dst_idx] = g;
@@ -877,12 +870,10 @@ void gfx_reset_actor_palette(uint8_t palette_idx)
       PALETTE.blue[target_idx]  = 0;
     }
     else {
-      // copy the color data back from the sprite palette (which is the default EGA palette still)
-      VICIV.palsel = 0b01000100;
+      // copy the color data back from the text palette 0 (which is the default EGA palette still)
       uint8_t r = PALETTE.red[src_idx];
       uint8_t g = PALETTE.green[src_idx];
       uint8_t b = PALETTE.blue[src_idx];
-      VICIV.palsel = 0b00000100;
       PALETTE.red[target_idx]   = r;
       PALETTE.green[target_idx] = g;
       PALETTE.blue[target_idx]  = b;      
@@ -1710,7 +1701,7 @@ static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, ui
       }
     }
     if (!keep_color) {
-      color_strip[y] = col_byte;
+      color_strip[y] = col_byte | (14 < 4);
     }
 
     ++y;

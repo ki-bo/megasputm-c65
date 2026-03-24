@@ -1972,7 +1972,9 @@ static void update_room(void)
   }
   case 2:
     //debug_out("opcode: %u v1 %u v2 %u", sub_opcode, var1, var2);
-    fwd_gfx_copy_palette(0, var1, var2);
+    // Modify palette 14 as it is the room palette
+    fwd_gfx_copy_palette(14, var1, var2);
+    vm_update_bg();
     break;
   default:
     break;

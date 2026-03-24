@@ -2066,6 +2066,7 @@ static void prepare_fade(void)
   screenptr1 = FAR_U8_PTR(SCREEN_RAM + bgoffs);
   screenptr2 = FAR_U8_PTR(COLRAM + bgoffs);
   singularity = 2;
+  uint8_t colram_val = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 11 ? 0x10 : 0x50;
 
   for (uint8_t j = 0; j < 16; ++j) {
     // *(screenptr1++) = 0x00;
@@ -2076,7 +2077,7 @@ static void prepare_fade(void)
         " ldz #0 \n"
         " lda #0 \n"
         " sta [screenptr1], z \n"
-        " lda #0x10 \n"
+        " lda %0 \n"
         " sta [screenptr2], z \n"
         " inz \n"
         " lda #0 \n"
@@ -2091,7 +2092,7 @@ static void prepare_fade(void)
         " adcq singularity \n"
         " stq screenptr2 \n"
         :
-        :
+        : "Kzp8" (colram_val)
         : "a", "x", "y", "z");
 
     // screenptr1 += lineoffs;

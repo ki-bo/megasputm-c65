@@ -1649,7 +1649,6 @@ static void redraw_screen(void)
 {
   MAP_CS_GFX
 
-
   uint8_t lights_on = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 11;
 
   if (!lights_on) {

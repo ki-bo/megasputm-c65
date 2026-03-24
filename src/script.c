@@ -2567,7 +2567,7 @@ static void stop_script(void)
 static void closest_actor(void)
 {
   uint8_t var_idx = read_byte();
-  uint8_t actor_or_object_id = resolve_next_param16();
+  uint16_t actor_or_object_id = resolve_next_param16();
 
   uint8_t cur_actor        = VAR_DIRECT(VAR_ACTOR_RANGE_MAX);
   uint8_t min_actor        = VAR_DIRECT(VAR_ACTOR_RANGE_MIN);

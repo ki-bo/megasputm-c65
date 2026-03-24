@@ -137,6 +137,16 @@ static const uint8_t flashlight_corner_tr_init[] = {
 
 //-----------------------------------------------------------------------------------------------
 
+#pragma clang section bss="zzpage"
+// ZP variables used for fade in and out
+uint32_t singularity;
+uint8_t __far *screenptr1;
+uint8_t __far *screenptr2;
+uint8_t *bufferptr1;
+uint8_t *bufferptr2;
+
+//-----------------------------------------------------------------------------------------------
+
 #pragma clang section data="data_gfx" rodata="cdata_gfx" bss="bss_gfx"
 __attribute__((aligned(64))) static uint8_t cursor_snail[sizeof(cursor_snail_init)];
 __attribute__((aligned(64))) static uint8_t cursor_cross[sizeof(cursor_cross_init)];
@@ -188,6 +198,8 @@ static dmalist_t dmalist_clear_verbs;
 static dmalist_t dmalist_clear_inventory;
 static dmalist_two_options_t dmalist_clear_dialog_colram;
 
+#pragma clang section bss="zdata"
+// Putting this into zdata to make it visible both to code_gfx and code_gfx2 functions
 static uint16_t times_chrcount[25];
 
 //-----------------------------------------------------------------------------------------------
@@ -196,8 +208,6 @@ static uint16_t times_chrcount[25];
 static void setup_irq(void);
 static void init_dma_lists(void);
 static void decode_flashlight_char(uint8_t *char_data, uint8_t __far *dst, uint8_t flip_y);
-// Private interrupt function
-static void raster_irq(void);
 // Private gfx functions
 static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, uint8_t height);
 static void reset_objects(void);
@@ -208,6 +218,12 @@ static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t scr
 static void apply_actor_masking(void);
 static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_lines);
 static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst);
+// Private gfx2 functions
+static void draw_fade_line(uint8_t copy, uint8_t count);
+static uint32_t fade_get_screen(uint8_t line);
+static uint16_t fade_get_backbuf(uint8_t line);
+static void draw_fade_box(uint8_t top, uint8_t left, uint8_t bottom, uint8_t right, uint8_t copy);
+static void prepare_fade(void);
 // private gfx helpscreen functions
 static void draw_helpscreen_border(void);
 static void print_helpscreen_text(uint8_t x, uint8_t y, const char *text, uint8_t color);
@@ -571,6 +587,57 @@ void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 
 #pragma clang section text="code_gfx2" rodata="cdata_gfx2" data="data_gfx2" bss="zdata"
 
+void gfx2_fade_in(void) 
+{
+  //debug_out("fade in")
+  SAVE_DS_AUTO_RESTORE
+  UNMAP_DS
+
+  prepare_fade();
+
+  uint8_t col = 19;
+  uint8_t row = 7;
+  while (col) {
+    draw_fade_box(row, col, 15 - row, 39 - col, 1);
+
+    if (row && (col & 0x01))
+      --row;
+
+    if (col) {
+      --col;
+    }
+
+    irq_wait_vsync();
+  }
+}
+
+/**
+  * @brief Fades out the graphics area of the screen.
+  *
+  * Code section: code_gfx
+  */
+void gfx2_fade_out(void)
+{
+  SAVE_DS_AUTO_RESTORE
+  UNMAP_DS
+
+  prepare_fade();
+
+  uint8_t row = 0;
+  uint8_t col = 0;
+  while ((col < 20)) {
+    draw_fade_box(row, col, 15 - row, 39 - col, 0);
+
+    if (row < 7) 
+      ++row;
+
+    if (col < 20)
+      ++col;
+
+    irq_wait_vsync();
+  }
+}
+
 /**
   * @brief Draws the flashlight overlay in a dark room.
   *
@@ -582,7 +649,7 @@ void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
   * The rrb layers are put before any actor rrb layers in the screen rows so the
   * actors will appear in front of them.
   */
-void gfx_update_flashlight(void)
+void gfx2_update_flashlight(void)
 {
   SAVE_DS_AUTO_RESTORE
 
@@ -750,53 +817,6 @@ void gfx_start(void)
   // the whole byte directly, making sure we keep the MSB clear.
   VICII.ctrl1 = 0x1b; // enable video output
   __enable_interrupts();
-}
-
-/**
-  * @brief Fades out the graphics area of the screen.
-  *
-  * Code section: code_gfx
-  */
-void gfx_fade_out(void)
-{
-  __auto_type screen_ptr = FAR_U8_PTR(SCREEN_RAM) + CHRCOUNT * 2 * 2;
-
-  uint16_t num_chars = 16 * CHRCOUNT * 2;
-  do {
-    *screen_ptr = 0;
-    ++screen_ptr;
-  }
-  while (--num_chars != 0);
-}
-
-/**
-  * @brief Waits for the next jiffy timer increase.
-  *
-  * The jiffy counter is updated every raster irq. This function will block until the jiffy
-  * counter is updated the next time.
-  * 
-  * @return The number of jiffies that have passed since the last call to this function.
-  *
-  * Code section: code_gfx
-  */
-uint8_t gfx_wait_for_jiffy_timer(void)
-{
-  static uint8_t last_raster_irq_counter = 0;
-  while (last_raster_irq_counter == raster_irq_counter);
-  uint8_t elapsed_jiffies = raster_irq_counter - last_raster_irq_counter;
-  last_raster_irq_counter = raster_irq_counter;
-  return elapsed_jiffies;
-}
-
-/**
-  * @brief Waits for the next frame.
-  *
-  * Code section: code_gfx
-  */
-void gfx_wait_vsync(void)
-{
-  uint8_t counter = raster_irq_counter;
-  while (counter == raster_irq_counter);
 }
 
 /**
@@ -1613,6 +1633,7 @@ void gfx_update_cursor(uint8_t snail_override)
 }
 
 #pragma clang section text="code_gfx_helpscreen" rodata="cdata_gfx_helpscreen" data="data_gfx_helpscreen" bss="bss_gfx_helpscreen"
+
 void gfx_helpscreen(void)
 {
   memset32(FAR_U16_PTR(SCREEN_RAM), 0x00, 6000);
@@ -1657,6 +1678,7 @@ void gfx_helpscreen(void)
   */
 
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
+
 static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, uint8_t height)
 {
   uint8_t rle_counter = 1;
@@ -1954,7 +1976,202 @@ static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t
   }
 }
 
+#pragma clang section text="code_gfx2" rodata="cdata_gfx2" data="data_gfx2" bss="zdata"
+
+static void draw_fade_line(uint8_t copy, uint8_t count)
+{
+  __asm volatile (
+        "  ldx #0    \n" 
+        "`loop`:    \n"
+        "  phx       \n"
+        "  lda %0    \n"
+        "  beq `clear` \n"
+        "  ldz #0    \n"
+        "  ldy #0    \n"
+        "  lda (bufferptr1), y \n"
+        "  sta [screenptr1], z \n"
+        "  inz       \n"
+        "  iny       \n"
+        "  lda (bufferptr1), y \n"
+        "  bra `finish` \n"
+        "`clear`: \n"
+        "  ldz #0    \n"
+        "  lda #0x20 \n"
+        "  sta [screenptr1], z \n"
+        "  inz       \n"
+        "  lda #0x00 \n"
+        "`finish`: \n"
+        "  sta [screenptr1], z \n"
+        "`skip`: \n"
+        "  clc \n"
+        "  ldq screenptr1 \n"
+        "  adcq singularity \n"
+        "  stq screenptr1 \n"
+        "  clc \n"
+        "  lda bufferptr1 \n"
+        "  adc singularity \n"
+        "  sta bufferptr1 \n"
+        "  lda bufferptr1 + 1 \n"
+        "  adc singularity + 1 \n"
+        "  sta bufferptr1 + 1 \n"
+        "  plx \n"
+        "  inx \n"
+        "  cpx %1 \n"
+        "  bne `loop`"
+        : 
+        : "Kzp8" (copy), "Kzp8" (count)
+        : "a", "x", "y", "z");
+}
+
+static uint32_t fade_get_screen(uint8_t line) 
+{
+  uint32_t screenoffs = SCREEN_RAM + times_chrcount[2 + line] * 2;
+  return screenoffs;
+} 
+
+static uint16_t fade_get_backbuf(uint8_t line) 
+{
+  uint32_t bufferoffs = BACKBUFFER_SCREEN + times_chrcount[line] * 2;
+  return bufferoffs;
+} 
+
+static void draw_fade_box(uint8_t top, uint8_t left, uint8_t bottom, uint8_t right, uint8_t copy)
+{
+  //debug_out("fb %d, %d %d %d %d", copy, top, left, bottom, right);
+
+  uint8_t left2 = (left + 1) * 2;
+  uint8_t right2 = (right + 1) * 2;
+
+  singularity = CHRCOUNT * 2;
+
+  __auto_type screenoffs = fade_get_screen(top);
+  __auto_type bufferoffs = fade_get_backbuf(top);
+
+  screenptr1 = FAR_U8_PTR(screenoffs + left2);
+  bufferptr1 = NEAR_U8_PTR(bufferoffs + left2);
+  screenptr2 = screenptr1;
+  bufferptr2 = bufferptr1;
+  draw_fade_line(copy, bottom - top + 1);
+
+  screenptr1 = FAR_U8_PTR(screenoffs + right2);
+  bufferptr1 = NEAR_U8_PTR(bufferoffs + right2);
+  draw_fade_line(copy, bottom - top + 1);
+
+  singularity = 2;
+  screenptr1 = screenptr2;
+  bufferptr1 = bufferptr2;
+  draw_fade_line(copy, right - left + 1);
+
+  screenptr1 = FAR_U8_PTR(fade_get_screen(bottom) + left2);
+  bufferptr1 = NEAR_U8_PTR(fade_get_backbuf(bottom) + left2);
+  draw_fade_line(copy, right - left + 1);
+} 
+
+static void prepare_fade(void)
+{
+  uint16_t bgoffs = CHRCOUNT * 2 * 2;
+  uint16_t lineoffs = 40 * 2;
+
+  screenptr1 = FAR_U8_PTR(SCREEN_RAM + bgoffs);
+  screenptr2 = FAR_U8_PTR(COLRAM + bgoffs);
+  singularity = 2;
+
+  for (uint8_t j = 0; j < 16; ++j) {
+    // *(screenptr1++) = 0x00;
+    // *(screenptr1++) = 0x00;
+    // *(screenptr2++) = 0x10;
+    // *(screenptr2++) = 0x00;
+    __asm(
+        " ldz #0 \n"
+        " lda #0 \n"
+        " sta [screenptr1], z \n"
+        " lda #0x10 \n"
+        " sta [screenptr2], z \n"
+        " inz \n"
+        " lda #0 \n"
+        " sta [screenptr1], z \n"
+        " sta [screenptr2], z \n"
+        " clc \n"
+        " ldq screenptr1 \n"
+        " adcq singularity \n"
+        " stq screenptr1 \n"
+        " clc \n"
+        " ldq screenptr2 \n"
+        " adcq singularity \n"
+        " stq screenptr2 \n"
+        :
+        :
+        : "a", "x", "y", "z");
+
+    // screenptr1 += lineoffs;
+    // screenptr2 += lineoffs;
+
+    singularity = lineoffs;
+    __asm(
+        " clc \n"
+        " ldq screenptr1 \n"
+        " adcq singularity \n"
+        " stq screenptr1 \n"
+        " clc \n"
+        " ldq screenptr2 \n"
+        " adcq singularity \n"
+        " stq screenptr2 \n"
+        :
+        :
+        : "a", "x", "y", "z"
+      );
+
+
+    // for (uint8_t i = 0; i < 40; i++) {
+    //   *(screenptr1++) = 0x2e;
+    //   *(screenptr1++) = 0x00;
+    //   *(screenptr2++) = 0x00;
+    //   *(screenptr2++) = 0xff;
+    // }
+
+    // bufferptr1 += times_chrcount[2];
+
+    // *(screenptr1++) = 0x40;
+    // *(screenptr1++) = 0x01;
+    // *(screenptr2++) = 0x10;
+    // *(screenptr2++) = 0x00;
+
+    singularity = 2;
+
+    for (uint16_t x = 0; x < CHRCOUNT - 41; x++) {
+      // *(screenptr1++) = 0x00;
+      // *(screenptr1++) = 0x00;
+      // *(screenptr2++) = 0x00;
+      // *(screenptr2++) = 0xff;
+
+    __asm(
+        " ldz #0 \n"
+        " lda #0 \n"
+        " sta [screenptr1], z \n"
+        " sta [screenptr2], z \n"
+        " inz \n"
+        " sta [screenptr1], z \n"
+        " sta [screenptr2], z \n"
+        " clc \n"
+        " ldq screenptr1 \n"
+        " adcq singularity \n"
+        " stq screenptr1 \n"
+        " clc \n"
+        " ldq screenptr2 \n"
+        " adcq singularity \n"
+        " stq screenptr2 \n"
+        :
+        :
+        : "a", "x", "y", "z");
+    }
+
+    // screenptr1 += (CHRCOUNT - 42) * 2;
+    // screenptr2 += (CHRCOUNT - 42) * 2;
+  } 
+}
+
 #pragma clang section text="code_gfx_helpscreen" rodata="cdata_gfx_helpscreen" data="data_gfx_helpscreen" bss="bss_gfx_helpscreen"
+
 static void draw_helpscreen_border(void)
 {
   uint16_t color = 0x0e00;

@@ -127,7 +127,7 @@ void global_init(void)
   diskio_init();
 
   // load and init gfx module (CS_DISKIO is still mapped from diskio_init)
-  diskio_load_file(0, "M10", (uint8_t __far *)(0x11800)); // load gfx2 code
+  diskio_load_file(0, "M10", (uint8_t __far *)(0x11770)); // load gfx2 code
   diskio_load_file(0, "M12", (uint8_t __far *)(0x14000)); // load gfx code
   gfx_init();
  

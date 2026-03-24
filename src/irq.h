@@ -21,10 +21,12 @@
 
 #include <stdint.h>
 
-extern volatile uint8_t raster_irq_counter;
-
 // code_init functions
 void irq_setup_handlers(void);
+
+// code_main functions
+uint8_t irq_wait_for_jiffy_timer(void);
+void irq_wait_vsync(void);
 
 // code_main interrupt handlers
 void irq_main_handler(void);

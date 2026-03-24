@@ -57,7 +57,37 @@ void irq_setup_handlers(void)
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="zdata"
 
 /// Counter increased every frame by a raster interrupt
-volatile uint8_t raster_irq_counter = 0;
+volatile uint8_t raster_irq_counter;
+
+/**
+  * @brief Waits for the next jiffy timer increase.
+  *
+  * The jiffy counter is updated every raster irq. This function will block until the jiffy
+  * counter is updated the next time.
+  * 
+  * @return The number of jiffies that have passed since the last call to this function.
+  *
+  * Code section: code_gfx
+  */
+uint8_t irq_wait_for_jiffy_timer(void)
+{
+  static uint8_t last_raster_irq_counter = 0;
+  while (last_raster_irq_counter == raster_irq_counter);
+  uint8_t elapsed_jiffies = raster_irq_counter - last_raster_irq_counter;
+  last_raster_irq_counter = raster_irq_counter;
+  return elapsed_jiffies;
+}
+
+/**
+  * @brief Waits for the next frame.
+  *
+  * Code section: code_gfx
+  */
+void irq_wait_vsync(void)
+{
+  uint8_t counter = raster_irq_counter;
+  while (counter == raster_irq_counter);
+}
 
 /**
   * @brief Raster interrupt routine.
@@ -113,7 +143,7 @@ void irq_main_handler(void)
           :
           : "a", "x", "y", "z");
 
-    gfx_update_flashlight();
+    gfx2_update_flashlight();
   }
   */
 

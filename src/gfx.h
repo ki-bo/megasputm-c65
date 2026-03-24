@@ -39,13 +39,12 @@ void gfx_init(void);
 void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx);
 
 // code_gfx2 functions
-void gfx_update_flashlight(void);
+void gfx2_fade_in(void);
+void gfx2_fade_out(void);
+void gfx2_update_flashlight(void);
 
 // code_gfx functions
 void gfx_start(void);
-void gfx_fade_out(void);
-uint8_t gfx_wait_for_jiffy_timer(void);
-void gfx_wait_vsync(void);
 void gfx_reset_palettes(void);
 void gfx_reset_room_palette(void); 
 void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx);

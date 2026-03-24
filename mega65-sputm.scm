@@ -157,7 +157,7 @@
                 )
         )
         ; memory in bank 0 for mapping additional gfx module (gfx2)
-        (memory banked-code-0 (address (#x3770 . #x3fbf)) 
+        (memory banked-code-0 (address (#x3770 . #x3fff)) 
                 (scatter-to bank1_1770)
                 (section
                         code_gfx2
@@ -268,10 +268,7 @@
         )
 
         (memory m1-0 (address (#x11770 . #x11fff))
-                (section 
-                        (bank1_1770 #x11770)
-                        (sprites    #x11fc0)
-                )
+                (section bank1_1770)
         )
 
         (memory m1-1 (address (#x12000 . #x13fff))

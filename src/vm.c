@@ -28,6 +28,7 @@
 #include "input.h"
 #include "inventory.h"
 #include "io.h"
+#include "irq.h"
 #include "map.h"
 #include "memory.h"
 #include "resource.h"
@@ -70,6 +71,7 @@ uint8_t lang;
 uint8_t restart_key_yes;
 
 volatile uint8_t script_watchdog;
+uint8_t need_fadein;
 uint8_t ui_state;
 uint16_t camera_x;
 uint16_t camera_target;
@@ -288,8 +290,9 @@ __task void vm_mainloop(void)
         sound_reset();
       }
 
+      MAP_CS_GFX2
+      gfx2_fade_out();
       MAP_CS_GFX
-      gfx_fade_out();
       gfx_clear_bg_image();
       gfx_reset_actor_drawing();
       gfx_reset_palettes();
@@ -421,7 +424,7 @@ __task void vm_mainloop(void)
       }
 
       //VICIV.bordercol = 0x00;
-      gfx_wait_vsync();
+      irq_wait_vsync();
       //VICIV.bordercol = 0x03;
       if (screen_update_needed & SCREEN_UPDATE_DIALOG) {
         if (print_message_ptr) {
@@ -433,6 +436,12 @@ __task void vm_mainloop(void)
       }
 
       if (screen_update_needed & (SCREEN_UPDATE_BG | SCREEN_UPDATE_ACTORS)) {
+        if (need_fadein) {
+          MAP_CS_GFX2
+          gfx2_fade_in();
+          MAP_CS_GFX
+          need_fadein = 0;
+        }
         gfx_update_main_screen();
       }
 
@@ -456,7 +465,7 @@ __task void vm_mainloop(void)
     if (flashlight_on) {
       //VICIV.bordercol = 0x01;
       MAP_CS_GFX2
-      gfx_update_flashlight();
+      gfx2_update_flashlight();
       UNMAP_CS
       //VICIV.bordercol = 0x00;
       //gfx_flashlight_irq_update(1);
@@ -563,7 +572,9 @@ void vm_set_current_room(uint8_t room_no)
 
   MAP_CS_GFX
   gfx_clear_dialog();
-  gfx_fade_out();
+  MAP_CS_GFX2
+  gfx2_fade_out();
+  MAP_CS_GFX
   gfx_reset_room_palette();
   UNMAP_CS
 
@@ -611,6 +622,8 @@ void vm_set_current_room(uint8_t room_no)
       script_execute_room_script(entry_script_offset);
     }
   }
+
+  need_fadein = 1;
 
   redraw_screen();
   vm_update_bg();
@@ -1561,9 +1574,7 @@ static void stop_all_dialog(void)
   */
 static uint8_t wait_for_jiffy(void)
 {
-  SAVE_CS_AUTO_RESTORE
-  MAP_CS_GFX
-  uint8_t num_jiffies_elapsed = gfx_wait_for_jiffy_timer();
+  uint8_t num_jiffies_elapsed = irq_wait_for_jiffy_timer();
   return num_jiffies_elapsed;
 }
 
@@ -1638,8 +1649,15 @@ static void redraw_screen(void)
 {
   MAP_CS_GFX
 
+
+  uint8_t lights_on = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 11;
+
+  if (!lights_on) {
+    need_fadein = 0;
+  }
+
   // draw background
-  gfx_draw_bg(VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 11);
+  gfx_draw_bg(lights_on);
 
   // draw all visible room objects
   for (int8_t i = num_objects - 1; i >= 0; --i)
@@ -2291,8 +2309,9 @@ static void select_inventory(uint8_t inventory_ui_slot)
 
 static void show_helpscreen(void)
 {
+  MAP_CS_GFX2
+  gfx2_fade_out();
   MAP_CS_GFX
-  gfx_fade_out();
   gfx_clear_dialog();
   gfx_clear_sentence();
   gfx_clear_verbs();

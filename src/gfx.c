@@ -1701,7 +1701,7 @@ static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, ui
       }
     }
     if (!keep_color) {
-      color_strip[y] = col_byte | (14 < 4);
+      color_strip[y] = col_byte | (14 << 4);
     }
 
     ++y;

@@ -236,11 +236,22 @@ static void handle_keyboard(void)
           case 0xf5:
             input_key_pressed = 3;
             break;
+          case 0xf7:
+            input_key_pressed = 4;
+            break;
           case 0xf8:
             input_key_pressed = 8;
             break;
           case 0xf9:
             input_key_pressed = 5;
+            break;
+          case 0xfd:
+            if (vm_flags & VM_FLAGS_DEBUG_SCRIPTS) {
+              vm_flags &= ~VM_FLAGS_DEBUG_SCRIPTS;
+            }
+            else {
+              vm_flags |= VM_FLAGS_DEBUG_SCRIPTS;
+            }
             break;
         }
       }

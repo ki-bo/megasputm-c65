@@ -37,8 +37,8 @@ enum {
   PROC_STATE_FREE              = 0,
   PROC_STATE_RUNNING           = 1,
   PROC_STATE_WAITING_FOR_TIMER = 2,
-  PROC_STATE_WAITING_FOR_CHILD = 3,
   // flags (bits 3-7)
+  PROC_FLAGS_REUSED_LAST_CYCLE = 0x40,
   PROC_FLAGS_FROZEN            = 0x80
 };
 
@@ -140,8 +140,9 @@ enum {
 };
 
 enum {
-  RESET_RESTART     = 0x01,
-  RESET_LOADED_GAME = 0x02
+  VM_FLAGS_RESET_RESTART     = 0x01,
+  VM_FLAGS_RESET_LOADED_GAME = 0x02,
+  VM_FLAGS_DEBUG_SCRIPTS     = 0x04
 };
 
 struct verb {
@@ -179,12 +180,11 @@ struct vm
 
   uint8_t num_actor_palettes;
 
-  uint8_t  num_active_proc_slots;
-  uint8_t  proc_slot_table[NUM_SCRIPT_SLOTS];
+  uint8_t  proc_slot_first;
+  uint8_t  proc_slot_next[NUM_SCRIPT_SLOTS];
   uint8_t  proc_script_or_object_id[NUM_SCRIPT_SLOTS];
   uint8_t  proc_object_id_msb[NUM_SCRIPT_SLOTS];
   uint8_t  proc_state[NUM_SCRIPT_SLOTS];
-  uint8_t  proc_parent[NUM_SCRIPT_SLOTS];
   uint8_t  proc_type[NUM_SCRIPT_SLOTS];
   uint16_t proc_pc[NUM_SCRIPT_SLOTS];
   int32_t  proc_wait_timer[NUM_SCRIPT_SLOTS];
@@ -213,7 +213,7 @@ struct vm
 };
 
 extern struct vm        vm_state;
-extern uint8_t          reset_game;
+extern uint8_t          vm_flags;
 extern uint8_t          proc_slot_table_exec;
 extern char             message_buffer[256];
 extern uint16_t         room_width;
@@ -223,8 +223,8 @@ extern uint16_t         camera_x;
 extern int8_t           proc_slot_table_idx;
 extern uint8_t          proc_table_cleanup_needed;
 extern uint8_t          active_script_slot;
+extern uint8_t          cur_top_level_slot;
 extern uint8_t          proc_res_slot[NUM_SCRIPT_SLOTS];
-extern uint8_t          proc_exec_count[NUM_SCRIPT_SLOTS];
 extern uint8_t          lang;
 extern uint8_t          restart_key_yes;
 extern uint8_t          room_res_slot;
@@ -235,6 +235,7 @@ extern uint8_t          ntsc;
 extern uint8_t          inventory_pos;
 extern uint8_t          last_selected_actor;
 extern uint8_t          use_sid_sounds;
+extern uint8_t          debug_scripts;
 
 struct sentence_stack_t {
   uint8_t  num_entries;
@@ -246,6 +247,7 @@ extern struct sentence_stack_t sentence_stack;
 
 void vm_init(void);
 void vm_mainloop(void);
+void vm_print_slots(void);
 uint8_t vm_get_proc_state(uint8_t slot);
 uint8_t vm_get_active_proc_state_and_flags(void);
 void vm_change_ui_flags(uint8_t flags);

@@ -313,7 +313,7 @@ uint8_t diskio_load_index(void)
   use_sid_sounds = 0;
   next_track = room_track_list[ROOM_SID_SOUNDS];
   next_block = room_block_list[ROOM_SID_SOUNDS];
-  num_bytes_expected = 70 * 2;
+  num_bytes_expected = NUM_SOUNDS * 2;
   uint8_t soundNo = 0;
   uint16_t offset = 0;
 
@@ -404,7 +404,7 @@ uint8_t diskio_load_index(void)
   }
 
   if (use_sid_sounds) {
-    lfl_index.room_disk_num[ROOM_SID_SOUNDS] = 0;
+    lfl_index.room_disk_num[ROOM_SID_SOUNDS] = 0x31;
   }
 
   release_drive();

@@ -2033,10 +2033,24 @@ static uint16_t clamp_camera_x(uint16_t x)
 
 static void update_actors(void)
 {
+  uint8_t played_sound = 0;
+
   for (uint8_t i = 0; i < MAX_LOCAL_ACTORS; ++i)
   {
     if (local_actors.global_id[i] != 0xff) {
       actor_next_step(i);
+
+      if (!played_sound && local_actors.sound_count[i]) {
+        if (use_sid_sounds) {
+          c64_start_sound(actors.sound[local_actors.global_id[i]]);
+        }
+
+        local_actors.sound_count[i] = 0;
+        played_sound = 1;
+      } 
+      else {
+        local_actors.sound_count[i] = 0;
+      }
     }
   }
 }

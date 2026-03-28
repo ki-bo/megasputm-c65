@@ -1580,11 +1580,11 @@ int8_t init_sound(int8_t soundResID, uint8_t res_page) // $4D0A
 
 uint8_t *get_resource(int8_t resID) 
 {
-  if (resID > 0 && resID < 3) {
-    fatal_error(ERR_INVALID_SID_RES_ID);
+  if (resID == 0) {
+    return NULL;
   }
   else if (resID > 2 && resID < 6) {
-    return   (uint8_t *)chanBuffer[resID-3];
+    return (uint8_t *)chanBuffer[resID-3];
   }
   else {
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {

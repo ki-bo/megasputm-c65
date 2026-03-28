@@ -71,6 +71,7 @@ typedef struct {
   uint8_t       next_x[MAX_LOCAL_ACTORS];                                 // next x position the actor will walk to (in chars)
   uint8_t       next_y[MAX_LOCAL_ACTORS];                                 // next y position the actor will walk to (in 2-pixel units)
   uint8_t       masking[MAX_LOCAL_ACTORS];                                // masking value for the actor, defined in the walk box it is currently in (only true/false)
+  uint8_t       sound_count[MAX_LOCAL_ACTORS];
 } local_actors_t;
 
 //-----------------------------------------------------------------------------------------------

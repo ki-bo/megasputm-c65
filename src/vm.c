@@ -68,6 +68,7 @@ uint8_t vm_flags;
 uint8_t proc_res_slot[NUM_SCRIPT_SLOTS];
 uint8_t lang;
 uint8_t restart_key_yes;
+uint8_t game_paused;
 
 volatile uint8_t script_watchdog;
 uint8_t need_fadein;
@@ -233,6 +234,8 @@ void vm_init(void)
   for (uint8_t i = 0; i < MAX_VERBS; ++i) {
     vm_state.verbs.id[i] = 0xff;
   }
+
+  game_paused = 0;
 }
 
 /** @} */ // vm_init
@@ -388,6 +391,7 @@ __task void vm_mainloop(void)
     process_dialog(elapsed_jiffies);
     update_actors();
     animate_actors();
+
     MAP_CS_MAIN_PRIV
     update_camera();
     UNMAP_CS
@@ -1758,9 +1762,20 @@ static void handle_input(void)
       gfx_print_interface_text(0, 18, ui_strings[UI_STR_PAUSED], prev_sentence_highlighted ? TEXT_STYLE_HIGHLIGHTED : TEXT_STYLE_SENTENCE);
       script_watchdog = WATCHDOG_TIMEOUT;
 
+      game_paused = 1;
+      if (use_sid_sounds) {
+        c64_mute_sounds(1);
+      }
+
       while (1) {
         if (input_key_pressed) {
           if (input_key_pressed == 0x20) {
+            game_paused = 0;
+            
+            if (use_sid_sounds) {
+              c64_mute_sounds(0);
+            }
+
             wait_for_jiffy();  // this resets the elapsed jiffies timer
             break;
           }

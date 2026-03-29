@@ -246,7 +246,7 @@ uint8_t chansWithLowerPrioCount;
 uint8_t minChanPrio;
 uint8_t minChanPrioIndex;
 
-
+uint8_t music_timer;
 
 void sid_write(uint8_t reg, uint8_t data);
 void init_sid();
@@ -321,7 +321,7 @@ void c64_sound_init(void)
     _soundQueue[i] = -1;
   };
 
-  //_music_timer = 0;
+  music_timer = 0;
 
   //_mixer = mixer;
   //_sampleRate = _mixer->getOutputRate();
@@ -369,6 +369,29 @@ void init_sid()
   
 
 #pragma clang section text="code_main" data="data_main" rodata="cdata_main" bss="zdata"
+
+
+uint8_t c64_is_music_playing(void)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  return isMusicPlaying;
+};
+
+
+void c64_mute_sounds(uint8_t mute)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  if (mute) {
+    sid_write(24, 0);
+  } 
+  else {
+    sid_write(24, SIDReg24);
+  }
+}
 
 
 void c64_start_sound(uint8_t sound_id) 
@@ -446,6 +469,25 @@ uint8_t c64_sound_is_playing(uint8_t sound_id)
   return (uint8_t)get_sound_status((int8_t)sound_id);
 }
 
+uint8_t c64_get_music_timer(void)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  uint8_t result = music_timer;
+
+//dengland In SCUMMVM, this is just set to 0 but I'm not going to...
+//The scripts don't seem to be using this var in the Amiga version
+//so we'll try to reimagine the changes...  I'll have this operate
+//over several game ticks.
+  if (music_timer) {
+    music_timer--;
+  }
+
+  //debug_out("got music timer %d", result);
+
+  return result;
+}
 
 
 #pragma clang section text="code_sound_sid" data="data_sound_sid" rodata="cdata_sound_sid" bss="bss_sound_sid"
@@ -592,7 +634,12 @@ void handle_music_buffer() // $33cd
       if (curByte & 0x40) {
         
         // note: bit used in zak theme (95) only (not used/handled in MM)
-        //_music_timer = curByte & 0x3f;
+
+        //dengland I'm going to increase the operation duration of the 
+        //speed adjustment here...  I'll correct the value to the vm
+        //later.
+        music_timer = (curByte & 0x3f);
+        //debug_out("set mtimer %d", music_timer);
 
       } else {
         local1 = curByte & 0x3f;
@@ -1010,7 +1057,7 @@ int8_t setup_song_ptr(uint8_t channel) // $4C1C
 // chanResIndex: 3,4,5 or 58
 void unlock_resource(int8_t chanResIndex) // $4CDA
 {
-  if (chanResIndex > 5) {
+  if (chanResIndex > 5 || chanResIndex == 2) {
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
       if (res_data.id[i] == (uint8_t)chanResIndex && res_data.count[i] != 0) {
         res_data.count[i]--;
@@ -1076,7 +1123,7 @@ void func_4F45(uint8_t channel) // $4F45
 // chanResIndex: 3,4,5 or 58
 void safe_unlock_resource(int8_t resIndex) // $4FEA
 {
-  if (!isMusicPlaying && resIndex > 5) {
+  if (!isMusicPlaying && (resIndex > 5 || resIndex == 2)) {
     unlock_resource(resIndex);
   }
 }
@@ -1298,7 +1345,7 @@ void use_swap_vars(uint8_t channel) // $5342
 // ignore: no effect
 // resIndex: 3,4,5 or 58
 void lock_resource(int8_t resIndex) { // $4ff4
-  if (!isMusicPlaying && resIndex > 5) {
+  if (!isMusicPlaying && (resIndex > 5 || resIndex == 2)) {
     //++resStatus[resIndex];
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
       if (res_data.id[i] == resIndex) {
@@ -1584,16 +1631,22 @@ uint8_t *get_resource(int8_t resID)
     return NULL;
   }
   else if (resID > 2 && resID < 6) {
+    //debug_out("sid getres %d returning chanbuf", resID);
     return (uint8_t *)chanBuffer[resID-3];
   }
   else {
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
       if (res_data.id[i] == (uint8_t)resID) {
         map_sound_res(res_data.page[i]);
+
+        //debug_out("sid getres %d returning data", resID);
+
         return NEAR_U8_PTR(RES_MAPPED);
       }
     }
   }
+
+  //debug_out("sid getres %d returning NULL!", resID);
   return NULL;
 }
 
@@ -1631,7 +1684,7 @@ void start_sound(int8_t nr)
     }
   }
 
-  //debug_out("sss start %d %d %d", nr, i, res_data.count[i]);
+  //debug_out("sss start %d %d %d %d", nr, i, res_data.count[i], res_page);
 
   map_sound_res(res_page);
 
@@ -1683,12 +1736,15 @@ int8_t get_sound_status(int8_t nr)
     if (nr == _soundQueue[i] || nr == channelMap[i]) {
       //debug_out("scl %d %d", i, chanloop[i]);
 
-      result |= 1;
-
-      if (chanloop[i]) {
-        result = 0;
-        break;
-      }
+      //dengland I seem to remember having to do this because in MM, sounds would get stuck.
+      //I think its preventing Zak from knowing when sounds are playing properly.
+      // result |= 1;
+      // if (chanloop[i]) {
+      //   result = 0;
+      //   break;
+      // }
+      result = 1;
+      break;
     }
   }
 
@@ -1713,13 +1769,3 @@ void map_sound_res(uint8_t page)
     map_ds_resource(page);
   }
 }
-
-
-//int8_t getMusicTimer() {
-  /*int8_t result = _music_timer;
-  _music_timer = 0;
-  
-  return result;*/
-  
-  //return 0;
-//}

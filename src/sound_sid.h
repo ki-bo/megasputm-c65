@@ -34,5 +34,8 @@ void c64_stop_all_sounds(void);
 uint8_t c64_sound_is_playing(uint8_t sound_id);
 void c64_sound_update(); // $481B
 void c64_sound_handle_play_triggers(void);
+uint8_t c64_get_music_timer(void);
 
+void c64_mute_sounds(uint8_t mute);
+uint8_t c64_is_music_playing(void);
 

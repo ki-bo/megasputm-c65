@@ -216,7 +216,7 @@ extern struct vm        vm_state;
 extern uint8_t          vm_flags;
 extern uint8_t          proc_slot_table_exec;
 extern char             message_buffer[256];
-extern uint16_t         room_width;
+extern uint8_t          room_width_chars;
 extern volatile uint8_t script_watchdog;
 extern uint8_t          ui_state;
 extern uint16_t         camera_x;

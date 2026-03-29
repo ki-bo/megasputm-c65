@@ -307,6 +307,7 @@ void script_init(void)
   opcode_jump_table[0x70] = &lights;
   opcode_jump_table[0x71] = &actor_costume;
   opcode_jump_table[0x72] = &current_room;
+  opcode_jump_table[0x73] = &update_room;
   opcode_jump_table[0x74] = &proximity;
   opcode_jump_table[0x75] = &get_object_at_position;
   opcode_jump_table[0x76] = &walk_to_object;
@@ -992,7 +993,7 @@ static void jump_if_or_if_not_class_set(uint8_t class)
 {
   uint16_t obj_id = resolve_next_param16();
   int16_t  offset = read_word();
-  uint8_t  class_is_set = vm_state.global_game_objects[obj_id] & class;
+  uint8_t  class_is_set = vm_state.global_game_objects[obj_id] & (class & 0xf0);
 
   // bit 0 is unused in the classes bitfield, we use it to indicate inverted jump logic (for untouchable)
   if (class & 1) {
@@ -1917,22 +1918,23 @@ static void update_room(void)
 
   uint8_t sub_opcode = read_byte();
   switch (sub_opcode) {
-  case 1: {
-    uint16_t max_cam = room_width - 20;
-    var1 = max(var1, 20);
-    var2 = max(var2, 20);
-    var1 = min(var1, max_cam);
-    var2 = min(var2, max_cam);
-    vm_write_var(VAR_CAMERA_MIN, var1);
-    vm_write_var(VAR_CAMERA_MAX, var2);
-    break;
-  }
-  case 2:
-    //debug_out("opcode: %u v1 %u v2 %u", sub_opcode, var1, var2);
-    // Modify palette 14 as it is the room palette
-    fwd_gfx_copy_palette(14, var1, var2);
-    vm_update_bg();
-    break;
+    case 1: {
+      uint16_t max_cam = room_width_chars - 20;
+      //debug_out("room width %u var1 %u var2 %u", room_width_chars, var1, var2);
+      var1 = max(var1, U8(20));
+      var2 = max(var2, U8(20));
+      var1 = min(var1, max_cam);
+      var2 = min(var2, max_cam);
+      vm_write_var(VAR_CAMERA_MIN, var1);
+      vm_write_var(VAR_CAMERA_MAX, var2);
+      break;
+    }
+    case 2:
+      //debug_out("opcode: %u v1 %u v2 %u", sub_opcode, var1, var2);
+      // Modify palette 14 as it is the room palette
+      fwd_gfx_copy_palette(14, var1, var2);
+      vm_update_bg();
+      break;
   default:
     break;
   }
@@ -1969,56 +1971,56 @@ static void do_sentence(void)
 
   uint8_t sub_opcode = read_byte();
   switch (sub_opcode) {
-  case 0:
-    // put sentence into cmd stack
-    //debug_msg("  put sentence into sentence stack");
-    //debug_out("  verb %d noun1 %d noun2 %d", sentence_verb, sentence_noun1, sentence_noun2);
-    if (sentence_stack.num_entries == CMD_STACK_SIZE) {
-      fatal_error(ERR_CMD_STACK_OVERFLOW);
-    }
-    sentence_stack.verb[sentence_stack.num_entries]  = sentence_verb;
-    sentence_stack.noun1[sentence_stack.num_entries] = sentence_noun1;
-    sentence_stack.noun2[sentence_stack.num_entries] = sentence_noun2;
-    ++sentence_stack.num_entries;
-    //debug_out("  verb %d, noun1 %d, noun2 %d, stacksize %d", sentence_verb, sentence_noun1, sentence_noun2, sentence_stack.num_entries);
-    return;
-
-  case 1:
-  {
-    // execute a sentence directly
-    //debug_msg("  execute a sentence directly");
-
-    uint8_t background = 0;
-    if (sentence_verb == 0xfa) {
-      background = 1;
-      sentence_verb = 0xfd;
-    }
-    else if (sentence_verb == 0xfe) {
-      // search for a non-global script (object or inventory) with given id
-      uint8_t mask = PROC_TYPE_GLOBAL;
-      uint8_t slot = find_matching_running_script(mask, 0, sentence_noun1);
-      if (slot != 0xff) {
-        script_stop_slot(slot);
+    case 0:
+      // put sentence into cmd stack
+      //debug_msg("  put sentence into sentence stack");
+      //debug_out("  verb %d noun1 %d noun2 %d", sentence_verb, sentence_noun1, sentence_noun2);
+      if (sentence_stack.num_entries == CMD_STACK_SIZE) {
+        fatal_error(ERR_CMD_STACK_OVERFLOW);
       }
+      sentence_stack.verb[sentence_stack.num_entries]  = sentence_verb;
+      sentence_stack.noun1[sentence_stack.num_entries] = sentence_noun1;
+      sentence_stack.noun2[sentence_stack.num_entries] = sentence_noun2;
+      ++sentence_stack.num_entries;
+      //debug_out("  verb %d, noun1 %d, noun2 %d, stacksize %d", sentence_verb, sentence_noun1, sentence_noun2, sentence_stack.num_entries);
+      return;
+
+    case 1:
+    {
+      // execute a sentence directly
+      //debug_msg("  execute a sentence directly");
+
+      uint8_t background = 0;
+      if (sentence_verb == 0xfa) {
+        background = 1;
+        sentence_verb = 0xfd;
+      }
+      else if (sentence_verb == 0xfe) {
+        // search for a non-global script (object or inventory) with given id
+        uint8_t mask = PROC_TYPE_GLOBAL;
+        uint8_t slot = find_matching_running_script(mask, 0, sentence_noun1);
+        if (slot != 0xff) {
+          script_stop_slot(slot);
+        }
+        break;
+      }
+      else if (sentence_verb != 0xfd) {
+        vm_write_var(VAR_CURRENT_VERB, sentence_verb);
+        vm_write_var(VAR_CURRENT_NOUN1, sentence_noun1);
+        vm_write_var(VAR_CURRENT_NOUN2, sentence_noun2);
+      }
+    
+      script_execute_object_script(sentence_verb, sentence_noun1, background);
       break;
     }
-    else if (sentence_verb != 0xfd) {
-      vm_write_var(VAR_CURRENT_VERB, sentence_verb);
-      vm_write_var(VAR_CURRENT_NOUN1, sentence_noun1);
-      vm_write_var(VAR_CURRENT_NOUN2, sentence_noun2);
-    }
-  
-    script_execute_object_script(sentence_verb, sentence_noun1, background);
-    break;
-  }
 
-  case 2:
-    // debug_msg("  print sentence on screen");
-    // prepare a new sentence for printing on screen
-    vm_write_var(VAR_SENTENCE_VERB, sentence_verb);
-    vm_write_var(VAR_SENTENCE_NOUN1, sentence_noun1);
-    vm_write_var(VAR_SENTENCE_NOUN2, sentence_noun2);
-    vm_print_sentence();
+    case 2:
+      // debug_msg("  print sentence on screen");
+      // prepare a new sentence for printing on screen
+      vm_write_var(VAR_SENTENCE_VERB, sentence_verb);
+      vm_write_var(VAR_SENTENCE_NOUN1, sentence_noun1);
+      vm_write_var(VAR_SENTENCE_NOUN2, sentence_noun2);
+      vm_print_sentence();
   }
   
 }

@@ -89,7 +89,7 @@ uint8_t print_message_num_chars;
 
 // room and object data
 uint8_t  room_res_slot;
-uint16_t room_width;
+uint8_t  room_width_chars;
 uint8_t  num_objects;
 uint8_t  obj_page[MAX_OBJECTS];
 uint8_t  obj_offset[MAX_OBJECTS];
@@ -141,7 +141,7 @@ static const char *get_object_name(uint16_t global_object_id);
 static uint8_t start_child_script_at_address(uint8_t script_slot, uint8_t res_slot, uint16_t offset);
 static void execute_sentence_stack(void);
 static void load_room(uint8_t room_no);
-static uint16_t clamp_camera_x(uint16_t x);
+static uint8_t clamp_camera_x(uint8_t x);
 static void update_actors(void);
 static void animate_actors(void);
 static void override_cutscene(void);
@@ -643,11 +643,13 @@ void vm_set_current_room(uint8_t room_no)
 
   vm_write_var(VAR_SELECTED_ROOM, room_no);
   vm_write_var(VAR_REAL_SELECTED_ROOM, room_no & 0x80 ? vm_state.pseudo_room_map[room_no & 0x7f] : room_no);
+  vm_write_var(VAR_CAMERA_MIN, 20);
+  vm_write_var(VAR_CAMERA_MAX, 0xff);
   actor_remove_all();
 
   if (room_no == 0) {
     MAP_CS_GFX
-    room_width = 40;
+    room_width_chars = 40;
     vm_set_camera_to(20);
     gfx_clear_bg_image();
     num_objects = 0;
@@ -781,7 +783,7 @@ void vm_begin_override(void)
 
 uint8_t vm_is_player(uint8_t actor_id)
 {
-  return actor_id >= vm_read_var8(42) && actor_id <= vm_read_var8(43);
+  return actor_id >= VAR_DIRECT8(42) && actor_id <= VAR_DIRECT8(43);
 }
 
 /**
@@ -2003,14 +2005,15 @@ static void load_room(uint8_t room_no)
   room_res_slot = res_provide(RES_TYPE_ROOM, room_no, 0);
   res_activate_slot(room_res_slot);
   map_ds_resource(room_res_slot);
-  room_width = room_hdr->bg_width;
+  uint16_t room_width_px = room_hdr->bg_width;
+  room_width_chars = room_width_px / 8;
   uint16_t bg_data_offset = room_hdr->bg_data_offset;
   uint16_t bg_masking_offset = room_hdr->bg_attr_offset;
 
   MAP_CS_GFX
   uint8_t __huge* bg_data = res_get_huge_ptr(room_res_slot) + bg_data_offset;
-  gfx_decode_bg_image(bg_data, room_width);
-  gfx_decode_masking_buffer(bg_masking_offset, room_width);
+  gfx_decode_bg_image(bg_data, room_width_px);
+  gfx_decode_masking_buffer(bg_masking_offset, room_width_px);
 
   map_ds_resource(room_res_slot);
 
@@ -2019,14 +2022,19 @@ static void load_room(uint8_t room_no)
   read_walk_boxes();
 }
 
-static uint16_t clamp_camera_x(uint16_t x)
+static uint8_t clamp_camera_x(uint8_t x)
 {
-  uint8_t max_camera_x = room_width / 8 - 20;
+  uint8_t max_camera_x = VAR_DIRECT8(VAR_CAMERA_MAX);
+  if (max_camera_x == 0xff) {
+    max_camera_x = room_width_chars - 20;
+  }
+  
   if (x > max_camera_x) {
     return max_camera_x;
   }
-  else if (x < 20) {
-    return 20;
+  else {
+    uint8_t min_camera_x = max(VAR_DIRECT8(VAR_CAMERA_MIN), U8(20));
+    return max(x, min_camera_x);
   }
   return x;
 }
@@ -2540,7 +2548,10 @@ static void update_camera(void)
   }
 
   uint16_t old_camera_x = camera_x;
-  uint16_t max_camera_x = room_width / 8 - 20;
+  uint16_t max_camera_x = 0xff;
+  uint16_t min_camera_x = 0;
+  max_camera_x = clamp_camera_x(max_camera_x);
+  min_camera_x = clamp_camera_x(min_camera_x);
 
   if (camera_state & CAMERA_STATE_FOLLOW_ACTOR)
   {
@@ -2569,7 +2580,7 @@ static void update_camera(void)
     }
     else if (camera_target < camera_x) {
       //debug_msg("Camera continue moving left");
-      if (camera_x > 20) {
+      if (camera_x > min_camera_x) {
         camera_x -= 1;
       }
       else {
@@ -2587,7 +2598,7 @@ static void update_camera(void)
     }
   }
   else {
-    if (camera_target < camera_x - 10 && camera_x > 20)
+    if (camera_target < camera_x - 10 && camera_x > min_camera_x)
     {
       //debug_msg("Camera start moving left");
       --camera_x;

@@ -158,11 +158,13 @@ void irq_main_handler(void)
         :
         : "a", "x", "y", "z");
 
-  if (use_sid_sounds) {
-    c64_sound_update();
-  }
-  else {
-    sound_process();
+  if (!game_paused) {
+    if (use_sid_sounds) {
+      c64_sound_update();
+    }
+    else {
+      sound_process();
+    }
   }
 
   VICIV.irr = VICIV.irr; // ack interrupt

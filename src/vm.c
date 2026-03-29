@@ -61,6 +61,9 @@ struct room_header {
   uint16_t entry_script_offset;  
 };
 
+#pragma clang section bss="zzpage"
+uint8_t game_paused;
+
 #pragma clang section bss="zdata"
 
 struct vm vm_state;
@@ -109,6 +112,7 @@ uint8_t inventory_pos;
 uint8_t last_selected_actor;
 
 uint8_t use_sid_sounds;
+
 
 #define SAVEGAME_VERSION 2
 static const uint8_t savegame_magic[] = {'M', '6', '5', 'Z', 'A', 'K', 'M'};
@@ -233,6 +237,8 @@ void vm_init(void)
   for (uint8_t i = 0; i < MAX_VERBS; ++i) {
     vm_state.verbs.id[i] = 0xff;
   }
+
+  game_paused = 0;
 }
 
 /** @} */ // vm_init
@@ -337,6 +343,33 @@ __task void vm_mainloop(void)
     cur_top_level_slot = 0xff;
     handle_input();
 
+    //dengland In SCUMMVM, this goes about here... ???
+    if (use_sid_sounds) {
+      //debug_out("Checking music timer...");
+
+      uint8_t timer = c64_get_music_timer();
+
+      //dengland Adjust our adjusted value back
+      vm_write_var(VAR_MUSIC_TIMER, timer >> 1);
+
+      //dengland Let's try being even more noice in the intro
+      //There should be three frames per engine tick...
+      //We'll skip two ticks for every count of timer
+      //This seems to give a nice result in the intro
+      if (timer > 0) {
+        debug_out("being sexy 'bout it...");
+        irq_wait_vsync();
+        irq_wait_vsync();
+        irq_wait_vsync();
+        irq_wait_vsync();
+        irq_wait_vsync();
+        irq_wait_vsync();
+      }
+    }
+    //else {
+      //debug_out("Earth to Mars, there is a problem...")
+    //}
+
     update_script_timers(elapsed_jiffies);
 
     //debug_out("New cycle, %d scripts active", vm_state.num_active_proc_slots);
@@ -434,6 +467,7 @@ __task void vm_mainloop(void)
 
       //VICIV.bordercol = 0x00;
       irq_wait_vsync();
+
       //VICIV.bordercol = 0x03;
       if (screen_update_needed & SCREEN_UPDATE_DIALOG) {
         if (print_message_ptr) {
@@ -1756,9 +1790,18 @@ static void handle_input(void)
       gfx_print_interface_text(0, 18, ui_strings[UI_STR_PAUSED], prev_sentence_highlighted ? TEXT_STYLE_HIGHLIGHTED : TEXT_STYLE_SENTENCE);
       script_watchdog = WATCHDOG_TIMEOUT;
 
+      game_paused = 1;
+      if (use_sid_sounds)
+        c64_mute_sounds(1);
+
       while (1) {
         if (input_key_pressed) {
           if (input_key_pressed == 0x20) {
+            game_paused = 0;
+            
+            if (use_sid_sounds)
+              c64_mute_sounds(0);
+
             wait_for_jiffy();  // this resets the elapsed jiffies timer
             break;
           }

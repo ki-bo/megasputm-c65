@@ -70,6 +70,7 @@ enum {
   VAR_CURRENT_NOUN2 = 10,
   VAR_NUMBER_OF_ACTORS = 11,
   VAR_CURRENT_LIGHTS = 12,
+  VAR_MUSIC_TIMER = 17,
   VAR_VALID_VERB = 18,
   VAR_ACTOR_RANGE_MIN = 19,
   VAR_ACTOR_RANGE_MAX = 20,
@@ -235,7 +236,10 @@ extern uint8_t          ntsc;
 extern uint8_t          inventory_pos;
 extern uint8_t          last_selected_actor;
 extern uint8_t          use_sid_sounds;
+
 extern uint8_t          debug_scripts;
+
+extern uint8_t          game_paused;
 
 struct sentence_stack_t {
   uint8_t  num_entries;

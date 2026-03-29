@@ -22,6 +22,7 @@
 #pragma once
 
 #include "error.h"
+#include "io.h"
 #include <calypsi/intrinsics6502.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -76,7 +77,12 @@
 #define BANK(X)  ((uint8_t)(((uint8_t)((uintptr_t)(X) >> 16)) & 0x0f))
 #define MB_LO(X) ((uint8_t)(((uint8_t)((uintptr_t)(X) >> 16)) >> 4));
 
-#define U8(x) ((uint8_t)(x))
+#define U8(x)  ((uint8_t)(x))
+#define U16(x) ((uint16_t)(x))
+#define U32(x) ((uint32_t)(x))
+#define I8(x)  ((int8_t)(x))
+#define I16(x) ((int16_t)(x))
+#define I32(x) ((int32_t)(x))
 
 #define max(a,b)             \
 ({                           \
@@ -99,7 +105,17 @@
         : "Ka"((uint8_t)err) \
         : "a");
 
-uint8_t abs8(int8_t x);
+inline uint8_t abs8(int8_t x)
+{
+  __asm(" tax\n"
+        " bpl done\n"
+        " neg a\n"
+        "done:"
+        : "=Ka"(x)
+        : "Ka"(x)
+        : "a", "x");
+  return x;
+}
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -145,4 +161,25 @@ inline int16_t i16_div_by_8(int16_t x)
     x += 7;
   }
   return x >> 3;
+}
+
+/**
+ * @brief Optimized signed division by 256 for int16_t numbers (arithmetic shift incl. rounding toward zero)
+ */
+inline int16_t i16_div_by_256(int16_t x)
+{
+  if (x < 0) {
+    x += 255;
+  }
+  return x >> 8;
+}
+
+/**
+ * @brief Hardware-accelerated 16x16 -> 16-bit unsigned multiply (low word)
+ */
+inline uint16_t hw_mul16(uint16_t a, uint16_t b)
+{
+  MATH.multina16 = a;
+  MATH.multinb16 = b;
+  return MATH.multout16;
 }

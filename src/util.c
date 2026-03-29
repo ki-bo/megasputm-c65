@@ -29,6 +29,8 @@
 char msg[80];
 
 extern inline int16_t i16_div_by_8(int16_t x);
+extern inline int16_t i16_div_by_256(int16_t x);
+extern inline uint8_t abs8(int8_t x);
 
 void fatal_error_int(uint8_t error)
 {
@@ -74,18 +76,6 @@ void debug_msg2(char* msg)
     msg++;
   }
 #endif
-}
-
-uint8_t abs8(int8_t x)
-{
-  __asm(" tax\n"
-        " bpl done\n"
-        " neg a\n"
-        "done:"
-        : "=Ka"(x)
-        : "Ka"(x)
-        : "a", "x");
-  return x;
 }
 
 void __far *memcpy_to_bank(void __far *dest, const void *src, size_t n)

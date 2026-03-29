@@ -144,6 +144,7 @@ uint8_t __far *screenptr1;
 uint8_t __far *screenptr2;
 uint8_t *bufferptr1;
 uint8_t *bufferptr2;
+uint8_t num_objects_drawn;
 
 //-----------------------------------------------------------------------------------------------
 
@@ -158,7 +159,6 @@ __attribute__((aligned(16))) static uint8_t *sprite_pointers[8];
 static uint8_t color_strip[GFX_HEIGHT];
 static uint8_t __huge *next_char_data;
 static uint8_t __huge *char_data_start_actors;
-static uint8_t num_objects_drawn;
 static uint8_t obj_draw_list[MAX_DRAW_OBJECTS];
 static int8_t obj_draw_list_next[MAX_DRAW_OBJECTS];
 static int8_t obj_draw_list_first;

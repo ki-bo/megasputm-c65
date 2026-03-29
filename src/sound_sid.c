@@ -371,6 +371,15 @@ void init_sid()
 #pragma clang section text="code_main" data="data_main" rodata="cdata_main" bss="zdata"
 
 
+uint8_t c64_is_music_playing(void)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  return isMusicPlaying;
+};
+
+
 void c64_mute_sounds(uint8_t mute)
 {
   SAVE_CS_AUTO_RESTORE
@@ -626,7 +635,7 @@ void handle_music_buffer() // $33cd
         //dengland I'm going to increase the operation duration of the 
         //speed adjustment here...  I'll correct the value to the vm
         //later.
-        music_timer = (curByte & 0x3f) * 2;
+        music_timer = (curByte & 0x3f);
         debug_out("set mtimer %d", music_timer);
 
       } else {

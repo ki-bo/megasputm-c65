@@ -343,33 +343,6 @@ __task void vm_mainloop(void)
     cur_top_level_slot = 0xff;
     handle_input();
 
-    //dengland In SCUMMVM, this goes about here... ???
-    if (use_sid_sounds) {
-      //debug_out("Checking music timer...");
-
-      uint8_t timer = c64_get_music_timer();
-
-      //dengland Adjust our adjusted value back
-      vm_write_var(VAR_MUSIC_TIMER, timer >> 1);
-
-      //dengland Let's try being even more noice in the intro
-      //There should be three frames per engine tick...
-      //We'll skip two ticks for every count of timer
-      //This seems to give a nice result in the intro
-      if (timer > 0) {
-        debug_out("being sexy 'bout it...");
-        irq_wait_vsync();
-        irq_wait_vsync();
-        irq_wait_vsync();
-        irq_wait_vsync();
-        irq_wait_vsync();
-        irq_wait_vsync();
-      }
-    }
-    //else {
-      //debug_out("Earth to Mars, there is a problem...")
-    //}
-
     update_script_timers(elapsed_jiffies);
 
     //debug_out("New cycle, %d scripts active", vm_state.num_active_proc_slots);
@@ -421,6 +394,7 @@ __task void vm_mainloop(void)
     process_dialog(elapsed_jiffies);
     update_actors();
     animate_actors();
+
     MAP_CS_MAIN_PRIV
     update_camera();
     UNMAP_CS
@@ -438,6 +412,8 @@ __task void vm_mainloop(void)
       }
       last_selected_actor = VAR_DIRECT8(VAR_SELECTED_ACTOR);
     }
+
+    uint8_t objects_drawn = (num_objects_drawn > 0);
 
 
     uint8_t flashlight_on = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 12;
@@ -459,9 +435,11 @@ __task void vm_mainloop(void)
         vm_update_actors();
       }
       if (screen_update_needed & SCREEN_UPDATE_BG) {
+        objects_drawn++;
         redraw_screen();
       }
       if (screen_update_needed & SCREEN_UPDATE_ACTORS) {
+        objects_drawn++;
         actor_sort_and_draw_all();
       }
 
@@ -489,6 +467,7 @@ __task void vm_mainloop(void)
       }
 
       if (screen_update_needed & SCREEN_UPDATE_VERBS) {
+        objects_drawn += 60;
         update_verb_interface();
       }
 
@@ -497,6 +476,7 @@ __task void vm_mainloop(void)
       }
 
       if (screen_update_needed & SCREEN_UPDATE_SENTENCE) {
+        objects_drawn++;
         update_sentence_line();
       }
 
@@ -517,6 +497,39 @@ __task void vm_mainloop(void)
     update_sentence_highlighting();
     update_verb_highlighting();
     update_inventory_highlighting();
+
+
+    if (use_sid_sounds) {
+      //debug_out("Checking music timer...");
+      //dengland Here we are going to try to emulate the A500's terrible time at drawing objects, playing music and 
+      //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
+      //for NTSC though.  PAL could be slightly different again...
+
+      uint8_t playingIntro = c64_is_music_playing();
+       
+      if (playingIntro) {
+        uint8_t timer = c64_get_music_timer();
+
+        //I guess this should be "(timer > 1) ? timer : 0" but its not used in the Amiga version so far as I can tell,
+        //anyway...
+        vm_write_var(VAR_MUSIC_TIMER, timer);
+
+        //This may seem coutner-intuitive but the C64 scripts would wait until timer is 2, delaying the current tick
+        //but we can only delay after the fact, into the next cycle...
+        objects_drawn += (timer > 1) ? 3 : (timer) ? 15 : 0; 
+
+        if (objects_drawn) {
+          debug_out("being dithery 'bout it... %d %d", objects_drawn, timer);
+
+          for (uint8_t i = 0; i < objects_drawn; i++) {
+            irq_wait_vsync();
+          }
+          wait_for_jiffy();
+        }
+      }
+    }
+
+
 
     //VICIV.bordercol = 0x00;
   }

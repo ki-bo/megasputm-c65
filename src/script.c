@@ -72,6 +72,7 @@ static void assign_array(void);
 static void jump_if_equal(void);
 static void face_towards(void);
 static void assign_variable_indirect(void);
+static void set_preposition(void);
 static void state_of(void);
 static void resource_cmd(void);
 static void walk_to_actor(void);
@@ -208,6 +209,7 @@ void script_init(void)
   opcode_jump_table[0x08] = &jump_if_equal;
   opcode_jump_table[0x09] = &face_towards;
   opcode_jump_table[0x0a] = &assign_variable_indirect;
+  opcode_jump_table[0x0b] = &set_preposition;
   opcode_jump_table[0x0c] = &resource_cmd;
   opcode_jump_table[0x0d] = &walk_to_actor;
   opcode_jump_table[0x0e] = &put_actor_at_object;
@@ -271,6 +273,7 @@ void script_init(void)
   opcode_jump_table[0x48] = &jump_if_not_equal;
   opcode_jump_table[0x49] = &face_towards;
   opcode_jump_table[0x4a] = &chain_script;
+  opcode_jump_table[0x4b] = &set_preposition;
   opcode_jump_table[0x4c] = &wait_for_sentence_else_psuedo_room;
   opcode_jump_table[0x4d] = &walk_to_actor;
   opcode_jump_table[0x4e] = &put_actor_at_object;
@@ -1232,6 +1235,19 @@ static void assign_variable_indirect(void)
   var_idx = vm_state.variables_lo[var_idx]; // direct read, avoid any automatic indirection that might happen with vm_read_var8
   uint16_t value = resolve_next_param16();
   vm_write_var(var_idx, value);
+}
+
+static void set_preposition(void)
+{
+  SAVE_DS_AUTO_RESTORE
+
+  uint16_t obj_id = resolve_next_param16();
+  uint8_t preposition = read_byte();
+
+  __auto_type obj_hdr = vm_get_object_hdr(obj_id);
+  if (obj_hdr) {
+    obj_hdr->walk_to_y_and_preposition = (obj_hdr->walk_to_y_and_preposition & 0x1f) | (preposition << 5);
+  }
 }
 
 /**

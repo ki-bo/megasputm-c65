@@ -67,6 +67,7 @@ typedef enum {
     ERR_INDEX_LOAD_FAILED = 43,
     ERR_REALHW_ONLY = 44,
     ERR_LANG_NOT_SUPPORTED = 45,
-    //ERR_INVALID_SID_RES_ID = 46,
+    ERR_DRAW_EMPTY_OBJ = 46,
     ERR_NO_FREE_SOUND_RES_SLOT = 47,
+    ERR_NO_OBJECT_MASK = 48,
 } error_code_t;

@@ -1032,7 +1032,13 @@ void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
   obj_width[next_obj_slot]      = width;
   obj_height[next_obj_slot]     = height;
 
-  obj_mask_data[next_obj_slot] = decode_rle_bitmap(src, width * 8, height * 8);
+  if (width && height) {
+    obj_mask_data[next_obj_slot] = decode_rle_bitmap(src, width * 8, height * 8);
+  }
+  else {
+    debug_out("WARNING: object size %u,%u detected", width, height);
+    obj_mask_data[next_obj_slot] = NULL;
+  }
   //debug_out(" image %lX mask %lX", (uint32_t)src, (uint32_t)obj_mask_data[next_obj_slot]);
 
   ++next_obj_slot;
@@ -1163,6 +1169,10 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
   int8_t   row            = y;
   int8_t   col;
   uint8_t  first;
+
+  if (!width || !height) {
+    fatal_error(ERR_DRAW_EMPTY_OBJ);
+  }
 
   //debug_out("draw obj %u at %u, %u", local_id, x, y);
 
@@ -1917,6 +1927,9 @@ static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_l
 static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst)
 {
   uint8_t local_id = obj_draw_list[draw_list_id];
+  if (!obj_width[local_id] || !obj_height[local_id]) {
+    fatal_error(ERR_NO_OBJECT_MASK)
+  }
   uint16_t obj_x1 = obj_x[draw_list_id];
   uint8_t  obj_x2 = obj_x1 + obj_width[local_id];
 

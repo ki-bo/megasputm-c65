@@ -40,6 +40,7 @@ uint8_t          walk_box_classes[16];
 // private functions
 static uint8_t binary_search_xy(uint8_t x1, uint8_t x2, uint8_t y1, uint8_t y2, uint8_t yc);
 static void find_closest_point_on_line(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2, uint8_t *x, uint8_t *y);
+static uint16_t dist(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2);
 
 
 //----------------------------------------------------------------------------------------------
@@ -149,14 +150,14 @@ uint16_t walkbox_get_corrected_box_position(struct walk_box *box, uint8_t *x, ui
     SAVE_CS
     MAP_CS_MAIN_PRIV
     x_left = binary_search_xy(box->topleft_x, box->bottomleft_x, box->top_y, box->bottom_y, yc);
-    x_right = xc;
+    x_right = binary_search_xy(box->topright_x, box->bottomright_x, box->top_y, box->bottom_y, yc);
     RESTORE_CS
   }
   else if (xc > box->topright_x || xc > box->bottomright_x) {
     //debug_out("  right of box");
     SAVE_CS
     MAP_CS_MAIN_PRIV
-    x_left = xc;
+    x_left = binary_search_xy(box->topleft_x, box->bottomleft_x, box->top_y, box->bottom_y, yc);
     x_right = binary_search_xy(box->topright_x, box->bottomright_x, box->top_y, box->bottom_y, yc);
     RESTORE_CS
   }
@@ -210,31 +211,70 @@ void walkbox_find_closest_box_point(uint8_t box_id, uint8_t *px, uint8_t *py)
   SAVE_CS_AUTO_RESTORE
   MAP_CS_MAIN_PRIV
 
+  //debug_out("check box %u", box_id);
   struct walk_box *box = &walk_boxes[box_id];
 
+  uint16_t cur_dist;
+  uint16_t min_dist = 0xffff;
+  uint8_t tmp_x;
+  uint8_t tmp_y;
+  uint8_t closest_x;
+  uint8_t closest_y;
+
   //debug_out("Finding closest point on box %d to %d, %d", box_id, *px, *py);
-  if (*py <= box->top_y) {
-    // above box
-    //debug_out("  above box");
-    find_closest_point_on_line(box->topleft_x, box->top_y, box->topright_x, box->top_y, px, py);
+
+  // top edge
+  closest_x = *px;
+  closest_y = *py;
+  find_closest_point_on_line(box->topleft_x, box->top_y, box->topright_x, box->top_y, &closest_x, &closest_y);
+  min_dist = dist(*px, *py, closest_x, closest_y);
+  if (min_dist == 0) {
+    goto return_closest;
   }
-  else if (*py >= box->bottom_y) {
-    // below box
-    //debug_out("  below box");
-    find_closest_point_on_line(box->bottomleft_x, box->bottom_y, box->bottomright_x, box->bottom_y, px, py);
-  }
-  else {
-    // left of box
-    if (*px <= box->topleft_x && *px <= box->bottomleft_x) {
-      //debug_out("  left of box");
-      find_closest_point_on_line(box->topleft_x, box->top_y, box->bottomleft_x, box->bottom_y, px, py);
+
+  // bottom edge
+  tmp_x = *px;
+  tmp_y = *py;
+  find_closest_point_on_line(box->bottomleft_x, box->bottom_y, box->bottomright_x, box->bottom_y, &tmp_x, &tmp_y);
+  cur_dist = dist(*px, *py, tmp_x, tmp_y);
+  if (cur_dist < min_dist) {
+    min_dist = cur_dist;
+    closest_x = tmp_x;
+    closest_y = tmp_y;
+    if (min_dist == 0) {
+      goto return_closest;
     }
-    // right of box
-    else {
-      //debug_out("  right of box");
-      find_closest_point_on_line(box->topright_x, box->top_y, box->bottomright_x, box->bottom_y, px, py);
+  }
+
+
+  // left edge
+  tmp_x = *px;
+  tmp_y = *py;
+  find_closest_point_on_line(box->topleft_x, box->top_y, box->bottomleft_x, box->bottom_y, &tmp_x, &tmp_y);
+  cur_dist = dist(*px, *py, tmp_x, tmp_y);
+  if (cur_dist < min_dist) {
+    min_dist = cur_dist;
+    closest_x = tmp_x;
+    closest_y = tmp_y;
+    if (min_dist == 0) {
+      goto return_closest;
     }
   }
+
+  // right edge
+  tmp_x = *px;
+  tmp_y = *py;
+  find_closest_point_on_line(box->topright_x, box->top_y, box->bottomright_x, box->bottom_y, &tmp_x, &tmp_y);
+  cur_dist = dist(*px, *py, tmp_x, tmp_y);
+  if (cur_dist < min_dist) {
+    min_dist = cur_dist;
+    closest_x = tmp_x;
+    closest_y = tmp_y;
+  }
+
+return_closest:
+  *px = closest_x;
+  *py = closest_y;
 }
 
 /** @} */ // walkbox_public
@@ -353,6 +393,21 @@ static void find_closest_point_on_line(uint8_t x1, uint8_t y1, uint8_t x2, uint8
   if (*px > x_max) *px = x_max;
   if (*py < y1) *py = y1; // y1 is always the smaller y-coordinate
   if (*py > y2) *py = y2; // y2 is always the larger y-coordinate
+}
+
+/**
+  * @brief Calculate the squared distance between two points (x1, y1) and (x2, y2)
+  *
+  * All input parameters are expected to be < 128, so that the differences and their 
+  * squares fit in 16 bits without overflow.
+  */
+static uint16_t dist(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2)
+{
+  uint8_t dx = abs8(I8(x2) - I8(x1));
+  uint8_t dy = abs8(I8(y2) - I8(y1));
+  uint16_t xsqr = hw_mul16(dx, dx);
+  uint16_t ysqr = hw_mul16(dy, dy);
+  return xsqr + ysqr;
 }
 
 /** @} */ // walkbox_private

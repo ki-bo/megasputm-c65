@@ -70,4 +70,5 @@ typedef enum {
     ERR_DRAW_EMPTY_OBJ = 46,
     ERR_NO_FREE_SOUND_RES_SLOT = 47,
     ERR_NO_OBJECT_MASK = 48,
+    ERR_OBJECT_TOO_LARGE = 49,
 } error_code_t;

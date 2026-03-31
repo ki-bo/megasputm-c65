@@ -1008,19 +1008,14 @@ void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width)
 }
 
 /**
-  * @brief Decodes an object image and stores it in the char data memory.
+  * @brief Registers an object image for decode-on-first-use.
   *
-  * The static pointer next_char_data will point to the next byte following the last byte
-  * written to the char data memory. That way, object char data will be stored sequentially
-  * in memory. We will keep track of object IDs and their corresponding char numbers in
-  * the obj_first_char array.
+  * Reserves space in char data memory for the object and records its encoded data
+  * pointer in obj_mask_data. The MSB of obj_first_char is set to indicate that the
+  * object image has not yet been decoded. Actual decoding is deferred until the
+  * object is first drawn by gfx_draw_object.
   *
-  * This function will map DS but won't restore it. It is assumed that the caller will
-  * restore the DS register after calling this function.
-  * 
   * @param src Pointer to the encoded object image data.
-  * @param x X scene position of the object image in pixels.
-  * @param y Y scene position of the object image in characters.
   * @param width Width of the object image in characters.
   * @param height Height of the object image in characters.
   *
@@ -1032,14 +1027,12 @@ void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
   obj_width[next_obj_slot]      = width;
   obj_height[next_obj_slot]     = height;
 
-  if (width && height) {
-    obj_mask_data[next_obj_slot] = decode_rle_bitmap(src, width * 8, height * 8);
-  }
-  else {
-    debug_out("WARNING: object size %u,%u detected", width, height);
-    obj_mask_data[next_obj_slot] = NULL;
-  }
-  //debug_out(" image %lX mask %lX", (uint32_t)src, (uint32_t)obj_mask_data[next_obj_slot]);
+  // mark the object data as not yet loaded
+  obj_first_char[next_obj_slot] |= 0x8000;
+  obj_mask_data[next_obj_slot] = src;
+
+  uint16_t size_bytes = hw_mul16(width, height) * 64;
+  next_char_data += size_bytes;
 
   ++next_obj_slot;
   char_data_start_actors = next_char_data;
@@ -1145,14 +1138,17 @@ void gfx_draw_bg(uint8_t lights)
   * the position relative to the visible screen area (top/left being 0,0). The object
   * is drawn with the given width and height in characters.
   *
+  * If the object image has not yet been decoded (indicated by MSB of obj_first_char),
+  * the RLE bitmap is decoded into char data memory on first draw. DS will be mapped
+  * during decoding and unmapped afterwards.
+  *
   * @note This function needs DS to be unmapped before calling it so it can access
   *       backbuffer memory!
   * 
   * @param local_id The local object ID (0-based position in the room's objects list)
   * @param x The x position of the object in characters.
   * @param y The y position of the object in characters.
-  * @param width The width of the object in characters.
-  * @param height The height of the object in characters.
+  * @param screen_x The screen x position of the object in characters.
   *
   * Code section: code_gfx
   */
@@ -1172,6 +1168,19 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
 
   if (!width || !height) {
     fatal_error(ERR_DRAW_EMPTY_OBJ);
+  }
+
+  // Check if we have to decode the object pixels still
+  if (char_num_row & 0x8000) {
+    obj_first_char[local_id] &= 0x7fff;
+    char_num_row &= 0x7fff;
+    __auto_type save_next_char_data = next_char_data;
+    next_char_data = HUGE_U8_PTR(U32(char_num_row) * 64);
+
+    obj_mask_data[local_id] = decode_rle_bitmap(obj_mask_data[local_id], width * 8, height * 8);
+    UNMAP_DS
+    
+    next_char_data = save_next_char_data;
   }
 
   //debug_out("draw obj %u at %u, %u", local_id, x, y);
@@ -1688,6 +1697,10 @@ static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, ui
   uint8_t y = 0;
   uint16_t x = 0;
   uint16_t col_addr_inc = (height - 1) * 8;
+
+  if (height > 128) {
+    fatal_error(ERR_OBJECT_TOO_LARGE);
+  }
 
   dmalist_rle_strip_copy.count = height;
   dmalist_rle_strip_copy.opt_token3 = 0x06; // disable transparent color handling

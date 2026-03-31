@@ -31,6 +31,7 @@ char msg[80];
 extern inline int16_t i16_div_by_8(int16_t x);
 extern inline int16_t i16_div_by_256(int16_t x);
 extern inline uint8_t abs8(int8_t x);
+extern inline uint16_t hw_mul16(uint16_t a, uint16_t b);
 
 void fatal_error_int(uint8_t error)
 {

@@ -280,6 +280,11 @@ void actor_walk_to(uint8_t actor_id, uint8_t x, uint8_t y, uint8_t target_dir)
   local_actors.target_dir[local_id]  = target_dir;
   
   if (is_walk_to_done(actor_id, local_id)) {
+    if (local_actors.walking[local_id] == WALKING_STATE_STOPPED && 
+        (target_dir == 0xff || actors.dir[actor_id] == target_dir))
+    {
+      return;
+    }
     local_actors.walking[local_id] = WALKING_STATE_CONTINUE;
     stop_walking(local_id);
   }

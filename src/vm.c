@@ -2211,6 +2211,9 @@ static uint8_t get_verb_slot_by_id(uint8_t verb_id)
 
 static void select_verb(uint8_t verb_id)
 {
+  if (verb_id == 0xff) {
+    return;
+  }
   vm_write_var(VAR_INPUT_EVENT, INPUT_EVENT_VERB_SELECT);
   vm_write_var(VAR_SELECTED_VERB, verb_id);
   script_start(SCRIPT_ID_INPUT_EVENT);

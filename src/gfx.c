@@ -1557,6 +1557,11 @@ void gfx_update_main_screen(void)
 
 void gfx_print_interface_text(uint8_t x, uint8_t y, const char *name, uint8_t color)
 {
+  if (y >= 25) {
+    // Don't draw outside of screen
+    return;
+  }
+
   uint16_t __far *screen_ptr = FAR_U16_PTR(SCREEN_RAM) + (times_chrcount[y] + x);
   uint8_t __far *colram_ptr = FAR_U8_PTR(COLRAM) + 2 * (times_chrcount[y] + x);
   while (*name) {

@@ -2186,6 +2186,11 @@ static void start_script(void)
   //debug_msg("Start script");
   uint8_t script_id = resolve_next_param8();
   //debug_scr("start-script %d", script_id);
+
+  if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
+    return;
+  }
+
   script_start(script_id);
 }
 

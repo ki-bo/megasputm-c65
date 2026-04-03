@@ -412,6 +412,22 @@ void c64_mute_sounds(uint8_t mute)
 
 void c64_start_sound(uint8_t sound_id) 
 {
+  //The humble beginnings of the sound recovery mapping...
+  switch (sound_id) {
+    case 3:
+      sound_id = 82;
+      break;
+    case 4:
+      sound_id = 104;
+      break;
+    case 5:
+      sound_id = 111;
+    default:
+      ;
+  }
+
+  debug_out("ssnd %d", sound_id);
+
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
     if (!sound_triggers[i]) {
       sound_triggers[i] = sound_id;

@@ -498,39 +498,37 @@ __task void vm_mainloop(void)
     update_verb_highlighting();
     update_inventory_highlighting();
 
-
-    if (use_sid_sounds) {
-      //debug_out("Checking music timer...");
-      //dengland Here we are going to try to emulate the A500's terrible time at drawing objects, playing music and 
-      //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
-      //for NTSC though.  PAL could be slightly different again...
-
-      uint8_t playingIntro = c64_is_music_playing();
-       
-      if (playingIntro) {
+    //dengland Here we are going to try to emulate the A500's terrible time at drawing objects, playing music and 
+    //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
+    //for NTSC though.  PAL could be slightly different again...
+    uint8_t curRoom = VAR_DIRECT8(VAR_REAL_SELECTED_ROOM);
+    if  (c64_sound_is_playing(95) && /*(curRoom in [49, 51, 55, 56, 58]) :P */
+        curRoom == 49 || curRoom == 51 || curRoom == 55 || curRoom == 56 || curRoom == 58) {
+      if (use_sid_sounds) {
+        //debug_out("Checking music timer...");
         uint8_t timer = c64_get_music_timer();
 
-        //I guess this should be "(timer > 1) ? timer : 0" but its not used in the Amiga version so far as I can tell,
-        //anyway...
-        vm_write_var(VAR_MUSIC_TIMER, timer);
+        //It goes nowhere to the Amiga scripts...  But its technically "correct" (although we're doing a degrade
+        //not reset on read it would still be compatible as the scripts check for >= 2 on the C64 at least)
+        //vm_write_var(VAR_MUSIC_TIMER, timer);
 
         //This may seem coutner-intuitive but the C64 scripts would wait until timer is 2, delaying the current tick
         //but we can only delay after the fact, into the next cycle...
         objects_drawn += (timer > 1) ? 3 : (timer) ? 15 : 0; 
+      }
+      else {
+        //This will need testing when we have the MOD music
+        objects_drawn += (objects_drawn >> 1) + 1;
+      }
 
-        if (objects_drawn) {
-          debug_out("being dithery 'bout it... %d %d", objects_drawn, timer);
-
-          for (uint8_t i = 0; i < objects_drawn; i++) {
-            irq_wait_vsync();
-          }
-          wait_for_jiffy();
+      if (objects_drawn) {
+        //debug_out("most important code in the game... %d", objects_drawn);
+        for (uint8_t i = 0; i < objects_drawn; i++) {
+          irq_wait_vsync();
         }
+        wait_for_jiffy();
       }
     }
-
-
-
     //VICIV.bordercol = 0x00;
   }
 }
@@ -1714,7 +1712,7 @@ static void read_objects(void)
     map_ds_resource(cur_obj_page);
     __auto_type obj_hdr = (struct object_code *)NEAR_U8_PTR(RES_MAPPED + cur_obj_offset);
     obj_id[i] = obj_hdr->id;
-    debug_out("obj %u is local %u", obj_id[i], i);
+    //debug_out("obj %u is local %u", obj_id[i], i);
 
     // read object image
     gfx_set_object_image(room_ptr + cur_image_offset, 

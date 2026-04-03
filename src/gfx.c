@@ -158,7 +158,6 @@ __attribute__((aligned(16))) static uint8_t *sprite_pointers[8];
 static uint8_t color_strip[GFX_HEIGHT];
 static uint8_t __huge *next_char_data;
 static uint8_t __huge *char_data_start_actors;
-static uint8_t num_objects_drawn;
 static uint8_t obj_draw_list[MAX_DRAW_OBJECTS];
 static int8_t obj_draw_list_next[MAX_DRAW_OBJECTS];
 static int8_t obj_draw_list_first;
@@ -201,6 +200,7 @@ static dmalist_two_options_t dmalist_clear_dialog_colram;
 #pragma clang section bss="zdata"
 // Putting this into zdata to make it visible both to code_gfx and code_gfx2 functions
 static uint16_t times_chrcount[25];
+uint8_t num_objects_drawn;
 
 //-----------------------------------------------------------------------------------------------
 

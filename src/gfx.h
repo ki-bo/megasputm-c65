@@ -32,6 +32,9 @@ enum text_color {
   TEXT_STYLE_INVENTORY_ARROW = 0x01
 };
 
+extern uint8_t num_objects_drawn;
+
+
 // code_init functions
 void gfx_init(void);
 

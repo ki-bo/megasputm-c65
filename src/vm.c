@@ -410,6 +410,9 @@ __task void vm_mainloop(void)
       last_selected_actor = VAR_DIRECT8(VAR_SELECTED_ACTOR);
     }
 
+    // Special variable just for the intro timing correction hack
+    uint8_t objects_drawn = (num_objects_drawn > 0);
+
 
     uint8_t flashlight_on = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 12;
     //debug_out("Flashlight on: %d", flashlight_on);
@@ -430,9 +433,11 @@ __task void vm_mainloop(void)
         vm_update_actors();
       }
       if (screen_update_needed & SCREEN_UPDATE_BG) {
+        objects_drawn++;
         redraw_screen();
       }
       if (screen_update_needed & SCREEN_UPDATE_ACTORS) {
+        objects_drawn++;
         actor_sort_and_draw_all();
       }
 
@@ -459,6 +464,7 @@ __task void vm_mainloop(void)
       }
 
       if (screen_update_needed & SCREEN_UPDATE_VERBS) {
+        objects_drawn += 60;
         update_verb_interface();
       }
 
@@ -467,6 +473,7 @@ __task void vm_mainloop(void)
       }
 
       if (screen_update_needed & SCREEN_UPDATE_SENTENCE) {
+        objects_drawn++;
         update_sentence_line();
       }
 
@@ -488,6 +495,38 @@ __task void vm_mainloop(void)
     update_verb_highlighting();
     update_inventory_highlighting();
 
+    //dengland Here we are going to try to emulate the A500's terrible time at drawing objects, playing music and 
+    //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
+    //for NTSC though.  PAL could be slightly different again...
+    uint8_t curRoom = VAR_DIRECT8(VAR_REAL_SELECTED_ROOM);
+    uint8_t intro_music_playing = use_sid_sounds ? c64_sound_is_playing(95) : sound_is_playing(95);
+    if (intro_music_playing && /*(curRoom in [49, 51, 55, 56, 58]) :P */
+       (curRoom == 49 || curRoom == 51 || curRoom == 55 || curRoom == 56 || curRoom == 58)) {
+      if (use_sid_sounds) {
+        //debug_out("Checking music timer...");
+        uint8_t timer = c64_get_music_timer();
+
+        //It goes nowhere to the Amiga scripts...  But its technically "correct" (although we're doing a degrade
+        //not reset on read it would still be compatible as the scripts check for >= 2 on the C64 at least)
+        //vm_write_var(VAR_MUSIC_TIMER, timer);
+
+        //This may seem coutner-intuitive but the C64 scripts would wait until timer is 2, delaying the current tick
+        //but we can only delay after the fact, into the next cycle...
+        objects_drawn += (timer > 1) ? 3 : (timer) ? 15 : 0; 
+      }
+      else {
+        //This will need testing when we have the MOD music
+        objects_drawn += (objects_drawn >> 1) + 1;
+      }
+
+      if (objects_drawn) {
+        //debug_out("most important code in the game... %d", objects_drawn);
+        for (uint8_t i = 0; i < objects_drawn; i++) {
+          irq_wait_vsync();
+        }
+        wait_for_jiffy();
+      }
+    }
     //VICIV.bordercol = 0x00;
   }
 }
@@ -1673,7 +1712,7 @@ static void read_objects(void)
     map_ds_resource(cur_obj_page);
     __auto_type obj_hdr = (struct object_code *)NEAR_U8_PTR(RES_MAPPED + cur_obj_offset);
     obj_id[i] = obj_hdr->id;
-    debug_out("obj %u is local %u", obj_id[i], i);
+    //debug_out("obj %u is local %u", obj_id[i], i);
 
     // read object image
     gfx_set_object_image(room_ptr + cur_image_offset, 

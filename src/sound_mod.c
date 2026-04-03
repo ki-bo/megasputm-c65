@@ -40,7 +40,7 @@
     (((uint8_t __far *)(far_ptr))[1])
 
 #define NUM_SOUND_SLOTS 4
-#define NUM_MUSIC       2
+#define NUM_MUSIC       8
 
 #pragma clang section data="data_sound_mod" rodata="cdata_sound_mod" bss="bss_sound_mod"
 
@@ -241,8 +241,8 @@ struct sound_slot {
 
 static uint8_t channel_use[4] = {0xff, 0xff, 0xff, 0xff};
 static uint8_t sound_triggers[NUM_SOUND_SLOTS];
-struct sound_params sounds[70] = {
-  // [6]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x007f), .vol = 0x32, .loop = 0}}, // footsteps human actors
+struct sound_params sounds[113] = {
+  [6]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x007f), .vol = 0x32, .loop = 0}}, // footsteps
   [7]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0258), .vol = 0x32, .loop = 0}},
   [8]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01ac), .vol = 0x3f, .loop = 0}},
   [9]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01ac), .vol = 0x3f, .loop = 0}},
@@ -300,8 +300,15 @@ struct sound_params sounds[70] = {
 };
 
 struct music_params music[NUM_MUSIC] = {
-  {.music_id = 50, .instoff = 0x0032, .voloff = 0x00b2, .chan1off = 0x08b2, .chan2off = 0x1222, .chan3off = 0x1a52, .chan4off = 0x23c2, .sampoff = 0x3074, .loop = 0},
-  {.music_id = 58, .instoff = 0x0032, .voloff = 0x0132, .chan1off = 0x0932, .chan2off = 0x1802, .chan3off = 0x23d2, .chan4off = 0x3ea2, .sampoff = 0x4f04, .loop = 0}
+  //{.music_id = 50, .instoff = 0x0032, .voloff = 0x00b2, .chan1off = 0x08b2, .chan2off = 0x1222, .chan3off = 0x1a52, .chan4off = 0x23c2, .sampoff = 0x3074, .loop = 0},
+  {.music_id = 33, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 49, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 85, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 87, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 95, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 96, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 112, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 114, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0}
 };
 
 // private functions
@@ -565,8 +572,7 @@ static void stop(uint8_t sound_id)
 
 static void play_music(uint8_t music_id)
 {
-  return;
-  // debug_out("music play %d", music_id);
+  debug_out("music play %d", music_id);
 
   struct music_params *params;
   uint8_t i;
@@ -926,9 +932,10 @@ static void update_music(struct sound_slot *slot)
       chan->volbase       = (uint16_t __far *)(priv->data + priv->params->voloff + (read_be16(instptr) << 9));
       chan->volptr        = 0;
       uint8_t ch          = U8(read_be16(chan->dataptr + 6)) & U8(0x03);
+      /*debug_out("got ch %u, exp %u", ch, i);
       if (ch != i) {
         fatal_error(ERR_MUSIC_CHANNEL_MISMATCH);
-      }
+      }*/
       if (chan->dur) {
         stop_channel(i);
       }

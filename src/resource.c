@@ -26,6 +26,7 @@
 #include "map.h"
 #include "memory.h"
 #include "sound_mod.h"
+#include "util.h"
 #include "vm.h"
 #include <stdint.h>
 #include <string.h>
@@ -131,12 +132,10 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
       }
     }
     else {
-      // we don't load sounds 6 and 63 as those are never used
-      if (id == 6 || id == 63) {
-        return 0;
-      }
       MAP_CS_SOUND
+      debug_out("check music for %u", id);
       if (sound_is_music_id(id)) {
+        debug_msg("is music");
         res_provide_music(id);
         return 0;
       }

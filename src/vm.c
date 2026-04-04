@@ -701,10 +701,33 @@ void vm_set_current_room(uint8_t room_no)
     //debug_out("Activating new room %d", room_no);
     // activate new room data
     load_room(VAR_DIRECT8(VAR_REAL_SELECTED_ROOM));
-    camera_x = 20;
-    vm_write_var(VAR_CAMERA_X, camera_x);
+    
+    //camera_x = 20;
+    //vm_write_var(VAR_CAMERA_X, camera_x);
+
     actor_new_room();
-  
+
+    // dengland These values seem to be used entirely differently in SCUMMVM.
+    // There, a value of 1 doesn't necessarily mean follow actor and 2 is used
+    // for that purpose instead, in fact (with a separate flag to indicate
+    // actually following an actor).  When state 1 and have actor should
+    // "zoom" directly to actor I believe.  Let's try something to work around
+    // this.  
+    // 
+    // SCUMMVM Seems to set the state to 1 here and expect that the camera
+    // shall magically jump...
+    uint8_t ego = VAR_DIRECT8(VAR_SELECTED_ACTOR); 
+    if (actor_is_in_current_room(ego)) {
+      camera_x = clamp_camera_x(actors.x[ego] + 20);
+      camera_target = camera_x;
+      camera_state = 1;
+    }
+    else {
+      camera_x = 20;
+    }
+    // dengland I don't know that SCUMMVM actually does this here...
+    vm_write_var(VAR_CAMERA_X, camera_x);
+
     // run entry script
     uint16_t entry_script_offset = room_hdr->entry_script_offset;
     if (entry_script_offset) {
@@ -814,6 +837,8 @@ void vm_cut_scene_end(void)
   vm_change_ui_flags(vm_state.cs_ui_state | UI_FLAGS_APPLY_CURSOR | UI_FLAGS_APPLY_FREEZE | UI_FLAGS_APPLY_INTERFACE);
   vm_state.cs_proc_slot = 0xff;
   vm_state.cs_override_pc = 0;
+
+  vm_state.cs_room = 0;
 
   //debug_out("  cursor state %d, ui state %d", VAR_DIRECT8(VAR_CURSOR_STATE), ui_state);
 }

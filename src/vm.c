@@ -692,8 +692,7 @@ void vm_set_current_room(uint8_t room_no)
 
   if (room_no == 0) {
     MAP_CS_GFX
-    room_width_chars = 40;
-    vm_set_camera_to(20);
+    room_width_chars = 120;
     gfx_clear_bg_image();
     num_objects = 0;
   }
@@ -701,7 +700,7 @@ void vm_set_current_room(uint8_t room_no)
     //debug_out("Activating new room %d", room_no);
     // activate new room data
     load_room(VAR_DIRECT8(VAR_REAL_SELECTED_ROOM));
-    camera_x = 20;
+    camera_x = clamp_camera_x(camera_x);
     vm_write_var(VAR_CAMERA_X, camera_x);
     actor_new_room();
   
@@ -788,7 +787,6 @@ void vm_set_script_wait_timer(int32_t negative_ticks)
   */
 void vm_cut_scene_begin(void)
 {
-  vm_state.cs_room = VAR_DIRECT8(VAR_SELECTED_ROOM);
   vm_state.cs_cursor_state = VAR_DIRECT8(VAR_CURSOR_STATE);
   vm_state.cs_proc_slot = 0xff;
   vm_state.cs_override_pc = 0;

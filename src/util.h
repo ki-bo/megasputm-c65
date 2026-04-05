@@ -67,6 +67,8 @@
 #define HUGE_I8_PTR(X) ((int8_t __huge *)(X))
 #define HUGE_U16_PTR(X) ((uint16_t __huge *)(X))
 #define HUGE_I16_PTR(X) ((int16_t __huge *)(X))
+#define HUGE_U32_PTR(X) ((uint32_t __huge *)(X))
+#define HUGE_I32_PTR(X) ((int32_t __huge *)(X))
 
 #define HUGE_VU8_PTR(X) ((volatile uint8_t __huge *)(X))
 #define HUGE_VI8_PTR(X) ((volatile int8_t __huge *)(X))

@@ -891,13 +891,14 @@ void gfx_reset_actor_palette(uint8_t palette_idx)
   */
 void gfx_clear_bg_image(void)
 {
-  uint16_t num_bytes = 16U * 40U * 64U;
+  next_char_data = HUGE_U8_PTR(BG_BITMAP + 16UL * 120UL * 64UL);
 
-  // clear one screen worth of char data
-  memset20(FAR_U8_PTR(BG_BITMAP), 0, num_bytes);
-
-  // reset next_char_data pointer
-  next_char_data = HUGE_U8_PTR(BG_BITMAP) + num_bytes;
+  __auto_type ptr = HUGE_U32_PTR(BG_BITMAP);
+  do {
+    *ptr = 0;
+    ++ptr;
+  }
+  while (ptr != HUGE_U32_PTR(next_char_data));
 
   // reset object pointers
   reset_objects();

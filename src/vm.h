@@ -191,7 +191,7 @@ struct vm
   int32_t  proc_wait_timer[NUM_SCRIPT_SLOTS];
 
   // cutscene backup data
-  uint8_t cs_room;
+  uint8_t reserved1;
   int8_t cs_cursor_state;
   uint8_t cs_ui_state;
   uint8_t cs_camera_state;
@@ -206,8 +206,8 @@ struct vm
 
   uint8_t             inv_num_objects;
   struct object_code *inv_objects[MAX_INVENTORY];
-  uint8_t             reserved1;
   uint8_t             reserved2;
+  uint8_t             reserved3;
 
   uint8_t             flashlight_width;
   uint8_t             flashlight_height;

@@ -2009,8 +2009,12 @@ static const char *get_object_name(uint16_t global_object_id)
 
 static void execute_sentence_stack(void)
 {
-  if (sentence_stack.num_entries == 0 || vm_is_script_running(SCRIPT_ID_SENTENCE))
-  {
+  if (sentence_stack.num_entries == 0) {
+    return;
+  }
+
+  uint8_t sentence_script_slot = vm_get_first_script_slot_by_script_id(SCRIPT_ID_SENTENCE);
+  if (sentence_script_slot != 0xff && !(vm_state.proc_state[sentence_script_slot] & PROC_FLAGS_FROZEN)) {
     return;
   }
 

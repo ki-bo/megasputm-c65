@@ -38,6 +38,8 @@ union map_t {
 };
 
 extern union map_t __attribute__((zpage)) map_regs;
+extern uint8_t alive;
+
 
 #define MAP_CS_MAIN_PRIV \
     __asm(" .extern map_cs_main_priv\n" \

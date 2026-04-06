@@ -24,6 +24,8 @@
 #pragma clang section bss="zzpage"
 
 union map_t __attribute__((zpage)) map_regs;
+uint8_t alive;
+
 
 #pragma clang section text="code_init" rodata="cdata_init" data="data_init" bss="bss_init"
 
@@ -37,5 +39,6 @@ union map_t __attribute__((zpage)) map_regs;
   */
 void map_init(void)
 {
+  alive = 0;
   //map_regs.quad = 0;
 }

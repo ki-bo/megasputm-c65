@@ -2466,11 +2466,13 @@ static void show_helpscreen(void)
   gfx_clear_inventory();
 
   // map 0xFF82000 to 0x2000 (CS)
+  alive = 0;
   __disable_interrupts();
   MAP_CS_GFX_HELPSCREEN
   gfx_helpscreen();
   UNMAP_CS_GFX_HELPSCREEN
   __enable_interrupts();
+  alive = 1;
 
   vm_update_actors();
   vm_update_bg();

@@ -23,6 +23,7 @@
 
 		.section zzpage,bss
 		.extern map_regs
+    .extern alive
 		.extern _Zp
 		.extern room_res_slot
 
@@ -94,16 +95,22 @@ unmap_all:
 
 
 apply_map_cs:
+    sei
 		sta zp:map_regs
 		stx zp:map_regs + 1
 		ldy zp:map_regs + 2
 		ldz map_regs + 3
 		map
 		eom
+    lda alive
+    beq `?exit0`
+    cli
+`?exit0`:
 		pla
 		rts
 
 apply_map_ds:
+    sei
 		pha
 		lda zp:map_regs
 		ldx zp:map_regs + 1
@@ -111,13 +118,18 @@ apply_map_ds:
 		stz map_regs + 3
 		map
 		eom
+    lda alive
+    beq `?exit1`
+    cli
+`?exit1`:
 		pla
 		rts
 
 		.section code, noreorder
 		.public map_auto_restore_cs
 map_auto_restore_cs:
-		plx
+		sei
+    plx
 		stx zp:map_regs + 1
 		ply
 		pha
@@ -127,12 +139,17 @@ map_auto_restore_cs:
 		ldz map_regs + 3
 		map
 		eom
+    lda alive
+    beq `?exit2`
+    cli
+`?exit2`:
 		pla
 		rts
 
 		.section code, noreorder
 		.public map_auto_restore_ds
 map_auto_restore_ds:
+    sei
 		plz
 		stz zp:map_regs + 3
 		ply
@@ -142,29 +159,47 @@ map_auto_restore_ds:
 		ldx zp:map_regs + 1
 		map
 		eom
+    lda alive
+    beq `?exit3`
+    cli
+`?exit3`:
 		pla
 		rts
 
 		.section code, noreorder
 		.public map_restore_cs
 map_restore_cs:
+    sei
+    pha
 		sta zp:map_regs
 		stx zp:map_regs + 1
 		ldy zp:map_regs + 2
 		ldz map_regs + 3
 		map
 		eom
+    lda alive
+    beq `?exit4`
+    cli
+`?exit4`:
+    pla
 		rts
 
 		.section code, noreorder
 		.public map_restore_ds
 map_restore_ds:
+    sei
+    pha
 		lda zp:map_regs
 		ldx zp:map_regs + 1
 		sty zp:map_regs + 2
 		stz zp:map_regs + 3
 		map
 		eom
+    lda alive
+    beq `?exit5`
+    cli
+`?exit5`:
+    pla
 		rts
 
 		// uint8_t *map_ds_ptr(void __huge *ptr);
@@ -174,6 +209,7 @@ map_restore_ds:
   		// apply_map();
   		// return (uint8_t *)RES_MAPPED + (uint8_t)ptr;
 map_ds_ptr:
+    sei
 		lda #0x80
 		tax
 		clc
@@ -189,6 +225,10 @@ map_ds_ptr:
 		ldx zp:map_regs+1
 		map
 		eom
+    lda alive
+    beq `?exit6`
+    cli
+`?exit6`:
 		rts
 
 		// void map_ds_resource(uint8_t res_page);
@@ -198,6 +238,7 @@ map_ds_ptr:
 		// map_regs.ds = 0x3000 + (RESOURCE_BASE / 256) + res_page - 0x80;
 		// apply_map();
 map_ds_resource:
+    sei
 		tay
 		sty zp:map_regs+2
 		ldz #0x31
@@ -206,6 +247,10 @@ map_ds_resource:
 		lda zp:map_regs
 		map
 		eom
+    lda alive
+    beq `?exit7`
+    cli
+`?exit7`:
 		rts
 
 		// uint8_t *map_ds_room_offset(uint16_t room_offset);
@@ -216,6 +261,7 @@ map_ds_room_offset:
 		// uint8_t new_offset = LSB(room_offset);
 		// map_ds_resource(res_slot);
 		// return NEAR_U8_PTR(RES_MAPPED + new_offset);
+    sei
 		lda zp:_Zp+1
 		clc
 		adc room_res_slot
@@ -229,6 +275,10 @@ map_ds_room_offset:
 		eom
 		lda #0x80
 		sta zp:_Zp+1
+    lda alive
+    beq `?exit8`
+    cli
+`?exit8`:
 		rts
 
 		// maps 0xff82000 (within colram) to CS (0x2000)

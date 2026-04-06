@@ -71,6 +71,7 @@ void __low_level_init(void)
         :
         : "a", "x", "y", "z");
 
+  alive = 0;
   __disable_interrupts();
 
   __asm(" map\n"

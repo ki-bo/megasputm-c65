@@ -811,6 +811,8 @@ void gfx_start(void)
   // the whole byte directly, making sure we keep the MSB clear.
   VICII.ctrl1 = 0x1b; // enable video output
   __enable_interrupts();
+
+  alive = 1;
 }
 
 /**
@@ -1031,10 +1033,20 @@ void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
   obj_first_char[next_obj_slot] |= 0x8000;
   obj_mask_data[next_obj_slot] = src;
 
-  uint16_t size_bytes = hw_mul16(width, height) * 64;
+  uint16_t size_bytes = hw_mul16(width, height);// * 64;
+  if (size_bytes >= 1024) {
+    debug_out("we're about to go all wrong...");
+  }
+  size_bytes *= 64;
+
   next_char_data += size_bytes;
 
+  if ((uint32_t)next_char_data >= MUSIC_DATA) { // end of gfx memory is where music data starts
+    fatal_error(ERR_GRAPHICS_BUF_EXCEEDED);
+  }
+
   ++next_obj_slot;
+
   char_data_start_actors = next_char_data;
 }
 
@@ -1172,13 +1184,17 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
 
   // Check if we have to decode the object pixels still
   if (char_num_row & 0x8000) {
+    
     obj_first_char[local_id] &= 0x7fff;
     char_num_row &= 0x7fff;
+
     __auto_type save_next_char_data = next_char_data;
     next_char_data = HUGE_U8_PTR(U32(char_num_row) * 64);
 
+    SAVE_DS
     obj_mask_data[local_id] = decode_rle_bitmap(obj_mask_data[local_id], width * 8, height * 8);
-    UNMAP_DS
+    //UNMAP_DS
+    RESTORE_DS
     
     next_char_data = save_next_char_data;
   }
@@ -1784,9 +1800,16 @@ static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height)
   uint16_t num_bytes          = width * height;
   uint32_t next_char_data_end = num_bytes + (uint32_t)next_char_data;
 
-  if (next_char_data_end > MUSIC_DATA) { // end of gfx memory is where music data starts
+  if (next_char_data_end >= MUSIC_DATA) { // end of gfx memory is where music data starts
+    debug_out("wrapping pixel data, hold on to your seats...");
     next_char_data = char_data_start_actors;
+    
+    next_char_data_end = num_bytes + (uint32_t)next_char_data;
+    if (next_char_data_end >= MUSIC_DATA) {
+      fatal_error(ERR_GRAPHICS_COULD_NOT_WRAP);
+    }
   }
+
   return num_bytes;
 }
 

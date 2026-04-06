@@ -21,10 +21,12 @@
 
 #include "sound_sid.h"
 #include "io.h"
+#include "irq.h"
 #include "map.h"
 #include "memory.h"
 #include "resource.h"
 #include "util.h"
+#include "vm.h"
 #include <calypsi/intrinsics6502.h>
 
 
@@ -262,6 +264,8 @@ void stop_sound(int8_t nr);
 int8_t get_sound_status(int8_t nr);
 void map_sound_res(uint8_t page);
 
+uint8_t map_sound_id(uint8_t sound_id);
+
 
 void init_music(int8_t songResIndex, uint8_t res_page); // $7de6
 int8_t init_sound(int8_t soundResID, uint8_t res_page); // $4D0A
@@ -398,24 +402,27 @@ void c64_mute_sounds(uint8_t mute)
   }
 }
 
-
 void c64_start_sound(uint8_t sound_id) 
 {
-  //The humble beginnings of the sound recovery mapping...
-  switch (sound_id) {
-    case 3:
-      sound_id = 82;
-      break;
-    case 4:
-      sound_id = 104;
-      break;
-    case 5:
-      sound_id = 111;
-    default:
-      ;
-  }
+  // The humble beginnings of the sound recovery mapping...
+  // These ifs should be changed to tables once I figure out
+  // what I need to do!
 
   //debug_out("ssnd %d", sound_id);
+
+  SAVE_CS
+  MAP_CS_SOUND
+
+  uint8_t replace_id = map_sound_id(sound_id);
+
+  RESTORE_CS
+
+  if (replace_id == 0xff) {
+    return;
+  }
+  else {
+    sound_id = replace_id;
+  }
 
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
     if (!sound_triggers[i]) {
@@ -1743,6 +1750,68 @@ void stop_sound(int8_t nr)
   stop_sound_intern(nr, 1);
   //releaseResource(nr, 1);
 }
+
+uint8_t map_sound_id(uint8_t sound_id) {
+  // Mandatory changes, we _can't_ play these
+  switch (sound_id) {
+    case 3:
+      sound_id = 82;
+      break;
+    case 4:
+      sound_id = 104;
+      break;
+    case 5:
+      sound_id = 111;
+      break;
+    default:
+      ;
+  }
+
+  uint8_t replaceId = sound_id;
+  uint8_t waitFrames = 0;
+  uint8_t waitId = 0;
+
+  // We need to get a default for the room
+  // We'll need to check both in or out of room conditions
+  uint8_t room = VAR_DIRECT8(VAR_REAL_SELECTED_ROOM);
+  if (sound_id == 47 && room != 3) {
+    // Fix cashcards... (and bus pt 1)
+    waitFrames = 0x10;
+    waitId = 84;
+
+    replaceId = 0xff;
+  }
+
+  // For the script??
+  // ...
+
+  // Then we need to check current sounds
+  if (sound_id == 81 && get_sound_status(81)) {
+    // Fix snoring
+    waitFrames = 0x40;
+    waitId = 81;
+
+    replaceId = 0xff;
+  }
+  else if (sound_id == 11 && get_sound_status(47)) {
+    // Fix bus pt 2
+    replaceId = 0xff;
+  }
+  else if (sound_id == 65 && get_sound_status(47)) {
+    // Fix bus pt 3
+    waitFrames = 0x80;
+    waitId = 47;
+  } 
+
+  //debug_out("map snd %d %d %d", sound_id, replaceId, waitFrames);
+
+  while (waitFrames-- && get_sound_status(waitId)) {
+    irq_wait_vsync();
+  }
+  
+  return replaceId;
+}
+
 
 int8_t get_sound_status(int8_t nr) 
 {

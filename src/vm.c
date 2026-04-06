@@ -890,7 +890,16 @@ uint8_t vm_get_first_script_slot_by_script_id(uint8_t script_id)
 
 uint8_t vm_is_script_running(uint8_t script_id)
 {
-  return vm_get_first_script_slot_by_script_id(script_id) != 0xff;
+  for (uint8_t slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot)
+  {
+    if (vm_state.proc_script_or_object_id[slot] == script_id &&
+        vm_state.proc_type[slot] == PROC_TYPE_GLOBAL &&
+        vm_state.proc_state[slot] != PROC_STATE_FREE)
+    {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /**

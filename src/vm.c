@@ -2716,6 +2716,9 @@ static void verb_new(uint8_t slot, uint8_t verb_id, uint8_t x, uint8_t y, const 
   SAVE_DS_AUTO_RESTORE
   UNMAP_DS
 
+  if (vm_state.verbs.id[slot] != 0xff) {
+    verb_delete(slot);
+  }
   vm_state.verbs.id[slot] = verb_id;
   vm_state.verbs.x[slot]  = x;
   vm_state.verbs.y[slot]  = y;
@@ -2723,8 +2726,12 @@ static void verb_new(uint8_t slot, uint8_t verb_id, uint8_t x, uint8_t y, const 
   uint8_t len = strlen(name);
   vm_state.verbs.len[slot] = len;
   ++len; // include null terminator
-  vm_state.verbs.name[slot] = (char *)malloc(len);
-  strcpy(vm_state.verbs.name[slot], name);
+  __auto_type heap_ptr = (char *)malloc(len);
+  if (!heap_ptr) {
+    fatal_error(ERR_OUT_OF_HEAP_MEMORY);
+  }
+  strcpy(heap_ptr, name);
+  vm_state.verbs.name[slot] = heap_ptr;
 
   vm_update_verbs();
 }

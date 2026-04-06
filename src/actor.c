@@ -128,6 +128,9 @@ void actor_map_palette(uint8_t actor_id, uint8_t dest_idx, uint8_t src_idx)
 
 void actor_put_in_room(uint8_t actor_id, uint8_t room_no)
 {
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
+
   if (actors.room[actor_id] == room_no) {
     return;
   }
@@ -146,7 +149,9 @@ void actor_put_in_room(uint8_t actor_id, uint8_t room_no)
 
 void actor_remove_all(void)
 {
+  SAVE_CS_AUTO_RESTORE
   SAVE_DS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
 
   uint8_t new_room = VAR_DIRECT8(VAR_SELECTED_ROOM);
   for (uint8_t local_id = 0; local_id < MAX_LOCAL_ACTORS; ++local_id) {
@@ -161,7 +166,9 @@ void actor_remove_all(void)
 
 void actor_new_room(void)
 {
+  SAVE_CS_AUTO_RESTORE
   SAVE_DS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
 
   uint8_t new_room = VAR_DIRECT8(VAR_SELECTED_ROOM);
   
@@ -181,6 +188,9 @@ void actor_new_room(void)
 
 void actor_change_costume(uint8_t actor_id, uint8_t costume_id)
 {
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
+
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id != 0xff) {
     deactivate_costume(actor_id);
@@ -233,6 +243,9 @@ uint8_t actor_find(uint8_t x, uint8_t y)
 
 void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
 {
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
+
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id != 0xff) {
     uint8_t cur_box = walkbox_correct_position_to_closest_box(actor_id, &x, &y);
@@ -264,6 +277,9 @@ void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
 
 void actor_walk_to(uint8_t actor_id, uint8_t x, uint8_t y, uint8_t target_dir)
 {
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
+
   if (!actor_is_in_current_room(actor_id)) {
     actors.x[actor_id] = x;
     actors.y[actor_id] = y;
@@ -340,6 +356,9 @@ void actor_next_step(uint8_t local_id)
     return;
   }
 
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
+
   uint8_t actor_id = local_actors.global_id[local_id];
   vm_update_actors();
 
@@ -405,7 +424,10 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
       // the walking state to WALKING_STATE_STOPPING, as it needs to finish turning the
       // character to its target direction in following steps. As we want to stop immediately
       // here, we set the walking state to WALKING_STATE_STOPPED directly.
+      SAVE_CS
+      MAP_CS_MAIN_PRIV
       stop_walking(local_id);
+      RESTORE_CS
       local_actors.walking[local_id] = WALKING_STATE_STOPPED;
       return;
   }
@@ -746,6 +768,37 @@ uint8_t actor_get_walkbox(uint8_t actor_id)
   * @defgroup actor_private Actor Private Functions
   * @{
   */
+
+
+/**
+ * @brief Updates the cel array pointers in zero page
+ * 
+ * Some pointers in zero page used for cel animation starting and updating
+ * are cached. They need to be updated when switching between local actors.
+ *
+ * The function checks if the current cached actor id matches the provided local id.
+ * If they match, no action is taken. If they don't match, the cached actor id is updated
+ * to the provided local id, and the cel array pointers are updated to point to
+ * the arrays of the provided local id.
+ *
+ * @param local_id The local id of the actor to set the cel arrays for.
+ */
+static void set_cel_arrays(uint8_t local_id)
+{
+  if (cel_arrays_cur_actor == local_id) {
+    return;
+  }
+
+  cel_arrays_cur_actor     = local_id;
+  uint8_t actor_offset     = local_id * CEL_LEVELS;
+  cel_level_animation      = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_animation) + actor_offset);
+  cel_level_cmd_offs       = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_cmd_offs) + actor_offset);
+  cel_level_first_cmd_offs = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_first_cmd_offs) + actor_offset);
+  cel_level_num_cmd_offs   = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_num_cmd_offs) + actor_offset);
+}
+
+
+#pragma clang section text="code_main_private" rodata="cdata_main_private" data="code_main_private"
 
 static uint8_t get_free_local_id(void)
 {
@@ -1163,33 +1216,6 @@ static void turn(uint8_t local_id)
   uint8_t actor_id = local_actors.global_id[local_id];
   uint8_t current_dir = actors.dir[actor_id];
   actor_change_direction(local_id, turn_dir[current_dir]);
-}
-
-/**
- * @brief Updates the cel array pointers in zero page
- * 
- * Some pointers in zero page used for cel animation starting and updating
- * are cached. They need to be updated when switching between local actors.
- *
- * The function checks if the current cached actor id matches the provided local id.
- * If they match, no action is taken. If they don't match, the cached actor id is updated
- * to the provided local id, and the cel array pointers are updated to point to
- * the arrays of the provided local id.
- *
- * @param local_id The local id of the actor to set the cel arrays for.
- */
-static void set_cel_arrays(uint8_t local_id)
-{
-  if (cel_arrays_cur_actor == local_id) {
-    return;
-  }
-
-  cel_arrays_cur_actor     = local_id;
-  uint8_t actor_offset     = local_id * CEL_LEVELS;
-  cel_level_animation      = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_animation) + actor_offset);
-  cel_level_cmd_offs       = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_cmd_offs) + actor_offset);
-  cel_level_first_cmd_offs = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_first_cmd_offs) + actor_offset);
-  cel_level_num_cmd_offs   = (uint8_t *__attribute__((zpage)))(NEAR_U8_PTR(local_actors.cel_level_num_cmd_offs) + actor_offset);
 }
 
 /// @} // actor_private

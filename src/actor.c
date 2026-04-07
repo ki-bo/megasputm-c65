@@ -484,14 +484,15 @@ void actor_update_animation(uint8_t local_id)
   for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
     uint8_t cmd_offset = cel_level_cmd_offs[level];
 
-    if (anim_cmds[cmd_offset] & 0x80) {
-      //debug_out("anim sound");
-
-      if (actors.sound[local_actors.global_id[local_id]])
-        local_actors.sound_count[local_id]++;
-    }
-
     if (cmd_offset != 0xff) {
+
+      if (anim_cmds[cmd_offset] & 0x80) {
+        //debug_out("anim sound");
+
+        if (actors.sound[local_actors.global_id[local_id]])
+          local_actors.sound_count[local_id]++;
+      }
+
       uint8_t num_cmd_offs    = cel_level_num_cmd_offs[level];
       uint8_t no_loop = num_cmd_offs & 0x80;
       num_cmd_offs &= 0x7f;

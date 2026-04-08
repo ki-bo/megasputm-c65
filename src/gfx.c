@@ -217,7 +217,7 @@ static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height);
 static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width_chars, uint8_t height_chars);
 static void apply_actor_masking(void);
 static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_lines);
-static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst);
+static void decode_object_mask_column(uint8_t local_id, int16_t col, int8_t y_start, uint8_t num_lines, uint8_t idx_dst);
 // Private gfx2 functions
 static void draw_fade_line(uint8_t copy, uint8_t count);
 static uint32_t fade_get_screen(uint8_t line);
@@ -1943,14 +1943,14 @@ static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_l
   }
 }
 
-static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst)
+static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, int8_t y_start, uint8_t num_lines, uint8_t idx_dst)
 {
   uint8_t local_id = obj_draw_list[draw_list_id];
   if (!obj_width[local_id] || !obj_height[local_id]) {
     fatal_error(ERR_NO_OBJECT_MASK)
   }
-  uint16_t obj_x1 = obj_x[draw_list_id];
-  uint8_t  obj_x2 = obj_x1 + obj_width[local_id];
+  uint8_t obj_x1 = obj_x[draw_list_id];
+  uint8_t obj_x2 = obj_x1 + obj_width[local_id];
 
   if (obj_x1 > col || obj_x2 <= col) {
     return;
@@ -1964,6 +1964,10 @@ static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t
 
   if (obj_y1 > y_start) {
     uint8_t diff = obj_y1 - y_start;
+    if (y_start < 0) {
+      diff += y_start;
+    }
+
     if (diff >= num_lines) {
       return;
     }

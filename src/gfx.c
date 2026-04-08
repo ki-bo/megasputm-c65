@@ -217,7 +217,7 @@ static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height);
 static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width_chars, uint8_t height_chars);
 static void apply_actor_masking(void);
 static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_lines);
-static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst);
+static void decode_object_mask_column(uint8_t local_id, int16_t col, int8_t y_start, uint8_t num_lines, uint8_t idx_dst);
 // Private gfx2 functions
 static void draw_fade_line(uint8_t copy, uint8_t count);
 static uint32_t fade_get_screen(uint8_t line);
@@ -1212,6 +1212,10 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
           obj_draw_list_next[list_pos] = -1; // set our new last node's next pointer to -1
         }
 
+        // if (local_id == 21) {
+        //   debug_out("set obj 21 list pos");
+        // }
+
         obj_draw_list[list_pos] = local_id;
         break;
       }
@@ -1228,6 +1232,11 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
     if (num_objects_drawn == MAX_DRAW_OBJECTS) {
       fatal_error(ERR_MAX_OBJECTS_DRAWN)
     }
+
+    // if (local_id == 21) {
+    //   debug_out("add obj 21 list pos");
+    // }
+
     obj_draw_list[num_objects_drawn] = local_id;
     obj_x[num_objects_drawn] = x;
     obj_y[num_objects_drawn] = y;
@@ -1459,9 +1468,11 @@ void gfx_apply_actor_masking(int16_t xpos, int8_t ypos, uint8_t masking)
       dmalist_rle_strip_copy.dst_bank = BANK(cur_char_data);
       dma_trigger(&dmalist_rle_strip_copy);
       ++cur_char_data;
+      
       if ((((uint8_t)cur_char_data) & 0x07) == 0) {
         cur_char_data += col_incr;
       }
+      
       ++cur_x;
       cur_y = 0;
       mask >>= 1;
@@ -1760,6 +1771,8 @@ void reset_objects(void)
 {
   next_obj_slot = 0;
   num_objects_drawn = 0;
+
+  memset(obj_draw_list, -1, sizeof(obj_draw_list));
   obj_draw_list_first = -1;
 }
 
@@ -1938,19 +1951,33 @@ static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_l
     }
   }
 
-  for (int8_t id = obj_draw_list_first; id >= 0; id = obj_draw_list_next[id]) {
-    decode_object_mask_column(id, col, y_start_save, num_lines, idx_dst_start);
+  //dengland It shouldn't matter about the order
+
+  //for (int8_t id = obj_draw_list_first; id >= 0; id = obj_draw_list_next[id]) {
+  for (uint8_t i = 0; i < MAX_DRAW_OBJECTS; i++) {
+    int8_t id = obj_draw_list[i];
+    if (id < 0) {
+      continue;
+    }
+
+    // if (id == 21) {
+    //   debug_out("obj mask 21")
+    // }
+
+    decode_object_mask_column(i, col, y_start_save, num_lines, idx_dst_start);
   }
 }
 
-static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst)
+static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, int8_t y_start, uint8_t num_lines, uint8_t idx_dst)
 {
   uint8_t local_id = obj_draw_list[draw_list_id];
   if (!obj_width[local_id] || !obj_height[local_id]) {
     fatal_error(ERR_NO_OBJECT_MASK)
+    //debug_out("dec obj mask no mask! %d", draw_list_id);
+    //return;
   }
   uint16_t obj_x1 = obj_x[draw_list_id];
-  uint8_t  obj_x2 = obj_x1 + obj_width[local_id];
+  uint16_t obj_x2 = obj_x1 + obj_width[local_id];
 
   if (obj_x1 > col || obj_x2 <= col) {
     return;
@@ -1972,6 +1999,10 @@ static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, uint8_t
     y_start    = obj_y1;
   }
   
+  // if (local_id == 21) {
+  //   debug_out("applying mask obj 21 col %d y_start %d", col, y_start);
+  // }
+
   __auto_type src = map_ds_ptr(obj_mask_data[local_id]);
   //debug_out("obj mask %u at %lX (%X)", local_id, (uint32_t)obj_mask_data[local_id], (uint16_t)src);
 

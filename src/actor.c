@@ -680,7 +680,7 @@ void actor_draw(uint8_t local_id)
   else {
     palette = 15; // palette 15 is used for actor drawing in dark rooms
   }
-  if (!gfx_prepare_actor_drawing(min_x, min_y, width, height, palette)) {
+  if (!gfx_prepare_actor_drawing(local_id, min_x, min_y, width, height, palette)) {
     // actor is outside of screen
     return;
   }

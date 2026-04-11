@@ -1,9 +1,11 @@
 .DS_Store
 .source.txt
+.nvim.lua
 /.cache
 /build
-/doc
+/docs
 /obj
+/tools
 /*.sym
 /*.vs
 /*.dbg

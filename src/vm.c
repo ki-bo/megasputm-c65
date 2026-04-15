@@ -499,8 +499,10 @@ __task void vm_mainloop(void)
     //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
     //for NTSC though.  PAL could be slightly different again...
     uint8_t curRoom = VAR_DIRECT8(VAR_REAL_SELECTED_ROOM);
-    uint8_t intro_music_playing = use_sid_sounds ? c64_sound_is_playing(95) : sound_is_playing(95);
-    if (intro_music_playing && /*(curRoom in [49, 51, 55, 56, 58]) :P */
+    //uint8_t intro_music_playing = use_sid_sounds ? c64_sound_is_playing(95, 0) : sound_is_playing(95);
+    //if (intro_music_playing && /*(curRoom in [49, 51, 55, 56, 58]) :P */
+    uint8_t intro_playing = vm_is_script_running(1);
+    if (intro_playing &&
        (curRoom == 49 || curRoom == 51 || curRoom == 55 || curRoom == 56 || curRoom == 58)) {
       if (use_sid_sounds) {
         //debug_out("Checking music timer...");
@@ -2115,7 +2117,7 @@ static void update_actors(void)
 
       if (!played_sound && local_actors.sound_count[i]) {
         if (use_sid_sounds) {
-          c64_start_sound(actors.sound[local_actors.global_id[i]]);
+          c64_start_sound(actors.sound[local_actors.global_id[i]], 0);
         }
 
         local_actors.sound_count[i] = 0;

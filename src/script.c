@@ -2323,6 +2323,8 @@ void chain_script(void)
 
   res_deactivate_slot(proc_res_slot[active_script_slot]);
 
+  script_stop(script_id);
+
   uint8_t new_page = res_provide(RES_TYPE_SCRIPT, script_id, 0);
   res_activate_slot(new_page);
   map_ds_resource(new_page);

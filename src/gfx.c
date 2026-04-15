@@ -25,6 +25,7 @@
 #include "costume.h"
 #include "dma.h"
 #include "error.h"
+#include "gfxmem.h"
 #include "input.h"
 #include "io.h"
 #include "irq.h"
@@ -41,6 +42,7 @@
 #define GFX_HEIGHT 128
 #define CHRCOUNT 120
 #define MAX_DRAW_OBJECTS 40
+#define NUM_RRB_OBJS MAX_LOCAL_ACTORS
 #define SCREEN_RAM_SENTENCE (SCREEN_RAM + CHRCOUNT * 2 * 18)
 #define SCREEN_RAM_VERBS (SCREEN_RAM + CHRCOUNT * 2 * 19)
 #define SCREEN_RAM_INVENTORY (SCREEN_RAM + CHRCOUNT * 2 * 22)
@@ -63,6 +65,11 @@ union screenram {
   uint16_t           chars[CHRCOUNT * 25];
   struct screen_rows rows[25];
 } screenram;
+
+struct rrb_obj {
+  uint16_t char_num[NUM_RRB_OBJS];
+  uint16_t prev_char_num[NUM_RRB_OBJS];
+};
 
 #pragma clang section rodata="cdata_init"
 const char palette_red[16] = {
@@ -148,6 +155,7 @@ uint8_t *bufferptr2;
 //-----------------------------------------------------------------------------------------------
 
 #pragma clang section data="data_gfx" rodata="cdata_gfx" bss="bss_gfx"
+
 __attribute__((aligned(64))) static uint8_t cursor_snail[sizeof(cursor_snail_init)];
 __attribute__((aligned(64))) static uint8_t cursor_cross[sizeof(cursor_cross_init)];
 __attribute__((aligned(64))) static uint8_t blank_sprite[53];
@@ -156,18 +164,18 @@ __attribute__((aligned(64))) static uint8_t blank_sprite[53];
 
 __attribute__((aligned(16))) static uint8_t *sprite_pointers[8];
 static uint8_t color_strip[GFX_HEIGHT];
-static uint8_t __huge *next_char_data;
-static uint8_t __huge *char_data_start_actors;
-static uint8_t obj_draw_list[MAX_DRAW_OBJECTS];
-static int8_t obj_draw_list_next[MAX_DRAW_OBJECTS];
 static int8_t obj_draw_list_first;
 static int8_t obj_draw_list_last;
+static uint8_t obj_draw_list[MAX_DRAW_OBJECTS];
+static int8_t obj_draw_list_next[MAX_DRAW_OBJECTS];
 static uint8_t obj_x[MAX_DRAW_OBJECTS];
 static uint8_t obj_y[MAX_DRAW_OBJECTS];
+static uint8_t __huge *obj_src_data[MAX_OBJECTS];
+static uint8_t __huge *obj_mask_data[MAX_OBJECTS];
 static uint16_t obj_first_char[MAX_OBJECTS];
 static uint8_t obj_width[MAX_OBJECTS];
 static uint8_t obj_height[MAX_OBJECTS];
-static uint8_t __huge *obj_mask_data[MAX_OBJECTS];
+static uint8_t obj_draw_refcount[MAX_OBJECTS];
 static uint8_t next_obj_slot = 0;
 static uint8_t flashlight_irq_update;
 static uint8_t bg_chars_per_row;
@@ -179,8 +187,7 @@ static uint8_t masking_column[GFX_HEIGHT];
 static uint16_t masking_data_room_offset;
 static uint32_t masking_char_data;
 static uint16_t screen_pixel_offset_x;
-static int16_t actor_x;
-static int8_t actor_y;
+static struct rrb_obj rrb_objs;
 static uint8_t actor_width;
 static uint8_t actor_height;
 static uint8_t actor_palette;
@@ -209,11 +216,11 @@ static void setup_irq(void);
 static void init_dma_lists(void);
 static void decode_flashlight_char(uint8_t *char_data, uint8_t __far *dst, uint8_t flip_y);
 // Private gfx functions
-static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, uint8_t height);
+static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint8_t __huge *dst, uint16_t width, uint8_t height);
 static void reset_objects(void);
+static void reset_gfxmem(uint16_t char_start);
 static void update_cursor(uint8_t snail_override);
 static void set_dialog_color(uint8_t color);
-static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height);
 static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width_chars, uint8_t height_chars);
 static void apply_actor_masking(void);
 static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_lines);
@@ -891,14 +898,17 @@ void gfx_reset_actor_palette(uint8_t palette_idx)
   */
 void gfx_clear_bg_image(void)
 {
-  next_char_data = HUGE_U8_PTR(BG_BITMAP + 16UL * 120UL * 64UL);
-
+  uint32_t num_quad_pixels = 16UL * 120UL * 64UL / 4;
   __auto_type ptr = HUGE_U32_PTR(BG_BITMAP);
   do {
     *ptr = 0;
     ++ptr;
+    --num_quad_pixels;
   }
-  while (ptr != HUGE_U32_PTR(next_char_data));
+  while (num_quad_pixels);
+
+  uint16_t gfxmem_start_char = (BG_BITMAP / 64) + (120 * 16);
+  reset_gfxmem(gfxmem_start_char);
 
   // reset object pointers
   reset_objects();
@@ -913,7 +923,7 @@ void gfx_clear_bg_image(void)
   * (starting at next_char_data).
   * 
   * @param src The encoded bitmap data in the room resource.
-  * @param width The width of the bitmap in characters.
+  * @param width The width of the bitmap in pixels.
   *
   * Code section: code_gfx
   */
@@ -921,12 +931,11 @@ void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width)
 {
   //debug_out("Decoding bg image, width: %d\n", width)
   // when decoding a room background image, we always start over at the
-  // beginning of the char data memory
-  next_char_data = HUGE_U8_PTR(BG_BITMAP);
+  // beginning of the char data memory (BG_BITMAP)
+  decode_rle_bitmap(src, HUGE_U8_PTR(BG_BITMAP), width, GFX_HEIGHT);
 
-  decode_rle_bitmap(src, width, GFX_HEIGHT);
-  
-  char_data_start_actors = next_char_data;
+  uint16_t gfxmem_start_char = (BG_BITMAP / 64) + (width / 8 * 16);
+  reset_gfxmem(gfxmem_start_char);
   
   reset_objects();
 }
@@ -1024,19 +1033,13 @@ void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width)
   */
 void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
 {
-  obj_first_char[next_obj_slot] = (uint32_t)next_char_data / 64;
   obj_width[next_obj_slot]      = width;
   obj_height[next_obj_slot]     = height;
-
-  // mark the object data as not yet loaded
-  obj_first_char[next_obj_slot] |= 0x8000;
-  obj_mask_data[next_obj_slot] = src;
-
-  uint16_t size_bytes = hw_mul16(width, height) * 64;
-  next_char_data += size_bytes;
+  obj_src_data[next_obj_slot]   = src;
+  obj_mask_data[next_obj_slot]  = NULL;
+  obj_first_char[next_obj_slot] = 0;
 
   ++next_obj_slot;
-  char_data_start_actors = next_char_data;
 }
 
 /**
@@ -1171,17 +1174,18 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
     fatal_error(ERR_DRAW_EMPTY_OBJ);
   }
 
-  // Check if we have to decode the object pixels still
-  if (char_num_row & 0x8000) {
-    obj_first_char[local_id] &= 0x7fff;
-    char_num_row &= 0x7fff;
-    __auto_type save_next_char_data = next_char_data;
-    next_char_data = HUGE_U8_PTR(U32(char_num_row) * 64);
-
-    obj_mask_data[local_id] = decode_rle_bitmap(obj_mask_data[local_id], width * 8, height * 8);
+  // Do we have that object already available in gfx memory from drawing in the current or previous frame?
+  if (!char_num_row) {
+    // not yet available, allocate memory for it
+    //debug_out("Allocate for local obj %u", local_id);
+    char_num_row = fwd_gfxmem_alloc(hw_mul16(width, height));
+    if (!char_num_row) {
+      fatal_error(ERR_GFXMEM_ALLOC_FAILED);
+    }
+    obj_first_char[local_id] = char_num_row;
+    __auto_type dst = HUGE_U8_PTR(U32(char_num_row) * 64);
+    obj_mask_data[local_id] = decode_rle_bitmap(obj_src_data[local_id], dst, width * 8, height * 8);
     UNMAP_DS
-    
-    next_char_data = save_next_char_data;
   }
 
   //debug_out("draw obj %u at %u, %u", local_id, x, y);
@@ -1198,7 +1202,8 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
       if (obj_x[list_pos] == x &&
           obj_y[list_pos] == y &&
           obj_width[id_compare] == width &&
-          obj_height[id_compare] == height) {
+          obj_height[id_compare] == height)
+      {
         if (list_pos != obj_draw_list_last) {
           if (list_pos == obj_draw_list_first) {
             obj_draw_list_first = next_list_pos;
@@ -1211,12 +1216,14 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
           obj_draw_list_last = list_pos; // remember we are now the new last node in the list
           obj_draw_list_next[list_pos] = -1; // set our new last node's next pointer to -1
         }
-
-        // if (local_id == 21) {
-        //   debug_out("set obj 21 list pos");
-        // }
-
+        
+        if (!obj_draw_refcount[id_compare]) {
+          fatal_error(ERR_REFCOUNT_ERROR);
+        }
+        //debug_out("replacing %u(%u) with %u(%u)", id_compare, obj_draw_refcount[id_compare]-1, local_id, obj_draw_refcount[local_id]+1);
+        --obj_draw_refcount[id_compare]; // decrement refcount of object we replace
         obj_draw_list[list_pos] = local_id;
+        ++obj_draw_refcount[local_id]; // increment out own refcount
         break;
       }
 
@@ -1232,11 +1239,8 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
     if (num_objects_drawn == MAX_DRAW_OBJECTS) {
       fatal_error(ERR_MAX_OBJECTS_DRAWN)
     }
-
-    // if (local_id == 21) {
-    //   debug_out("add obj 21 list pos");
-    // }
-
+    ++obj_draw_refcount[local_id];
+    //debug_out("add new %u(%u)", local_id, obj_draw_refcount[local_id]);
     obj_draw_list[num_objects_drawn] = local_id;
     obj_x[num_objects_drawn] = x;
     obj_y[num_objects_drawn] = y;
@@ -1285,6 +1289,27 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
     ++char_num_row;
   }
   while (--height);
+}
+
+void gfx_free_unused_objects(void)
+{
+  uint8_t i;
+
+  for (i = 0; i < MAX_OBJECTS; ++i) {
+    if (!obj_draw_refcount[i] && obj_first_char[i]) {
+      fwd_gfxmem_free(obj_first_char[i]);
+      obj_draw_refcount[i] = 0;
+      obj_first_char[i] = 0;
+    }
+  }
+
+  for (i = 0; i < NUM_RRB_OBJS; ++i) {
+    __auto_type char_num = rrb_objs.prev_char_num[i];
+    if (char_num) {
+      fwd_gfxmem_free(char_num);
+      rrb_objs.prev_char_num[i] = 0;
+    }
+  }
 }
 
 /**
@@ -1354,32 +1379,37 @@ void gfx_flashlight_irq_update(uint8_t enable)
   flashlight_irq_update = enable;
 }
 
-uint8_t gfx_prepare_actor_drawing(int16_t pos_x, int8_t pos_y, uint8_t width, uint8_t height, uint8_t palette)
+uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t pos_x, int8_t pos_y, uint8_t width, uint8_t height, uint8_t palette)
 {
   int16_t screen_pos_x = pos_x - screen_pixel_offset_x;
+  rrb_objs.prev_char_num[rrb_idx] = rrb_objs.char_num[rrb_idx];
   if (screen_pos_x >= 320 || screen_pos_x + width < 0 || pos_y + height < 0) {
+    rrb_objs.char_num[rrb_idx] = 0;
     return 0;
   }
 
-  uint8_t actor_width_chars  = (width  + 7) >> 3;
-  uint8_t actor_height_chars = (height + 7) >> 3;
+  uint8_t rrb_width_chars  = (width  + 7) >> 3;
+  uint8_t rrb_height_chars = (height + 7) >> 3;
 
-  actor_x       = pos_x;
-  actor_y       = pos_y;
-  actor_width   = actor_width_chars  * 8;
-  actor_height  = actor_height_chars * 8;
+  actor_width   = rrb_width_chars  * 8;
+  actor_height  = rrb_height_chars * 8;
   actor_palette = palette << 4;
 
-  uint16_t num_bytes = check_next_char_data_wrap_around(actor_width, actor_height);
-  actor_char_data  = (uint32_t)next_char_data;
-  next_char_data  += num_bytes;
+  uint16_t num_chars = hw_mul16(rrb_width_chars, rrb_height_chars);
 
-  dmalist_clear_actor_chars.count    = num_bytes;
+  uint16_t char_num = fwd_gfxmem_alloc(num_chars);
+  if (!char_num) {
+    fatal_error(ERR_GFXMEM_ALLOC_FAILED);
+  }
+  rrb_objs.char_num[rrb_idx] = char_num;
+  actor_char_data = hw_32mul16(char_num, 64);
+
+  dmalist_clear_actor_chars.count    = num_chars * 64;
   dmalist_clear_actor_chars.dst_addr = LSB16(actor_char_data);
   dmalist_clear_actor_chars.dst_bank = BANK(actor_char_data);
   dma_trigger(&dmalist_clear_actor_chars);
 
-  place_rrb_object(actor_char_data / 64, screen_pos_x, pos_y, actor_width_chars, actor_height_chars);
+  place_rrb_object(char_num, screen_pos_x, pos_y, rrb_width_chars, rrb_height_chars);
   
   return 1;
 }
@@ -1468,11 +1498,9 @@ void gfx_apply_actor_masking(int16_t xpos, int8_t ypos, uint8_t masking)
       dmalist_rle_strip_copy.dst_bank = BANK(cur_char_data);
       dma_trigger(&dmalist_rle_strip_copy);
       ++cur_char_data;
-      
       if ((((uint8_t)cur_char_data) & 0x07) == 0) {
         cur_char_data += col_incr;
       }
-      
       ++cur_x;
       cur_y = 0;
       mask >>= 1;
@@ -1565,6 +1593,9 @@ void gfx_reset_actor_drawing(void)
 void gfx_update_main_screen(void)
 {
   dma_trigger(&dmalist_copy_gfx);
+  // Screen is now referencing all gfx drawn with new chars. We can now safely delete all
+  // gfx memory of objects that are no longer needed.
+  gfx_free_unused_objects();
 }
 
 void gfx_print_interface_text(uint8_t x, uint8_t y, const char *name, uint8_t color)
@@ -1706,7 +1737,7 @@ void gfx_helpscreen(void)
 
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
 
-static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, uint8_t height)
+static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint8_t __huge *dst, uint16_t width, uint8_t height)
 {
   uint8_t rle_counter = 1;
   uint8_t keep_color = 0;
@@ -1721,8 +1752,6 @@ static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, ui
 
   dmalist_rle_strip_copy.count = height;
   dmalist_rle_strip_copy.opt_token3 = 0x06; // disable transparent color handling
-
-  uint8_t *data = map_ds_ptr(src);
 
   do {
     --rle_counter;
@@ -1746,22 +1775,17 @@ static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, ui
 
     ++y;
     if (y == height) {
-      dmalist_rle_strip_copy.dst_addr = LSB16(next_char_data);
-      dmalist_rle_strip_copy.dst_bank = BANK(next_char_data);
+      dmalist_rle_strip_copy.dst_addr = LSB16(dst);
+      dmalist_rle_strip_copy.dst_bank = BANK(dst);
       dma_trigger(&dmalist_rle_strip_copy);
       y = 0;
       ++x;
-      ++next_char_data;
+      ++dst;
       if (!(LSB(x) & 0x07)) {
-        next_char_data += col_addr_inc;
-      }
-
-      if (data >= (uint8_t *)0x9e00) {
-        uint16_t data_offset = (uint16_t)data - RES_MAPPED;
-        data = map_ds_ptr(src + data_offset);
+        dst += col_addr_inc;
       }
     }
-  } 
+  }
   while (x != width);
 
   return src;
@@ -1771,9 +1795,20 @@ void reset_objects(void)
 {
   next_obj_slot = 0;
   num_objects_drawn = 0;
-
-  memset(obj_draw_list, -1, sizeof(obj_draw_list));
   obj_draw_list_first = -1;
+  memset(obj_draw_refcount, 0, sizeof(obj_draw_refcount));
+}
+
+static void reset_gfxmem(uint16_t char_start)
+{
+  fwd_gfxmem_reset(char_start, MUSIC_DATA / 64);
+
+  for (uint8_t i = 0; i < NUM_RRB_OBJS; ++i) {
+    rrb_objs.prev_char_num[i] = 0;
+    rrb_objs.char_num[i] = 0;
+  }
+
+  memset(obj_first_char, 0, sizeof(obj_first_char));
 }
 
 /**
@@ -1791,17 +1826,6 @@ void set_dialog_color(uint8_t color)
   *ptr = 0;
   *(ptr+1) = color;
   dma_trigger(&dmalist_clear_dialog_colram);
-}
-
-static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height)
-{
-  uint16_t num_bytes          = width * height;
-  uint32_t next_char_data_end = num_bytes + (uint32_t)next_char_data;
-
-  if (next_char_data_end > MUSIC_DATA) { // end of gfx memory is where music data starts
-    next_char_data = char_data_start_actors;
-  }
-  return num_bytes;
 }
 
 static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width_chars, uint8_t height_chars)
@@ -1951,20 +1975,8 @@ static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_l
     }
   }
 
-  //dengland It shouldn't matter about the order
-
-  //for (int8_t id = obj_draw_list_first; id >= 0; id = obj_draw_list_next[id]) {
-  for (uint8_t i = 0; i < MAX_DRAW_OBJECTS; i++) {
-    int8_t id = obj_draw_list[i];
-    if (id < 0) {
-      continue;
-    }
-
-    // if (id == 21) {
-    //   debug_out("obj mask 21")
-    // }
-
-    decode_object_mask_column(i, col, y_start_save, num_lines, idx_dst_start);
+  for (int8_t id = obj_draw_list_first; id >= 0; id = obj_draw_list_next[id]) {
+    decode_object_mask_column(id, col, y_start_save, num_lines, idx_dst_start);
   }
 }
 
@@ -1973,11 +1985,9 @@ static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, int8_t 
   uint8_t local_id = obj_draw_list[draw_list_id];
   if (!obj_width[local_id] || !obj_height[local_id]) {
     fatal_error(ERR_NO_OBJECT_MASK)
-    //debug_out("dec obj mask no mask! %d", draw_list_id);
-    //return;
   }
-  uint16_t obj_x1 = obj_x[draw_list_id];
-  uint16_t obj_x2 = obj_x1 + obj_width[local_id];
+  uint8_t obj_x1 = obj_x[draw_list_id];
+  uint8_t obj_x2 = obj_x1 + obj_width[local_id];
 
   if (obj_x1 > col || obj_x2 <= col) {
     return;
@@ -1991,6 +2001,10 @@ static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, int8_t 
 
   if (obj_y1 > y_start) {
     uint8_t diff = obj_y1 - y_start;
+    if (y_start < 0) {
+      diff += y_start;
+    }
+
     if (diff >= num_lines) {
       return;
     }
@@ -1999,10 +2013,6 @@ static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, int8_t 
     y_start    = obj_y1;
   }
   
-  // if (local_id == 21) {
-  //   debug_out("applying mask obj 21 col %d y_start %d", col, y_start);
-  // }
-
   __auto_type src = map_ds_ptr(obj_mask_data[local_id]);
   //debug_out("obj mask %u at %lX (%X)", local_id, (uint32_t)obj_mask_data[local_id], (uint16_t)src);
 

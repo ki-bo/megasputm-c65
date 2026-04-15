@@ -185,3 +185,14 @@ inline uint16_t hw_mul16(uint16_t a, uint16_t b)
   MATH.multinb16 = b;
   return MATH.multout16;
 }
+
+/**
+ * @brief Hardware-accelerated 16x16 -> 32-bit unsigned multiply
+ */
+inline uint32_t hw_32mul16(uint16_t a, uint16_t b)
+{
+  MATH.multina32 = (uint32_t)a;
+  MATH.multinb32 = (uint32_t)b;
+  return MATH.multout32;
+}
+

@@ -376,9 +376,9 @@ __task void vm_mainloop(void)
       continue; // restart game loop if new game was loaded
     }
 
-    // reset cur_top_level_slot to the last entry so any scripts started in
-    // execute_sentence_stack() will get appended at the lists TAIL
-    cur_top_level_slot = prev_script_slot;
+    // reset cur_top_level_slot to the first entry so any scripts started in
+    // execute_sentence_stack() will get inserted at the lists HEAD
+    cur_top_level_slot = 0xff;
     active_script_slot = 0xff;
     // executes the sentence script if any sentences are in the queue
     execute_sentence_stack();

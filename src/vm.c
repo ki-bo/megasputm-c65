@@ -2636,7 +2636,7 @@ static void update_camera(void)
   }
 
   if (camera_state & CAMERA_STATE_MOVING) {
-    if (camera_target > camera_x) {
+    if (camera_target > camera_x || camera_x < min_camera_x) {
       //debug_msg("Camera continue moving right");
       if (camera_x < max_camera_x) {
         camera_x += 1;
@@ -2646,7 +2646,7 @@ static void update_camera(void)
         return;
       }
     }
-    else if (camera_target < camera_x) {
+    else if (camera_target < camera_x || camera_x > max_camera_x) {
       //debug_msg("Camera continue moving left");
       if (camera_x > min_camera_x) {
         camera_x -= 1;
@@ -2666,14 +2666,12 @@ static void update_camera(void)
     }
   }
   else {
-    if (camera_target < camera_x - 10 && camera_x > min_camera_x)
-    {
+    if ((camera_target < camera_x - 10 && camera_x > min_camera_x) || camera_x > max_camera_x) {
       //debug_msg("Camera start moving left");
       --camera_x;
       camera_state |= CAMERA_STATE_MOVING;
     }
-    else if (camera_target > camera_x + 10 && camera_x < max_camera_x)
-    {
+    else if ((camera_target > camera_x + 10 && camera_x < max_camera_x) || camera_x < min_camera_x) {
       //debug_msg("Camera start moving right");
       ++camera_x;
       camera_state |= CAMERA_STATE_MOVING;

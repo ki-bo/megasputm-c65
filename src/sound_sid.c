@@ -264,7 +264,7 @@ void stop_sound(int8_t nr);
 int8_t get_sound_status(int8_t nr);
 void map_sound_res(uint8_t page);
 
-uint8_t map_sound_id(uint8_t sound_id);
+uint8_t map_sound_id(uint8_t sound_id, uint8_t flags);
 
 
 void init_music(int8_t songResIndex, uint8_t res_page); // $7de6
@@ -402,7 +402,7 @@ void c64_mute_sounds(uint8_t mute)
   }
 }
 
-void c64_start_sound(uint8_t sound_id) 
+void c64_start_sound(uint8_t sound_id, uint8_t flags) 
 {
   // The humble beginnings of the sound recovery mapping...
   // These ifs should be changed to tables once I figure out
@@ -413,7 +413,7 @@ void c64_start_sound(uint8_t sound_id)
   SAVE_CS
   MAP_CS_SOUND
 
-  uint8_t replace_id = map_sound_id(sound_id);
+  uint8_t replace_id = map_sound_id(sound_id, flags);
 
   RESTORE_CS
 
@@ -458,10 +458,12 @@ void c64_sound_handle_play_triggers(void)
   }
 }
 
-void c64_stop_sound(uint8_t sound_id) 
+void c64_stop_sound(uint8_t sound_id, uint8_t flags) 
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
+
+  sound_id = map_sound_id(sound_id, flags | C64SOUND_FLAG_STPSND);
 
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
     if (sound_triggers[i] == sound_id) {
@@ -489,10 +491,12 @@ void c64_stop_all_sounds(void)
   reset_player_state();
 }
 
-uint8_t c64_sound_is_playing(uint8_t sound_id) 
+uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags) 
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
+
+  sound_id = map_sound_id(sound_id, flags | C64SOUND_FLAG_ISPLYG);
 
   return (uint8_t)get_sound_status((int8_t)sound_id);
 }
@@ -1742,6 +1746,13 @@ void stop_sound(int8_t nr)
     return;
   }
 
+  // if ((nr == 83) && get_sound_status(49)) {
+  //   if (vm_is_script_running(140)) {
+  //     return;
+  //   }
+  //   nr = 49;
+  // }
+
   if (isMusicPlaying && resID_song == nr) {
     c64_stop_all_sounds();
     return;
@@ -1751,7 +1762,7 @@ void stop_sound(int8_t nr)
   //releaseResource(nr, 1);
 }
 
-uint8_t map_sound_id(uint8_t sound_id) {
+uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
   // Mandatory changes, we _can't_ play these
   switch (sound_id) {
     case 3:
@@ -1761,8 +1772,7 @@ uint8_t map_sound_id(uint8_t sound_id) {
       sound_id = 104;
       break;
     case 5:
-      sound_id = 111;
-      break;
+      sound_id = 51;
     default:
       ;
   }
@@ -1782,8 +1792,62 @@ uint8_t map_sound_id(uint8_t sound_id) {
     replaceId = 0xff;
   }
 
-  // For the script??
-  // ...
+  // For the script
+  if (flags & C64SOUND_FLAG_SCRIPT) {
+    // if (sound_id == 83) {
+    //   if (vm_is_script_running(140)) {
+    //     // dengland This should be an easter egg...  Its a track that was
+    //     // dropped in both versions of the game.  I think its perfectly
+    //     // suited to this spot, here?
+           //
+           // There is a problem with the footsteps and getting it to turn off... 
+
+    //     // while (RNDRDY & 0x80); // wait for random number generator to be ready
+    //     // uint8_t rnd_number = (RNDGEN * (3 + 1)) >> 8;
+    //     // if (rnd_number == 3) {
+    //       if (get_sound_status(49)) {
+    //         replaceId = 0xff;
+    //       }
+    //       else {
+    //         replaceId = 49;
+    //       }
+    //     // }
+    //   }
+    // }
+    /*else*/ 
+    if (sound_id == 95) {
+      if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
+        switch (vm_state.proc_script_or_object_id[active_script_slot]) {
+          case 78:
+          case 135:
+            replaceId = 111;
+            break;
+          case 128:
+            replaceId = 119;
+            break;
+          case 149:
+            replaceId = 1;
+          default:
+            ;
+        }
+      }
+      else {
+        if (make16(vm_state.proc_script_or_object_id[active_script_slot],
+            vm_state.proc_object_id_msb[active_script_slot]) == 432) {
+          replaceId = 119;
+        }
+      }
+    }
+  }
+
+  if (flags & (C64SOUND_FLAG_ISPLYG | C64SOUND_FLAG_STPSND)) {
+    if (replaceId == 0xff) {
+      replaceId = 0;
+    }
+    debug_out("map ply %d %d", sound_id, replaceId);
+    return replaceId;
+  }
+
 
   // Then we need to check current sounds
   if (sound_id == 81 && get_sound_status(81)) {

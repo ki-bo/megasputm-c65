@@ -24,14 +24,19 @@
 #include <stdlib.h>
 #include <stdint.h>
 
+#define C64SOUND_FLAG_SCRIPT 0x01
+#define C64SOUND_FLAG_ISPLYG 0x80
+#define C64SOUND_FLAG_STPSND 0x40
+
+
 void c64_sound_init(void);
 
-void c64_start_sound(uint8_t sound_id);
-void c64_stop_sound(uint8_t sound_id);
+void c64_start_sound(uint8_t sound_id, uint8_t flags);
+void c64_stop_sound(uint8_t sound_id, uint8_t flags);
 void c64_stop_music(void);
 void c64_stop_all_sounds(void);
 
-uint8_t c64_sound_is_playing(uint8_t sound_id);
+uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags);
 void c64_sound_update(); // $481B
 void c64_sound_handle_play_triggers(void);
 uint8_t c64_get_music_timer(void);

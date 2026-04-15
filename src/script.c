@@ -1096,7 +1096,7 @@ static void start_music(void)
   //debug_msg("Start music");
   uint8_t music_id = resolve_next_param8();
   if (use_sid_sounds) {
-    c64_start_sound(music_id);
+    c64_start_sound(music_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
     sound_play_music(music_id);
@@ -1613,7 +1613,7 @@ static void start_sound(void)
   //debug_scr("start-sound");
   uint8_t sound_id = resolve_next_param8();
   if (use_sid_sounds) {
-    c64_start_sound(sound_id);
+    c64_start_sound(sound_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
     sound_play(sound_id);
@@ -2140,7 +2140,7 @@ static void stop_sound(void)
   uint8_t sound_id = resolve_next_param8();
 
   if (use_sid_sounds) {
-    c64_stop_sound(sound_id);
+    c64_stop_sound(sound_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
     sound_stop(sound_id);
@@ -2733,7 +2733,7 @@ static void sound_running(void)
   uint8_t var_idx = read_byte();
   uint8_t sound_id = resolve_next_param8();
   if (use_sid_sounds) {
-    vm_write_var(var_idx, c64_sound_is_playing(sound_id));
+    vm_write_var(var_idx, c64_sound_is_playing(sound_id, C64SOUND_FLAG_SCRIPT));
   }
   else {
     vm_write_var(var_idx, sound_is_playing(sound_id));

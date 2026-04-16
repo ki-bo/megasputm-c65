@@ -181,8 +181,6 @@ struct vm
 
   uint8_t num_actor_palettes;
 
-  uint8_t  proc_slot_first;
-  uint8_t  proc_slot_next[NUM_SCRIPT_SLOTS];
   uint8_t  proc_script_or_object_id[NUM_SCRIPT_SLOTS];
   uint8_t  proc_object_id_msb[NUM_SCRIPT_SLOTS];
   uint8_t  proc_state[NUM_SCRIPT_SLOTS];
@@ -224,7 +222,6 @@ extern uint16_t         camera_x;
 extern int8_t           proc_slot_table_idx;
 extern uint8_t          proc_table_cleanup_needed;
 extern uint8_t          active_script_slot;
-extern uint8_t          cur_top_level_slot;
 extern uint8_t          proc_res_slot[NUM_SCRIPT_SLOTS];
 extern uint8_t          lang;
 extern uint8_t          restart_key_yes;

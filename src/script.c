@@ -341,8 +341,6 @@ void script_schedule_init_script(void)
   uint8_t script1_page = res_provide(RES_TYPE_SCRIPT, script_id, 0);
   res_activate_slot(script1_page);
   reset_script_slot(0, PROC_TYPE_GLOBAL, script_id, script1_page, 4 /* skipping script header directly to first opcode*/);
-  vm_state.proc_slot_next[0] = 0xff;
-  vm_state.proc_slot_first = 0;
 }
 
 uint8_t script_execute_slot(uint8_t slot)
@@ -487,7 +485,9 @@ void script_execute_object_script(uint8_t verb, uint16_t global_object_id, uint8
     //debug_out("stopping script slot %d for object %d verb %d", script_slot, global_object_id, verb);
     script_stop_slot(script_slot);
   }
-  script_slot = find_free_script_slot();
+  else {
+    script_slot = find_free_script_slot();
+  }
 
   //debug_out("start object script %d verb %d type %d in slot %d", global_object_id, verb, type, script_slot);
   reset_script_slot(script_slot, type, global_object_id, res_slot, script_offset);
@@ -509,29 +509,6 @@ void script_stop_slot(uint8_t slot)
 {
   vm_state.proc_state[slot] = PROC_STATE_FREE;
   
-  // Remove slot from linked list if it was part of it
-  uint8_t save_next = vm_state.proc_slot_next[slot];
-  uint8_t idx = vm_state.proc_slot_first;
-
-  if (idx == slot) {
-    vm_state.proc_slot_first = save_next;
-    if (slot == cur_top_level_slot) {
-      cur_top_level_slot = 0xff;
-    }
-  }
-  else {
-    while (idx != 0xff) {
-      if (vm_state.proc_slot_next[idx] == slot) {
-        vm_state.proc_slot_next[idx] = save_next;
-        if (slot == cur_top_level_slot) {
-          cur_top_level_slot = idx;
-        }
-        break;
-      }
-      idx = vm_state.proc_slot_next[idx];
-    }
-  }
-
   if (!script_is_room_object_script(slot)) {
     //debug_out("Script %d stopped slot %d", vm_state.proc_script_or_object_id[slot], slot);
     res_deactivate_slot(proc_res_slot[slot]);
@@ -558,16 +535,13 @@ void script_stop(uint8_t script_id)
   }
 
   // check all scripts in slot table
-  uint8_t slot = vm_state.proc_slot_first;
-  while (slot != 0xff) {
-    uint8_t next_slot = vm_state.proc_slot_next[slot];
-    if (vm_state.proc_type[slot] == PROC_TYPE_GLOBAL &&
+  for (uint8_t slot = 1; slot < NUM_SCRIPT_SLOTS; ++slot) {
+    if (vm_state.proc_state[slot] != PROC_STATE_FREE &&
+        vm_state.proc_type[slot] == PROC_TYPE_GLOBAL &&
         vm_state.proc_script_or_object_id[slot] == script_id)
     {
       script_stop_slot(slot);
     }
-
-    slot = next_slot;
   }
 }
 
@@ -633,6 +607,8 @@ static uint8_t run_active_slot(void)
 
   SAVE_DS_AUTO_RESTORE
   if (vm_state.proc_type[active_script_slot] & PROC_TYPE_INVENTORY) {
+    // Object scripts in inventory are stored in unmapped address range at 0x8000, so have to 
+    // explicitly unmap DS to make them visible.
     UNMAP_DS
   }
   else {
@@ -704,30 +680,11 @@ static void run_script_first_time(uint8_t slot)
   // execute new script immediately (like subroutine)
   script_execute_slot(slot);
 
-  if ((vm_get_proc_state(slot) != PROC_STATE_FREE) && !(vm_state.proc_state[slot] & PROC_FLAGS_REUSED_LAST_CYCLE)) {
-    // script hit first break and is still running, put it into linked list of slots for scheduling next cycle
-    // (it will be placed directly after the current script in the slot linked list)
-
-    if (cur_top_level_slot == 0xff) {
-      // Insert as first slot
-      uint8_t save_next = vm_state.proc_slot_first;
-      vm_state.proc_slot_first = slot;
-      vm_state.proc_slot_next[slot] = save_next;
-    }
-    else {
-      // Insert after currently running script slot
-      uint8_t save_next = vm_state.proc_slot_next[cur_top_level_slot];
-      //debug_out("ctl %u sn %u", cur_top_level_slot, save_next);
-      vm_state.proc_slot_next[cur_top_level_slot] = slot;
-      vm_state.proc_slot_next[slot] = save_next;
-    }
-
-    // As we were running for the first time in this slot, we shall indicate that we potentially re-used it so any
-    // execution waiting in the callstack will detect this when it returns.
+  if ((vm_get_proc_state(slot) != PROC_STATE_FREE)) {
+    // Script is still running after its first execution cycle (eg. because it hit a break-here).
+    // As we were running for the first time in this slot we shall indicate that it potentially 
+    // got re-used so any execution waiting in the callstack will detect this when it returns.
     vm_state.proc_state[slot] |= PROC_FLAGS_REUSED_LAST_CYCLE;
-
-    // set current top level script slot, so we don't execute it again in this cycle
-    cur_top_level_slot = slot;
 #ifdef DEBUG_SCRIPTS
     vm_print_slots();
 #endif

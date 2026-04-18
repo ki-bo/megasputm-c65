@@ -778,6 +778,11 @@ void func_3674(uint8_t channel) // $3674
   phaseBit[channel] = 0;
 
   func_4F45(channel);
+  //for (uint8_t i = 0; i < 3; i++) {
+  //  if (channelMap[i] == channelMap[channel]) {
+  //    func_4F45(i);
+  //  }
+  //}
 }
 
 void reset_player_state() // $48f7
@@ -1019,18 +1024,19 @@ void read_song_chunk(uint8_t channel) // $4a6b
     // song position
     if (GETBIT(l_cmdByte, 7)) {
       //debug_out("srsc 7.1 %d", channel);
+      
+      chanloop[channel] = 1;
 
       if (songPosUpdateCounter[channel] == 1) {
         y += 2;
         --songPosUpdateCounter[channel];
         save_song_pos(y, channel);
       } else {
-        chanloop[channel] = 1;
-
         // looping / skipping / ...
         ++y;
-        songPosPtr[channel] -= (int8_t)ptr1[y];
-        songFileOrChanBufOffset[channel] -= (int8_t)ptr1[y];
+        uint8_t val = ptr1[y];
+        songPosPtr[channel] -= val;
+        songFileOrChanBufOffset[channel] -= val;
 
         ++y;
         if (songPosUpdateCounter[channel] == 0) {
@@ -1307,11 +1313,11 @@ void swap_vars(uint8_t channel, int8_t swapIndex) // $51a5
 
 void reset_swap_vars() // $52d0
 {
-  for (int i = 0; i < 2; ++i) {
+  for (uint8_t i = 0; i < 2; ++i) {
     swapAttack[i] = 0;
     swapSustain[i] = 0;
   }
-  for (int i = 0; i < 3; ++i) {
+  for (uint8_t i = 0; i < 3; ++i) {
     swapVec5[i] = NULL;
     swapSongPrio[i] = 0;
     swapVec479C[i] = 0;

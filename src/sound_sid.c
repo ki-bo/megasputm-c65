@@ -255,6 +255,9 @@ uint8_t minChanPrioIndex;
 
 uint8_t music_timer;
 
+uint8_t music49Cntr;
+uint8_t music49Wait;
+
 void sid_write(uint8_t reg, uint8_t data);
 void init_sid();
 uint8_t *get_resource(int8_t resID);
@@ -347,6 +350,10 @@ void c64_sound_init(void)
   init_sid();
   reset_sid();
 
+  music49Cntr = 0xff;
+  music49Wait = 0;
+
+
   //_mixer->playStream(Audio::Mixer::kPlainSoundType, &_soundHandle, this, -1, Audio::Mixer::kMaxChannelVolume, 0, DisposeAfterUse::NO, true);
 }
 
@@ -402,6 +409,17 @@ void c64_mute_sounds(uint8_t mute)
   }
 }
 
+void c64_start_sound_direct(uint8_t sound_id) {
+  for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
+    if (!sound_triggers[i]) {
+      sound_triggers[i] = sound_id;
+      // we do a first res_provide() for each sound to avoid loading latency in sound_handle_play_triggers() later
+      res_provide(RES_TYPE_SOUND, sound_id, 0);
+      return;
+    }
+  }
+}
+
 void c64_start_sound(uint8_t sound_id, uint8_t flags) 
 {
   // The humble beginnings of the sound recovery mapping...
@@ -424,14 +442,7 @@ void c64_start_sound(uint8_t sound_id, uint8_t flags)
     sound_id = replace_id;
   }
 
-  for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
-    if (!sound_triggers[i]) {
-      sound_triggers[i] = sound_id;
-      // we do a first res_provide() for each sound to avoid loading latency in sound_handle_play_triggers() later
-      res_provide(RES_TYPE_SOUND, sound_id, 0);
-      return;
-    }
-  }
+  c64_start_sound_direct(sound_id);
 }
 
 void c64_sound_handle_play_triggers(void)
@@ -487,6 +498,9 @@ void c64_stop_all_sounds(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
+
+  music49Cntr = 0xff;
+  music49Wait = 0;
   
   reset_player_state();
 }
@@ -1746,13 +1760,6 @@ void stop_sound(int8_t nr)
     return;
   }
 
-  // if ((nr == 83) && get_sound_status(49)) {
-  //   if (vm_is_script_running(140)) {
-  //     return;
-  //   }
-  //   nr = 49;
-  // }
-
   if (isMusicPlaying && resID_song == nr) {
     c64_stop_all_sounds();
     return;
@@ -1794,28 +1801,66 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
 
   // For the script
   if (flags & C64SOUND_FLAG_SCRIPT) {
-    // if (sound_id == 83) {
-    //   if (vm_is_script_running(140)) {
-    //     // dengland This should be an easter egg...  Its a track that was
-    //     // dropped in both versions of the game.  I think its perfectly
-    //     // suited to this spot, here?
-           //
-           // There is a problem with the footsteps and getting it to turn off... 
+    if (sound_id == 83) {
+      
+      if (get_sound_status(49)) {
+        if ((flags & C64SOUND_FLAG_STPSND) && (make16(vm_state.proc_script_or_object_id[active_script_slot],
+            vm_state.proc_object_id_msb[active_script_slot]) != 339)) {
+          //debug_out(" - snd 49 stopping");
+          music49Cntr = 0xff;
+          reset_player_state();
+        }
+        else if (music49Cntr) {
+          replaceId = 0xff;
+        }
+      }
 
-    //     // while (RNDRDY & 0x80); // wait for random number generator to be ready
-    //     // uint8_t rnd_number = (RNDGEN * (3 + 1)) >> 8;
-    //     // if (rnd_number == 3) {
-    //       if (get_sound_status(49)) {
-    //         replaceId = 0xff;
-    //       }
-    //       else {
-    //         replaceId = 49;
-    //       }
-    //     // }
-    //   }
-    // }
-    /*else*/ 
-    if (sound_id == 95) {
+      if ((!(flags & C64SOUND_FLAG_STPSND)) && vm_is_script_running(140)) {
+        // dengland This should be an easter egg?  Its a track that was
+        // dropped in both versions of the game.  I think its perfectly
+        // suited to this spot, here!
+        //
+        // There is a problem with it getting to turn off... 
+        // And not looping correctly?  The test harness plays it fine!?!
+        //
+        // I was going to make it a random occurrence but its too good to miss.
+        //
+        // while (RNDRDY & 0x80); // wait for random number generator to be ready
+        // uint8_t rnd_number = (RNDGEN * (3 + 1)) >> 8;
+        // if (rnd_number == 3) {
+
+        if ((music49Cntr == 0xff) || (music49Wait == 31)) {
+          music49Cntr = 10;
+          music49Wait = 0;
+          replaceId = 49;
+        }
+        else if (music49Cntr) {
+          replaceId = 0xff;
+        } 
+        else {
+          music49Wait++;
+        }
+        //debug_out(" - snd 83 requested, 140 running %d %d", music49Cntr, music49Wait);
+
+        if (get_sound_status(49)) {
+          //debug_out(" - snd 49 playing");
+
+          if (!music49Cntr)  {
+            reset_player_state();
+          }
+          else {
+            music49Cntr--;
+
+            if (music49Cntr == 5) {
+              reset_player_state();
+              c64_start_sound_direct(49);
+            }
+          }
+          replaceId = 0xff;
+        }
+      }
+    } 
+    else if (sound_id == 95) {
       if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
         switch (vm_state.proc_script_or_object_id[active_script_slot]) {
           case 78:
@@ -1844,7 +1889,7 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
     if (replaceId == 0xff) {
       replaceId = 0;
     }
-    debug_out("map ply %d %d", sound_id, replaceId);
+    //debug_out("map ply %d %d", sound_id, replaceId);
     return replaceId;
   }
 

@@ -1814,8 +1814,17 @@ static void handle_input(void)
       vm_print_sentence();
     }
     else if (current_key_pressed == 0x1f) {
+      if (use_sid_sounds) {
+        c64_mute_sounds(1);
+      }
+      
       // handle HELP key
       show_helpscreen();
+
+      if (use_sid_sounds) {
+        c64_mute_sounds(0);
+      }
+
       wait_for_jiffy(); // this resets the elapsed jiffies timer
     }
     else if (current_key_pressed == 8) {

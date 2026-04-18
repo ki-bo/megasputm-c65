@@ -40,6 +40,14 @@
   */
 __task void main(void) 
 {
+  if ((PEEK(0xfc) == 0x4b) && (PEEK(0xfd) == 0x4d)) {
+    bootflags = make16(PEEK(0xfe), PEEK(0xff)) | 0x8000;
+    //POKE(0xd020, 1);
+  }
+  else {
+    bootflags = 0x0000;
+  }
+  
   // initialize all modules
   global_init();
 

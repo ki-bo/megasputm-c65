@@ -25,6 +25,10 @@
 #include "util.h"
 #include <stdint.h>
 
+#define BOOT_FLAG_VALID     0x8000
+#define BOOT_FLAG_USE_SID   0x0001
+#define BOOT_FLAG_USE_COPY  0x0100
+
 #define NUM_SCRIPT_SLOTS     20
 #define MAX_OBJECTS          55
 #define MAX_VERBS            22
@@ -237,6 +241,7 @@ extern uint8_t          use_sid_sounds;
 extern uint8_t          debug_scripts;
 
 extern uint8_t          game_paused;
+extern uint16_t         bootflags;
 
 struct sentence_stack_t {
   uint8_t  num_entries;

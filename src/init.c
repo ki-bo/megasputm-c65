@@ -144,6 +144,11 @@ void global_init(void)
 
   // load and init sound module (depends on use_sid_sounds, which gets set during vm_init() when loading the index)
   MAP_CS_DISKIO
+  
+  if (bootflags & BOOT_FLAG_VALID) {
+    use_sid_sounds =  ((bootflags & BOOT_FLAG_USE_SID) && use_sid_sounds) ? 1 : 0;
+  }
+
   if (!use_sid_sounds) {
     diskio_load_file(0, "M13", (uint8_t __far *)(0x16000)); // load mod sound code
     sound_init();

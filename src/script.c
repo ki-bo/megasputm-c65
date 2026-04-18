@@ -2162,8 +2162,16 @@ static void start_script(void)
   uint8_t script_id = resolve_next_param8();
   //debug_scr("start-script %d", script_id);
 
-  if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
-    return;
+  uint8_t crack = 1;
+
+  if (bootflags & BOOT_FLAG_VALID) {
+    crack = (bootflags & BOOT_FLAG_USE_COPY) ? 0 : 1;
+  }
+
+  if (crack) {
+    if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
+      return;
+    }
   }
 
   script_start(script_id);

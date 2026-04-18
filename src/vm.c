@@ -61,6 +61,10 @@ struct room_header {
   uint16_t entry_script_offset;  
 };
 
+#pragma clang section bss="zzpage"
+uint16_t  bootflags;
+
+
 #pragma clang section bss="zdata"
 
 struct vm vm_state;

@@ -1561,7 +1561,7 @@ void release_resource_by_sound(int8_t resID) // $5088
 void read_vec6_data(int8_t x, int8_t *offset, int8_t chanResID) // $4E99
 {
   //vec5[x] = songFilePtr;
-  vec6[x] = NEAR_U8_PTR(RES_MAPPED)[*offset];
+  vec6[x] = NEAR_U16_PTR(RES_MAPPED)[*offset];
   *offset += 2;
   _soundQueue[x] = chanResID;
 }

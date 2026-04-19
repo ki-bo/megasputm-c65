@@ -1613,6 +1613,12 @@ static void process_dialog(uint8_t jiffies_elapsed)
   if (!message_timer && !message_ptr) {
     stop_current_actor_talking();
   }
+  else if (message_ptr && *message_ptr == 0x02) {
+    vm_write_var(VAR_MESSAGE_GOING, 0);
+  }
+  else {
+    vm_write_var(VAR_MESSAGE_GOING, 1);
+  }
 }
 
 static void stop_current_actor_talking(void)

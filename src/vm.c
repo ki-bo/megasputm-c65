@@ -2670,10 +2670,12 @@ static void update_camera(void)
 static uint8_t get_hovered_verb_slot(void)
 {
   uint8_t row = input_cursor_y >> 3;
+  uint8_t col = INPUT_CURSOR_X2 >> 2;
   for (uint8_t i = 0; i < MAX_VERBS; ++i) {
-    uint8_t col = INPUT_CURSOR_X2 >> 2;
     if (vm_state.verbs.id[i] != 0xff) {
-      if (row == vm_state.verbs.y[i] && col >= vm_state.verbs.x[i] && col < vm_state.verbs.x[i] + vm_state.verbs.len[i]) {
+      uint8_t verb_x = vm_state.verbs.x[i];
+      uint8_t verb_x_end = verb_x + vm_state.verbs.len[i];
+      if (row == vm_state.verbs.y[i] && col >= verb_x && col < verb_x_end) {
         return i;
       }
     }

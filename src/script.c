@@ -535,7 +535,7 @@ void script_stop(uint8_t script_id)
   }
 
   // check all scripts in slot table
-  for (uint8_t slot = 1; slot < NUM_SCRIPT_SLOTS; ++slot) {
+  for (uint8_t slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot) {
     if (vm_state.proc_state[slot] != PROC_STATE_FREE &&
         vm_state.proc_type[slot] == PROC_TYPE_GLOBAL &&
         vm_state.proc_script_or_object_id[slot] == script_id)

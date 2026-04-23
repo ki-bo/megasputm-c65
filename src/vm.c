@@ -847,9 +847,9 @@ void vm_say_line(uint8_t actor_id)
     message_color = actors.talk_color[actor_id];
   }
 
+  print_message_ptr = NULL;
   message_ptr = message_buffer;
   message_timer = 0;
-  vm_write_var(VAR_MESSAGE_GOING, 1);
   vm_write_var(VAR_MSGLEN, 0);
 }
 
@@ -1555,9 +1555,13 @@ static uint8_t is_room_object_script(uint8_t slot)
   */
 static void process_dialog(uint8_t jiffies_elapsed)
 {
-  if (message_ptr == NULL && message_timer == 0)
-  {
+  if (message_ptr == NULL && message_timer == 0) {
     // no new dialog to process and no recent one to handle
+    return;
+  }
+
+  // If the message is still to be finalised, return if we already processed it
+  if (!VAR_DIRECT8(VAR_MESSAGE_GOING) && print_message_ptr) {
     return;
   }
 
@@ -1583,13 +1587,19 @@ static void process_dialog(uint8_t jiffies_elapsed)
 
     print_message_ptr = message_ptr;
     vm_update_dialog();
-    message_timer = 60 + (uint16_t)timer_chars * (uint16_t)vm_state.message_speed;
-    message_ptr += print_message_num_chars;
-    if (*message_ptr == '\0') {
-      message_ptr = NULL;
-    }
-    else if (*message_ptr == 0x03) {
-      ++message_ptr;
+
+    if (VAR_DIRECT8(VAR_MESSAGE_GOING)) {
+      message_ptr += print_message_num_chars;
+      if (*message_ptr == '\0') {
+        message_ptr = NULL;
+      }
+      else if (*message_ptr == 0x03) {
+        ++message_ptr;
+      }
+      
+      // Message timer is only started if we have a completed message in message_ptr 
+      // (VAR_MESSAGE_GOING is set)
+      message_timer = 60 + (uint16_t)timer_chars * (uint16_t)vm_state.message_speed;
     }
     return;
   }
@@ -2846,6 +2856,7 @@ static void output_text_rate(uint8_t color)
   actors.talk_color[0] = color;
   sprintf(message_buffer, "TextRate %u", 9 - vm_state.message_speed);
   vm_say_line(0xff);
+  vm_write_var(VAR_MESSAGE_GOING, 1);
   actors.talk_color[0] = color_save;
 }
 

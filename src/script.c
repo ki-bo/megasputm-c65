@@ -60,6 +60,7 @@ static uint32_t read_24bits(void);
 static uint8_t resolve_next_param8(void);
 static uint16_t resolve_next_param16(void);
 static void read_null_terminated_string(char *dest);
+static char read_encoded_string_null_terminated(char *dest);
 static void jump_if_or_if_not_class_set(uint8_t class);
 
 static void stop_or_break(void);
@@ -913,10 +914,10 @@ static void read_null_terminated_string(char *dest)
   *
   * Code section: code_script
   */
-static void read_encoded_string_null_terminated(char *dest)
+static char read_encoded_string_null_terminated(char *dest)
 {
-  uint8_t num_chars = 0;
   char c;
+  char last_char = '\0';
   while ((c = read_byte())) {
     if (c & 0x80) {
       *dest = c & 0x7f;
@@ -945,8 +946,10 @@ static void read_encoded_string_null_terminated(char *dest)
           *dest++ = c;
       }
     }
+    last_char = c;
   }
   *dest = 0;
+  return last_char;
 }
 
 static void jump_if_or_if_not_class_set(uint8_t class)
@@ -983,9 +986,11 @@ static void say_line_with_actor(uint8_t actor_id)
   else {
     msg_ptr = message_buffer;
   }
-  read_encoded_string_null_terminated(msg_ptr);
+  char last_char = read_encoded_string_null_terminated(msg_ptr);
+
   if (actor_id == 0xff || actors.room[actor_id] == VAR_DIRECT8(VAR_SELECTED_ROOM)) {
     vm_say_line(actor_id);
+    vm_write_var(VAR_MESSAGE_GOING, last_char != 0x02);
   }
 }
 

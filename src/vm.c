@@ -695,7 +695,6 @@ void vm_set_current_room(uint8_t room_no)
 
   need_fadein = 1;
 
-  redraw_screen();
   vm_update_bg();
   vm_print_sentence();
   UNMAP_CS

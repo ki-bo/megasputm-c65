@@ -1127,11 +1127,10 @@ uint8_t vm_calc_proximity(uint16_t actor_or_object_id1, uint16_t actor_or_object
 void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
 {
   SAVE_DS_AUTO_RESTORE
-
   SAVE_CS_AUTO_RESTORE
-  MAP_CS_MAIN_PRIV
-  clear_all_other_object_states(local_id);
-  MAP_CS_GFX
+
+  uint16_t global_id = obj_id[local_id];
+  vm_state.global_game_objects[global_id] |= OBJ_STATE;
 
   map_ds_resource(obj_page[local_id]);
   __auto_type obj_hdr = (struct object_code *)NEAR_U8_PTR(RES_MAPPED + obj_offset[local_id]);
@@ -1156,13 +1155,17 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
     obj_hdr->pos_y_and_parent_state = (obj_hdr->walk_to_y_and_preposition & 0x80) | y;
   }
 
+  MAP_CS_MAIN_PRIV
+  clear_all_other_object_states(local_id);
+    
   int8_t screen_x = (int8_t)x - camera_x + 20;
 
   if (screen_x >= 40 || screen_x + width <= 0 || y >= 16) {
     return;
   }
-
+  
   UNMAP_DS
+  MAP_CS_GFX
   gfx_draw_object(local_id, x, y, screen_x);
 
   vm_update_actors();

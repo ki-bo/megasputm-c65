@@ -255,9 +255,6 @@ uint8_t minChanPrioIndex;
 
 uint8_t music_timer;
 
-//uint8_t music49Cntr;
-//uint8_t music49Wait;
-
 void sid_write(uint8_t reg, uint8_t data);
 void init_sid();
 uint8_t *get_resource(int8_t resID);
@@ -350,10 +347,6 @@ void c64_sound_init(void)
   init_sid();
   reset_sid();
 
-  //music49Cntr = 0xff;
-  //music49Wait = 0;
-
-
   //_mixer->playStream(Audio::Mixer::kPlainSoundType, &_soundHandle, this, -1, Audio::Mixer::kMaxChannelVolume, 0, DisposeAfterUse::NO, true);
 }
 
@@ -426,7 +419,7 @@ void c64_start_sound(uint8_t sound_id, uint8_t flags)
   // These ifs should be changed to tables once I figure out
   // what I need to do!
 
-  debug_out("ssnd %d", sound_id);
+  //debug_out("ssnd %d", sound_id);
 
   SAVE_CS
   MAP_CS_SOUND
@@ -498,9 +491,6 @@ void c64_stop_all_sounds(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
-
-  //music49Cntr = 0xff;
-  //music49Wait = 0;
   
   reset_player_state();
 }
@@ -1808,66 +1798,6 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
   // For the script
   if (flags & C64SOUND_FLAG_SCRIPT) {
     // if (sound_id == 83) {
-      
-    //   if (get_sound_status(49)) {
-    //     if ((flags & C64SOUND_FLAG_STPSND) && (make16(vm_state.proc_script_or_object_id[active_script_slot],
-    //         vm_state.proc_object_id_msb[active_script_slot]) != 339)) {
-    //       //debug_out(" - snd 49 stopping");
-    //       music49Cntr = 0xff;
-    //       reset_player_state();
-    //     }
-    //     else if (music49Cntr) {
-    //       replaceId = 0xff;
-    //     }
-    //   }
-
-    //   if ((!(flags & C64SOUND_FLAG_STPSND)) && vm_is_script_running(140)) {
-    //     // dengland This should be an easter egg?  Its a track that was
-    //     // dropped in both versions of the game.  I think its perfectly
-    //     // suited to this spot, here!
-    //     //
-    //     // There is a problem with it getting to turn off... 
-    //     // And not looping correctly?  The test harness plays it fine!?!
-    //     //
-    //     // I was going to make it a random occurrence but its too good to miss.
-    //     //
-    //     // while (RNDRDY & 0x80); // wait for random number generator to be ready
-    //     // uint8_t rnd_number = (RNDGEN * (3 + 1)) >> 8;
-    //     // if (rnd_number == 3) {
-
-    //     if ((music49Cntr == 0xff) || (music49Wait == 31)) {
-    //       music49Cntr = 10;
-    //       music49Wait = 0;
-    //       replaceId = 49;
-    //     }
-    //     else if (music49Cntr) {
-    //       replaceId = 0xff;
-    //     } 
-    //     else {
-    //       music49Wait++;
-    //     }
-    //     //debug_out(" - snd 83 requested, 140 running %d %d", music49Cntr, music49Wait);
-
-    //     if (get_sound_status(49)) {
-    //       //debug_out(" - snd 49 playing");
-
-    //       if (!music49Cntr)  {
-    //         reset_player_state();
-    //       }
-    //       else {
-    //         music49Cntr--;
-
-    //         if (music49Cntr == 5) {
-    //           reset_player_state();
-    //           c64_start_sound_direct(49);
-    //         }
-    //       }
-    //       replaceId = 0xff;
-    //     }
-    //   }
-    // } 
-    //else 
-    
     if (sound_id == 95) {
       if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
         switch (vm_state.proc_script_or_object_id[active_script_slot]) {

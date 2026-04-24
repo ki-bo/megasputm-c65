@@ -699,7 +699,6 @@ void vm_set_current_room(uint8_t room_no)
 
   need_fadein = 1;
 
-  redraw_screen();
   vm_update_bg();
   vm_print_sentence();
   UNMAP_CS
@@ -852,9 +851,9 @@ void vm_say_line(uint8_t actor_id)
     message_color = actors.talk_color[actor_id];
   }
 
+  print_message_ptr = NULL;
   message_ptr = message_buffer;
   message_timer = 0;
-  vm_write_var(VAR_MESSAGE_GOING, 1);
   vm_write_var(VAR_MSGLEN, 0);
 }
 
@@ -1132,11 +1131,10 @@ uint8_t vm_calc_proximity(uint16_t actor_or_object_id1, uint16_t actor_or_object
 void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
 {
   SAVE_DS_AUTO_RESTORE
-
   SAVE_CS_AUTO_RESTORE
-  MAP_CS_MAIN_PRIV
-  clear_all_other_object_states(local_id);
-  MAP_CS_GFX
+
+  uint16_t global_id = obj_id[local_id];
+  vm_state.global_game_objects[global_id] |= OBJ_STATE;
 
   map_ds_resource(obj_page[local_id]);
   __auto_type obj_hdr = (struct object_code *)NEAR_U8_PTR(RES_MAPPED + obj_offset[local_id]);
@@ -1161,13 +1159,17 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
     obj_hdr->pos_y_and_parent_state = (obj_hdr->walk_to_y_and_preposition & 0x80) | y;
   }
 
+  MAP_CS_MAIN_PRIV
+  clear_all_other_object_states(local_id);
+    
   int8_t screen_x = (int8_t)x - camera_x + 20;
 
   if (screen_x >= 40 || screen_x + width <= 0 || y >= 16) {
     return;
   }
-
+  
   UNMAP_DS
+  MAP_CS_GFX
   gfx_draw_object(local_id, x, y, screen_x);
 
   vm_update_actors();
@@ -1560,9 +1562,13 @@ static uint8_t is_room_object_script(uint8_t slot)
   */
 static void process_dialog(uint8_t jiffies_elapsed)
 {
-  if (message_ptr == NULL && message_timer == 0)
-  {
+  if (message_ptr == NULL && message_timer == 0) {
     // no new dialog to process and no recent one to handle
+    return;
+  }
+
+  // If the message is still to be finalised, return if we already processed it
+  if (!VAR_DIRECT8(VAR_MESSAGE_GOING) && print_message_ptr) {
     return;
   }
 
@@ -1588,13 +1594,19 @@ static void process_dialog(uint8_t jiffies_elapsed)
 
     print_message_ptr = message_ptr;
     vm_update_dialog();
-    message_timer = 60 + (uint16_t)timer_chars * (uint16_t)vm_state.message_speed;
-    message_ptr += print_message_num_chars;
-    if (*message_ptr == '\0') {
-      message_ptr = NULL;
-    }
-    else if (*message_ptr == 0x03) {
-      ++message_ptr;
+
+    if (VAR_DIRECT8(VAR_MESSAGE_GOING)) {
+      message_ptr += print_message_num_chars;
+      if (*message_ptr == '\0') {
+        message_ptr = NULL;
+      }
+      else if (*message_ptr == 0x03) {
+        ++message_ptr;
+      }
+      
+      // Message timer is only started if we have a completed message in message_ptr 
+      // (VAR_MESSAGE_GOING is set)
+      message_timer = 60 + (uint16_t)timer_chars * (uint16_t)vm_state.message_speed;
     }
     return;
   }
@@ -1612,12 +1624,6 @@ static void process_dialog(uint8_t jiffies_elapsed)
 
   if (!message_timer && !message_ptr) {
     stop_current_actor_talking();
-  }
-  else if (message_ptr && *message_ptr == 0x02) {
-    vm_write_var(VAR_MESSAGE_GOING, 0);
-  }
-  else {
-    vm_write_var(VAR_MESSAGE_GOING, 1);
   }
 }
 
@@ -2690,10 +2696,12 @@ static void update_camera(void)
 static uint8_t get_hovered_verb_slot(void)
 {
   uint8_t row = input_cursor_y >> 3;
+  uint8_t col = INPUT_CURSOR_X2 >> 2;
   for (uint8_t i = 0; i < MAX_VERBS; ++i) {
-    uint8_t col = INPUT_CURSOR_X2 >> 2;
     if (vm_state.verbs.id[i] != 0xff) {
-      if (row == vm_state.verbs.y[i] && col >= vm_state.verbs.x[i] && col < vm_state.verbs.x[i] + vm_state.verbs.len[i]) {
+      uint8_t verb_x = vm_state.verbs.x[i];
+      uint8_t verb_x_end = verb_x + vm_state.verbs.len[i];
+      if (row == vm_state.verbs.y[i] && col >= verb_x && col < verb_x_end) {
         return i;
       }
     }
@@ -2864,6 +2872,7 @@ static void output_text_rate(uint8_t color)
   actors.talk_color[0] = color;
   sprintf(message_buffer, "TextRate %u", 9 - vm_state.message_speed);
   vm_say_line(0xff);
+  vm_write_var(VAR_MESSAGE_GOING, 1);
   actors.talk_color[0] = color_save;
 }
 

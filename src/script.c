@@ -60,6 +60,7 @@ static uint32_t read_24bits(void);
 static uint8_t resolve_next_param8(void);
 static uint16_t resolve_next_param16(void);
 static void read_null_terminated_string(char *dest);
+static char read_encoded_string_null_terminated(char *dest);
 static void jump_if_or_if_not_class_set(uint8_t class);
 
 static void stop_or_break(void);
@@ -535,7 +536,7 @@ void script_stop(uint8_t script_id)
   }
 
   // check all scripts in slot table
-  for (uint8_t slot = 1; slot < NUM_SCRIPT_SLOTS; ++slot) {
+  for (uint8_t slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot) {
     if (vm_state.proc_state[slot] != PROC_STATE_FREE &&
         vm_state.proc_type[slot] == PROC_TYPE_GLOBAL &&
         vm_state.proc_script_or_object_id[slot] == script_id)
@@ -913,10 +914,10 @@ static void read_null_terminated_string(char *dest)
   *
   * Code section: code_script
   */
-static void read_encoded_string_null_terminated(char *dest)
+static char read_encoded_string_null_terminated(char *dest)
 {
-  uint8_t num_chars = 0;
   char c;
+  char last_char = '\0';
   while ((c = read_byte())) {
     if (c & 0x80) {
       *dest = c & 0x7f;
@@ -945,8 +946,10 @@ static void read_encoded_string_null_terminated(char *dest)
           *dest++ = c;
       }
     }
+    last_char = c;
   }
   *dest = 0;
+  return last_char;
 }
 
 static void jump_if_or_if_not_class_set(uint8_t class)
@@ -983,9 +986,11 @@ static void say_line_with_actor(uint8_t actor_id)
   else {
     msg_ptr = message_buffer;
   }
-  read_encoded_string_null_terminated(msg_ptr);
+  char last_char = read_encoded_string_null_terminated(msg_ptr);
+
   if (actor_id == 0xff || actors.room[actor_id] == VAR_DIRECT8(VAR_SELECTED_ROOM)) {
     vm_say_line(actor_id);
+    vm_write_var(VAR_MESSAGE_GOING, last_char != 0x02);
   }
 }
 
@@ -1104,7 +1109,6 @@ static void draw_object(void)
   //debug_scr("draw-object %d", obj_id);
   uint8_t local_object_id = vm_get_local_object_id(obj_id);
   if (local_object_id != 0xff) {
-    vm_state.global_game_objects[obj_id] |= OBJ_STATE;
     vm_draw_object(local_object_id, x, y);
   }
 }
@@ -2162,14 +2166,8 @@ static void start_script(void)
   uint8_t script_id = resolve_next_param8();
   //debug_scr("start-script %d", script_id);
 
-  uint8_t crack = 1;
-
-  if (bootflags & BOOT_FLAG_VALID) {
-    crack = (bootflags & BOOT_FLAG_USE_COPY) ? 0 : 1;
-  }
-
-  if (crack) {
-    if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
+  if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
+    if ((bootflags & (BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY)) == (BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY)) {
       return;
     }
   }

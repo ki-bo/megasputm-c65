@@ -1797,7 +1797,6 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
 
   // For the script
   if (flags & C64SOUND_FLAG_SCRIPT) {
-    // if (sound_id == 83) {
     if (sound_id == 95) {
       if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
         switch (vm_state.proc_script_or_object_id[active_script_slot]) {

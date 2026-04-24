@@ -2166,8 +2166,9 @@ static void start_script(void)
   uint8_t script_id = resolve_next_param8();
   //debug_scr("start-script %d", script_id);
 
-  if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
-    if ((bootflags & (BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY)) == (BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY)) {
+  if (script_id == 15 && VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) {
+    uint16_t use_copy_mask = BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY;
+    if (!((bootflags & use_copy_mask) == use_copy_mask)) {
       return;
     }
   }

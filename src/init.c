@@ -152,7 +152,7 @@ void global_init(void)
   // Now check whether it was actually configured to use them via the bootflags and decide on which player
   // module to load and initialise.
   if (bootflags & BOOT_FLAG_VALID) {
-    use_sid_sounds =  ((bootflags & BOOT_FLAG_USE_SID) && use_sid_sounds) ? 1 : 0;
+    use_sid_sounds = ((bootflags & BOOT_FLAG_USE_SID) && use_sid_sounds) ? 1 : 0;
   }
 
   if (!use_sid_sounds) {

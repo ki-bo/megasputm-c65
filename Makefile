@@ -90,7 +90,24 @@ autoboot.raw: $(OBJS) mega65-sputm.scm
 
 $(DISK1_NAME): autoboot.raw setup.prg autoboot.c65.bas $(SAVE_FILES)
 	@echo "Creating  $(DISK1_NAME) disk image"; \
-	$(CC1541) -q -n "$(DISK1_HEADER)" -i "$(DISK1_INDEX)#a03d" -f autoboot.c65 -w autoboot.c65.bas -f boot -w autoboot.raw -f setup -w setup.prg -f m01 -w m0-1.raw -f m02 -w m0-2.raw -f m03 -w m0-3.raw -f m10 -w m1-0.raw -f m11 -w m1-1.raw -f m12 -w m1-2.raw -f m13 -w m1-3.raw -f m14 -w m1-4.raw -f mc0 -w mc-0.raw $(DISK1_NAME); \
+	$(CC1541) -q \
+	          -n "$(DISK1_HEADER)" \
+		  -i "$(DISK1_INDEX)#a03d" \
+		  -f autoboot.c65 -w autoboot.c65.bas \
+		  -f boot -w autoboot.raw \
+		  -f setup -w setup.prg \
+		  -f config -w config.bas \
+		  -f settings.cfg -T SEQ -w settings.cfg \
+		  -f m01 -w m0-1.raw \
+		  -f m02 -w m0-2.raw \
+		  -f m03 -w m0-3.raw \
+		  -f m10 -w m1-0.raw \
+		  -f m11 -w m1-1.raw \
+		  -f m12 -w m1-2.raw \
+		  -f m13 -w m1-3.raw \
+		  -f m14 -w m1-4.raw \
+		  -f mc0 -w mc-0.raw \
+		  $(DISK1_NAME); \
 	for file in gamedata/$(GAME_ID)/disk1/*; do \
 		ext=$${file##*.}; \
 		lowercasefile=$$(basename $$file | tr '[:upper:]' '[:lower:]'); \

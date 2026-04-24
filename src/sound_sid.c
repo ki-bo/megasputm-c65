@@ -402,6 +402,17 @@ void c64_mute_sounds(uint8_t mute)
   }
 }
 
+void c64_start_sound_direct(uint8_t sound_id) {
+  for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
+    if (!sound_triggers[i]) {
+      sound_triggers[i] = sound_id;
+      // we do a first res_provide() for each sound to avoid loading latency in sound_handle_play_triggers() later
+      res_provide(RES_TYPE_SOUND, sound_id, 0);
+      return;
+    }
+  }
+}
+
 void c64_start_sound(uint8_t sound_id, uint8_t flags) 
 {
   // The humble beginnings of the sound recovery mapping...
@@ -424,14 +435,7 @@ void c64_start_sound(uint8_t sound_id, uint8_t flags)
     sound_id = replace_id;
   }
 
-  for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
-    if (!sound_triggers[i]) {
-      sound_triggers[i] = sound_id;
-      // we do a first res_provide() for each sound to avoid loading latency in sound_handle_play_triggers() later
-      res_provide(RES_TYPE_SOUND, sound_id, 0);
-      return;
-    }
-  }
+  c64_start_sound_direct(sound_id);
 }
 
 void c64_sound_handle_play_triggers(void)
@@ -764,6 +768,11 @@ void func_3674(uint8_t channel) // $3674
   phaseBit[channel] = 0;
 
   func_4F45(channel);
+  //for (uint8_t i = 0; i < 3; i++) {
+  //  if (channelMap[i] == channelMap[channel]) {
+  //    func_4F45(i);
+  //  }
+  //}
 }
 
 void reset_player_state() // $48f7
@@ -1005,18 +1014,19 @@ void read_song_chunk(uint8_t channel) // $4a6b
     // song position
     if (GETBIT(l_cmdByte, 7)) {
       //debug_out("srsc 7.1 %d", channel);
+      
+      chanloop[channel] = 1;
 
       if (songPosUpdateCounter[channel] == 1) {
         y += 2;
         --songPosUpdateCounter[channel];
         save_song_pos(y, channel);
       } else {
-        chanloop[channel] = 1;
-
         // looping / skipping / ...
         ++y;
-        songPosPtr[channel] -= (int8_t)ptr1[y];
-        songFileOrChanBufOffset[channel] -= (int8_t)ptr1[y];
+        uint8_t val = ptr1[y];
+        songPosPtr[channel] -= val;
+        songFileOrChanBufOffset[channel] -= val;
 
         ++y;
         if (songPosUpdateCounter[channel] == 0) {
@@ -1293,11 +1303,11 @@ void swap_vars(uint8_t channel, int8_t swapIndex) // $51a5
 
 void reset_swap_vars() // $52d0
 {
-  for (int i = 0; i < 2; ++i) {
+  for (uint8_t i = 0; i < 2; ++i) {
     swapAttack[i] = 0;
     swapSustain[i] = 0;
   }
-  for (int i = 0; i < 3; ++i) {
+  for (uint8_t i = 0; i < 3; ++i) {
     swapVec5[i] = NULL;
     swapSongPrio[i] = 0;
     swapVec479C[i] = 0;
@@ -1547,7 +1557,7 @@ void release_resource_by_sound(int8_t resID) // $5088
 void read_vec6_data(int8_t x, int8_t *offset, int8_t chanResID) // $4E99
 {
   //vec5[x] = songFilePtr;
-  vec6[x] = NEAR_U8_PTR(RES_MAPPED)[*offset];
+  vec6[x] = *NEAR_U16_PTR(RES_MAPPED + *offset);
   *offset += 2;
   _soundQueue[x] = chanResID;
 }
@@ -1746,13 +1756,6 @@ void stop_sound(int8_t nr)
     return;
   }
 
-  // if ((nr == 83) && get_sound_status(49)) {
-  //   if (vm_is_script_running(140)) {
-  //     return;
-  //   }
-  //   nr = 49;
-  // }
-
   if (isMusicPlaying && resID_song == nr) {
     c64_stop_all_sounds();
     return;
@@ -1795,26 +1798,6 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
   // For the script
   if (flags & C64SOUND_FLAG_SCRIPT) {
     // if (sound_id == 83) {
-    //   if (vm_is_script_running(140)) {
-    //     // dengland This should be an easter egg...  Its a track that was
-    //     // dropped in both versions of the game.  I think its perfectly
-    //     // suited to this spot, here?
-           //
-           // There is a problem with the footsteps and getting it to turn off... 
-
-    //     // while (RNDRDY & 0x80); // wait for random number generator to be ready
-    //     // uint8_t rnd_number = (RNDGEN * (3 + 1)) >> 8;
-    //     // if (rnd_number == 3) {
-    //       if (get_sound_status(49)) {
-    //         replaceId = 0xff;
-    //       }
-    //       else {
-    //         replaceId = 49;
-    //       }
-    //     // }
-    //   }
-    // }
-    /*else*/ 
     if (sound_id == 95) {
       if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
         switch (vm_state.proc_script_or_object_id[active_script_slot]) {
@@ -1844,7 +1827,7 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
     if (replaceId == 0xff) {
       replaceId = 0;
     }
-    debug_out("map ply %d %d", sound_id, replaceId);
+    //debug_out("map ply %d %d", sound_id, replaceId);
     return replaceId;
   }
 

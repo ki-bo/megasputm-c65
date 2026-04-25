@@ -2315,6 +2315,7 @@ static void update_inventory_interface()
     if (inv_ui_entries.next_id != 0xff) {
       gfx_print_interface_text(19, 23, "\xfe\xff", TEXT_STYLE_INVENTORY_ARROW);
     }
+    prev_inventory_highlighted = 0xff;
   }
 }
 

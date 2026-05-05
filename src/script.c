@@ -616,9 +616,9 @@ static uint8_t run_active_slot(void)
     map_ds_resource(proc_res_slot[active_script_slot]);
   }
   pc = NEAR_U8_PTR(RES_MAPPED) + vm_state.proc_pc[active_script_slot];
-  // check for PROC_STATE_RUNNING only is sufficient and will also mean we won't continue executing if
-  // flag PROC_FLAGS_FROZEN or PROC_FLAGS_REUSED_LAST_CYCLE is set in addition.
-  while (vm_get_active_proc_state_and_flags() == PROC_STATE_RUNNING && !(break_script)) {
+  // Check for PROC_STATE_RUNNING and ignore PROC_STATE_FROZEN as that flag shall only get evaluated on top level.
+  // If PROC_FLAGS_REUSED_LAST_CYCLE is set we won't continue.
+  while ((vm_get_active_proc_state_and_flags() & ~PROC_FLAGS_FROZEN) == PROC_STATE_RUNNING && !(break_script)) {
     opcode = read_byte();
     param_mask = 0x80;
 #ifdef DEBUG_SCRIPTS

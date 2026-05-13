@@ -859,10 +859,6 @@ static void start_walking(uint8_t local_id)
 
   if (is_walk_to_done(actor_id, local_id)) {
     stop_walking(local_id);
-    if (local_id == 0xff) {
-      local_actors.walking[local_id]  = WALKING_STATE_STOPPED;
-      local_actors.walk_dir[local_id] = actors.dir[actor_id];
-    }
     return;
   }
   else {

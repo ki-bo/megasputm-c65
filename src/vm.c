@@ -2137,12 +2137,16 @@ static void update_actors(void)
 
   for (uint8_t i = 0; i < MAX_LOCAL_ACTORS; ++i)
   {
-    if (local_actors.global_id[i] != 0xff) {
+    uint8_t actor_id = local_actors.global_id[i];
+    if (actor_id != 0xff) {
       actor_next_step(i);
 
       if (!played_sound && local_actors.sound_count[i]) {
         if (use_sid_sounds) {
-          c64_start_sound(actors.sound[local_actors.global_id[i]], 0);
+          c64_start_sound(actors.sound[actor_id], 0);
+        }
+        else {
+          sound_play(actors.sound[actor_id]);
         }
 
         local_actors.sound_count[i] = 0;

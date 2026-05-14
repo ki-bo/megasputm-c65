@@ -1018,7 +1018,7 @@ uint8_t vm_get_object_position(uint16_t global_object_id, uint8_t *x, uint8_t *y
   SAVE_DS_AUTO_RESTORE
 
   // check if object is an actor
-  if (global_object_id <= NUM_ACTORS) {
+  if (global_object_id < NUM_ACTORS) {
     // in current room?
     if (actors.local_id[global_object_id] == 0xff) {
       return 0;
@@ -1156,7 +1156,7 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
     obj_hdr->walk_to_y_and_preposition = (obj_hdr->walk_to_y_and_preposition & 0xe0) | (old_walk_to_y + y - old_pos_y);
 
     obj_hdr->pos_x = x;
-    obj_hdr->pos_y_and_parent_state = (obj_hdr->walk_to_y_and_preposition & 0x80) | y;
+    obj_hdr->pos_y_and_parent_state = (obj_hdr->pos_y_and_parent_state & 0x80) | y;
   }
 
   MAP_CS_MAIN_PRIV

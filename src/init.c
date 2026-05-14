@@ -101,6 +101,8 @@ void __low_level_init(void)
   VICIV.screencol = 0;
   VICIV.ctrl1     = 0; // disable screen
 
+  fill_cstack();
+  
   // This puts all code of the "code" section into the correct location
   // It is safe to call "code" section functions from now on
   relocate_runtime();

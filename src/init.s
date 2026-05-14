@@ -20,6 +20,7 @@
 		.rtmodel cpu, "*"
 
 		.section runtime_copy
+		.section cstack
 		.section code
 
 		.section code_init
@@ -37,3 +38,19 @@ relocate_runtime:
 		.byte 0						; cmd high
 		.byte 0						; modulo / ignored
 		rts
+
+		.public fill_cstack
+fill_cstack:
+		; execute inline DMA job to pre-fill cstack
+		sta 0xd707
+		.byte 0						; end of job options
+		.byte 3						; fill command
+		.word (.sectionSize cstack)			; count
+		.byte 0x55					; fill byte
+		.word 0						; source (ignored)
+		.word (.sectionStart cstack)			; destination
+		.byte 0						; destination bank
+		.byte 0						; cmd high
+		.byte 0						; modulo / ignored
+		rts
+	

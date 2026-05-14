@@ -2143,7 +2143,7 @@ static void update_actors(void)
 
       if (!played_sound && local_actors.sound_count[i]) {
         if (use_sid_sounds) {
-          c64_start_sound(actors.sound[actor_id]);
+          c64_start_sound(actors.sound[actor_id], 0);
         }
         else {
           sound_play(actors.sound[actor_id]);

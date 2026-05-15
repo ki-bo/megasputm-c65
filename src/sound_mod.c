@@ -59,6 +59,7 @@ enum
   SOUND_TYPE_LABATMO,
   SOUND_TYPE_METEORSWITCH,
   SOUND_TYPE_PITCHBEND_LOOP,
+  SOUND_TYPE_WRENCH_ON_PIPE,
   SOUND_TYPE_MUSIC
 };
 
@@ -199,6 +200,12 @@ struct priv_pitchbend_loop {
   uint16_t freq;
 };
 
+struct priv_wrench_on_pipe {
+  uint8_t       ch;
+  uint8_t       frame;
+  uint8_t       iteration;
+};
+
 struct music_channel_state {
   int8_t   __far *dataptr_i;
   int8_t   __far *dataptr;
@@ -236,6 +243,7 @@ struct sound_slot {
     struct priv_labatmo labatmo;
     struct priv_meteorswitch meteorswitch;
     struct priv_pitchbend_loop pitchbend_loop;
+    struct priv_wrench_on_pipe wrench_on_pipe;
   };
 } sound_slots[NUM_SOUND_SLOTS];
 
@@ -252,11 +260,14 @@ struct sound_params sounds[119] = {
   [10]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01ac), .vol = 0x3f, .loop = 0}},
   [11]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01ac), .vol = 0x3f, .loop = 0}},
   [12]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x012c), .timer2 = DMA_TIMER(0x0149), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x001e}},
+  [13]  = {.type = SOUND_TYPE_PHONE, .phone = {.freq = 0x007c, .vol = 0x3f}}, // phone ring 1
+  [14]  = {.type = SOUND_TYPE_PHONE, .phone = {.freq = 0x00be, .vol = 0x37}}, // phone ring 2
   [15]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x007c), .timer2 = DMA_TIMER(0x007b), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x001e}},
   [16]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x00f8), .timer2 = DMA_TIMER(0x00f7), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x000a}},
-  [17]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x016e), .vol = 0x3f, .loop = 1}},
-  [18]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0594), .vol = 0x3f, .loop = 1}},
-  [19]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x3f, .loop = 1, .loop_offset = 7124}},
+  [17]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x016e), .vol = 0x3f, .loop = 1, .loop_offset = 0, .loop_len = 0}},
+  [18]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0594), .vol = 0x3f, .loop = 1, .loop_offset = 0, .loop_len = 0}},
+  [19]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x3f, .loop = 1, .loop_offset = 7124, .loop_len = 0}},
+  [20]  = {.type = SOUND_TYPE_MICROWAVE_DING},
   [21]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x32, .loop = 0}},
   [22]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0258), .vol = 0x32, .loop = 0}},
   [23]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x017c), .vol = 0x39, .loop = 0}},
@@ -264,10 +275,14 @@ struct sound_params sounds[119] = {
   [25]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 0}},
   [26]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01ac), .vol = 0x3f, .loop = 0}},
   [27]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x017c), .vol = 0x3f, .loop = 0}},
-  [28]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01c2), .vol = 0x1e, .loop = 1}},
+  [28]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01c2), .vol = 0x1e, .loop = 1, .loop_offset = 0, .loop_len = 0}},
   [29]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01cb), .vol = 0x3f, .loop = 0}},
   [30]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012a), .vol = 0x3f, .loop = 0}},
+  [31]  = {.type = SOUND_TYPE_OLD_RECORD},
+  // [32] is Zak special sound
+  // [33] is music
   [34]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x00c8), .vol = 0x32, .loop = 0}},
+  [35]  = {.type = SOUND_TYPE_WRENCH_ON_PIPE},
   [36]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012e), .vol = 0x3f, .loop = 0}},
   [39]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 0}},
   [41]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3c, .loop = 1}},
@@ -360,6 +375,8 @@ static void start_meteorswitch(uint8_t slot_id, int8_t __far *data, uint16_t siz
 static void update_meteorswitch(struct sound_slot *slot);
 static void start_pitchbend_loop(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_pitchbend_loop(struct sound_slot *slot);
+static void start_wrench_on_pipe(uint8_t slot_id, int8_t __far *data, uint16_t size);
+static void update_wrench_on_pipe(struct sound_slot *slot);
 static void print_slots(void);
 
 /**
@@ -545,9 +562,9 @@ static void play(uint8_t sound_id)
   //   case SOUND_TYPE_EXPLOSION:
   //     start_explosion(slot, sample_ptr, size);
   //     break;
-  //   case SOUND_TYPE_OLD_RECORD:
-  //     start_old_record(slot, sample_ptr);
-  //     break;
+    case SOUND_TYPE_OLD_RECORD:
+      start_old_record(slot, sample_ptr);
+      break;
   //   case SOUND_TYPE_PHONE:
   //     start_phone(slot, sample_ptr, size, params);
   //     break;
@@ -560,6 +577,9 @@ static void play(uint8_t sound_id)
   //   case SOUND_TYPE_METEORSWITCH:
   //     start_meteorswitch(slot, sample_ptr, size);
   //     break;
+    case SOUND_TYPE_WRENCH_ON_PIPE:
+      start_wrench_on_pipe(slot, sample_ptr, size);
+      break;
   }
 }
 
@@ -1377,6 +1397,45 @@ static void update_pitchbend_loop(struct sound_slot *slot)
     set_ch_freq(priv->ch, freq);
   }
   priv->freq = freq;
+}
+
+static void start_wrench_on_pipe(uint8_t slot_id, int8_t __far *data, uint16_t size)
+{
+  __auto_type slot = &sound_slots[slot_id];
+
+  __auto_type priv = &slot->wrench_on_pipe;
+
+  slot->update = update_wrench_on_pipe;
+  slot->stop   = stop_slot;
+
+  priv->frame     = 0;
+  priv->iteration = 0;
+
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, 0, freq_to_timer(0x0080), 0x3f, PAN_CENTER);
+
+  slot->type = SOUND_TYPE_WRENCH_ON_PIPE;
+}
+
+static void update_wrench_on_pipe(struct sound_slot *slot)
+{
+  __auto_type priv = &slot->wrench_on_pipe;
+
+  uint8_t frame     = priv->frame;
+  uint8_t iteration = priv->iteration;
+
+  ++frame;
+  if (frame == 0x28) {
+    frame = 0;
+    ++iteration;
+    if (iteration == 3) {
+      slot->finished = 1;
+      return;
+    }
+    restart_channel(priv->ch);
+  }
+
+  priv->frame     = frame;
+  priv->iteration = iteration;
 }
 
 // static void print_slots(void)

@@ -102,6 +102,12 @@ struct params_phone {
   uint8_t  vol;
 };
 
+struct params_pitchbend_loop {
+  uint16_t freq_high;
+  uint16_t freq_low;
+  uint16_t step;
+};
+
 struct sound_params {
   uint8_t type;
   union {
@@ -109,6 +115,7 @@ struct sound_params {
     struct params_dual_sample_timed_loop dual_sample_timed_loop;
     struct params_tentacle tentacle;
     struct params_phone phone;
+    struct params_pitchbend_loop pitchbend_loop;
   };
 };
 
@@ -133,6 +140,7 @@ struct priv_dual_sample_timed_loop {
   uint8_t ch2;
   uint8_t num_frames;
 };
+
 struct priv_alarm {
   uint16_t freq1;
   uint16_t freq2;
@@ -197,7 +205,7 @@ struct priv_meteorswitch {
 
 struct priv_pitchbend_loop {
   uint8_t  ch;
-  uint16_t freq;
+  uint16_t cur_freq;
 };
 
 struct priv_wrench_on_pipe {
@@ -292,7 +300,8 @@ struct sound_params sounds[119] = {
   [47]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3f, .loop = 0}},
   [48]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f8), .vol = 0x3f, .loop = 0}},
   [50]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x023d), .timer2 = DMA_TIMER(0x0224), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x0000}},
-  [57]  = {.type = SOUND_TYPE_PITCHBEND_LOOP},
+  [55]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x00c8, .step = 3}},
+  [57]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x0190, .step = 5}},
   [63]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0140), .vol = 0x32, .loop = 0}}, // window shades open
   [64]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0190), .vol = 0x32, .loop = 0}}, // window shades close
   [67]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x023d), .vol = 0x3f, .loop = 0}},
@@ -1372,13 +1381,14 @@ static void start_pitchbend_loop(uint8_t slot_id, int8_t __far *data, uint16_t s
 {
   __auto_type slot = &sound_slots[slot_id];
   __auto_type priv = &slot->pitchbend_loop;
+  __auto_type params = &(sounds[slot->id].pitchbend_loop);
 
-  priv->freq = 0x03E8;
+  priv->cur_freq = params->freq_high;
 
   slot->update = update_pitchbend_loop;
   slot->stop   = stop_slot;
   
-  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x03E8), 0x3f, PAN_CENTER);
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, freq_to_timer(priv->cur_freq), 0x3f, PAN_CENTER);
 
   slot->type = SOUND_TYPE_PITCHBEND_LOOP;
 }
@@ -1386,17 +1396,15 @@ static void start_pitchbend_loop(uint8_t slot_id, int8_t __far *data, uint16_t s
 static void update_pitchbend_loop(struct sound_slot *slot)
 {
   __auto_type priv = &slot->pitchbend_loop;
+  __auto_type params = &(sounds[slot->id].pitchbend_loop);
 
-  uint16_t freq = priv->freq;
-  freq -= 5;
-  if (freq < 0x0190) {
-    freq = 0x0190;
-    return;
+  uint16_t cur_freq = priv->cur_freq;
+  cur_freq -= params->step;
+  if (cur_freq < params->freq_low) {
+    cur_freq = params->freq_low;
   }
-  else {
-    set_ch_freq(priv->ch, freq);
-  }
-  priv->freq = freq;
+  set_ch_freq(priv->ch, cur_freq);
+  priv->cur_freq = cur_freq;
 }
 
 static void start_wrench_on_pipe(uint8_t slot_id, int8_t __far *data, uint16_t size)

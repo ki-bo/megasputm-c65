@@ -837,7 +837,7 @@ static void start_sample(uint8_t slot_id, int8_t __far *data, uint16_t size, str
 static void update_sample(struct sound_slot *slot)
 {
   uint8_t ch = slot->sample.ch;
-  if (DMA.aud_ch[ch].ctrl & ADMA_CHSTP_MASK) {
+  if (ch >= 4 || DMA.aud_ch[ch].ctrl & ADMA_CHSTP_MASK) {
     slot->finished = 1;
   }
 }
@@ -1029,9 +1029,7 @@ static void update_alarm(struct sound_slot *slot)
     priv->freq1 = freq1_max;
     priv->step1 = -priv->step1;
   }
-  if (priv->ch1 != 0xff) {
-    set_ch_freq(priv->ch1, priv->freq1);
-  }
+  set_ch_freq(priv->ch1, priv->freq1);
 
   // freq2 is updated every 9th frame
   if (++priv->int_ctr == 9) {
@@ -1042,9 +1040,7 @@ static void update_alarm(struct sound_slot *slot)
     else {
       priv->freq2 = 0xffff;
     }
-    if (priv->ch2 != 0xff) {
-      set_ch_freq(priv->ch2, priv->freq2);
-    }
+    set_ch_freq(priv->ch2, priv->freq2);
   }
 }
 

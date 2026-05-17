@@ -51,7 +51,7 @@ enum
   SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP,
   SOUND_TYPE_FADE_OUT_LOOP,
   SOUND_TYPE_ALARM,
-  SOUND_TYPE_MICROWAVE_DING,
+  SOUND_TYPE_DING,
   SOUND_TYPE_TENTACLE,
   SOUND_TYPE_EXPLOSION,
   SOUND_TYPE_OLD_RECORD,
@@ -99,6 +99,12 @@ struct params_fade_out_loop {
   uint8_t vol;
 };
 
+struct params_ding {
+  uint16_t timer;
+  uint8_t  fade_in_step;
+  uint8_t  fade_out_step;
+};
+
 struct params_tentacle {
   uint8_t step;
 };
@@ -120,6 +126,7 @@ struct sound_params {
     struct params_sample sample;
     struct params_dual_sample_timed_loop dual_sample_timed_loop;
     struct params_fade_out_loop fade_out_loop;
+    struct params_ding ding;
     struct params_tentacle tentacle;
     struct params_phone phone;
     struct params_pitchbend_loop pitchbend_loop;
@@ -162,7 +169,7 @@ struct priv_alarm {
   uint8_t  ch2;
 };
 
-struct priv_microwave_ding {
+struct priv_ding {
   uint8_t fade_in_step;
   uint8_t fade_out_step;
   uint8_t ch;
@@ -248,7 +255,7 @@ struct sound_slot {
     struct priv_fade_out_loop fade_out_loop;
     struct priv_music music;
     struct priv_alarm alarm;
-    struct priv_microwave_ding microwave_ding;
+    struct priv_ding ding;
     struct priv_tentacle tentacle;
     struct priv_explosion explosion;
     struct priv_old_record old_record;
@@ -272,6 +279,7 @@ static uint8_t channel_use[4] = {0xff, 0xff, 0xff, 0xff};
 static uint8_t sound_triggers[NUM_SOUND_SLOTS];
 struct sound_params sounds[119] = {
   [2]   = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0078), .vol = 0x28, .loop = 0}}, // cat clock
+  [3]   = {.type = SOUND_TYPE_DING, .ding = {.timer = DMA_TIMER(0x012c), .fade_in_step = 8, .fade_out_step = 4}},
   [4]   = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 0}},
   [5]   = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3f, .loop = 0}},
   [6]   = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x007f), .vol = 0x32, .loop = 0}}, // footsteps
@@ -288,7 +296,7 @@ struct sound_params sounds[119] = {
   [17]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x016e), .vol = 0x3f, .loop = 1, .loop_offset = 0, .loop_len = 0}},
   [18]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0594), .vol = 0x3f, .loop = 1, .loop_offset = 0, .loop_len = 0}},
   [19]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x3f, .loop = 1, .loop_offset = 7124, .loop_len = 0}},
-  [20]  = {.type = SOUND_TYPE_MICROWAVE_DING},
+  [20]  = {.type = SOUND_TYPE_DING, .ding = {.timer = DMA_TIMER(0x00c8), .fade_in_step = 16, .fade_out_step = 2}},
   [21]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x32, .loop = 0}},
   [22]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0258), .vol = 0x32, .loop = 0}},
   [23]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x017c), .vol = 0x39, .loop = 0}},
@@ -306,6 +314,7 @@ struct sound_params sounds[119] = {
   [35]  = {.type = SOUND_TYPE_WRENCH_ON_PIPE},
   [36]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012e), .vol = 0x3f, .loop = 0}},
   [37]  = {.type = SOUND_TYPE_FADE_OUT_LOOP, .fade_out_loop = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f}},
+  [38]  = {.type = SOUND_TYPE_DING, .ding = {.timer = DMA_TIMER(0x012c), .fade_in_step = 8, .fade_out_step = 4}}, // this is the same sound as #3, just on the other disk to prevent disk swap
   [39]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 0}},
   [41]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3c, .loop = 1}},
   [42]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x3f, .loop = 1}},
@@ -383,8 +392,8 @@ static void start_music(uint8_t slot_id, int8_t __far *data, struct music_params
 static void update_music(struct sound_slot *slot);
 static void start_alarm(uint8_t slot_id, int8_t __far *data);
 static void update_alarm(struct sound_slot *slot);
-static void start_microwave_ding(uint8_t slot_id, int8_t __far *data, uint16_t size);
-static void update_microwave_ding(struct sound_slot *slot);
+static void start_ding(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void update_ding(struct sound_slot *slot);
 static void start_tentacle(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
 static void update_tentacle(struct sound_slot *slot);
 static void start_explosion(uint8_t slot_id, int8_t __far *data, uint16_t size);
@@ -582,9 +591,9 @@ static void play(uint8_t sound_id)
   //   case SOUND_TYPE_ALARM:
   //     start_alarm(slot, sample_ptr);
   //     break;
-  //   case SOUND_TYPE_MICROWAVE_DING:
-  //     start_microwave_ding(slot, sample_ptr, size);
-  //     break;
+    case SOUND_TYPE_DING:
+      start_ding(slot, sample_ptr, size, params);
+      break;
   //   case SOUND_TYPE_TENTACLE:
   //     start_tentacle(slot, sample_ptr, size, params);
   //     break;
@@ -1092,25 +1101,25 @@ static void update_alarm(struct sound_slot *slot)
   }
 }
 
-static void start_microwave_ding(uint8_t slot_id, int8_t __far *data, uint16_t size)
+static void start_ding(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
 {
   __auto_type slot = &sound_slots[slot_id];
 
-  __auto_type priv = &slot->microwave_ding;
-  priv->fade_in_step  = 16;
-  priv->fade_out_step = 2;
+  __auto_type priv = &slot->ding;
+  priv->fade_in_step  = params->ding.fade_in_step;
+  priv->fade_out_step = params->ding.fade_out_step;
 
-  slot->update = update_microwave_ding;
+  slot->update = update_ding;
   slot->stop   = stop_slot;
   
-  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x00c8), 1, PAN_CENTER);
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, params->ding.timer, 1, PAN_CENTER);
 
-  slot->type = SOUND_TYPE_MICROWAVE_DING;
+  slot->type = SOUND_TYPE_DING;
 }
 
-static void update_microwave_ding(struct sound_slot *slot)
+static void update_ding(struct sound_slot *slot)
 {
-  __auto_type priv = &slot->microwave_ding;
+  __auto_type priv = &slot->ding;
 
   uint8_t step = priv->fade_in_step;
   int8_t  vol  = priv->vol;

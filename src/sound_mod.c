@@ -49,6 +49,7 @@ enum
   SOUND_TYPE_NONE,
   SOUND_TYPE_SAMPLE,
   SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP,
+  SOUND_TYPE_FADE_OUT_LOOP,
   SOUND_TYPE_ALARM,
   SOUND_TYPE_MICROWAVE_DING,
   SOUND_TYPE_TENTACLE,
@@ -93,6 +94,11 @@ struct params_dual_sample_timed_loop {
   uint16_t frames;
 };
 
+struct params_fade_out_loop {
+  uint16_t timer;
+  uint8_t vol;
+};
+
 struct params_tentacle {
   uint8_t step;
 };
@@ -113,6 +119,7 @@ struct sound_params {
   union {
     struct params_sample sample;
     struct params_dual_sample_timed_loop dual_sample_timed_loop;
+    struct params_fade_out_loop fade_out_loop;
     struct params_tentacle tentacle;
     struct params_phone phone;
     struct params_pitchbend_loop pitchbend_loop;
@@ -139,6 +146,11 @@ struct priv_dual_sample_timed_loop {
   uint8_t ch1;
   uint8_t ch2;
   uint8_t num_frames;
+};
+
+struct priv_fade_out_loop {
+  uint8_t ch;
+  uint8_t vol;
 };
 
 struct priv_alarm {
@@ -230,16 +242,10 @@ struct priv_music {
 };
 
 struct sound_slot {
-  uint8_t id;
-  uint8_t type;
-  uint8_t finished;
-  
-  void (*update)(struct sound_slot *slot);
-  void (*stop)(struct sound_slot *slot);
-
   union {
     struct priv_sample sample;
     struct priv_dual_sample_timed_loop dual_sample_timed_loop;
+    struct priv_fade_out_loop fade_out_loop;
     struct priv_music music;
     struct priv_alarm alarm;
     struct priv_microwave_ding microwave_ding;
@@ -253,6 +259,13 @@ struct sound_slot {
     struct priv_pitchbend_loop pitchbend_loop;
     struct priv_wrench_on_pipe wrench_on_pipe;
   };
+  
+  uint8_t id;
+  uint8_t type;
+  uint8_t finished;
+  
+  void (*update)(struct sound_slot *slot);
+  void (*stop)(struct sound_slot *slot);
 } sound_slots[NUM_SOUND_SLOTS];
 
 static uint8_t channel_use[4] = {0xff, 0xff, 0xff, 0xff};
@@ -292,6 +305,7 @@ struct sound_params sounds[119] = {
   [34]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x00c8), .vol = 0x32, .loop = 0}},
   [35]  = {.type = SOUND_TYPE_WRENCH_ON_PIPE},
   [36]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012e), .vol = 0x3f, .loop = 0}},
+  [37]  = {.type = SOUND_TYPE_FADE_OUT_LOOP, .fade_out_loop = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f}},
   [39]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 0}},
   [41]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3c, .loop = 1}},
   [42]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x3f, .loop = 1}},
@@ -322,6 +336,7 @@ struct sound_params sounds[119] = {
   [106] = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x025b), .vol = 0x3f, .loop = 0}},
   [107] = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x04e2), .vol = 0x3f, .loop = 0}},
   [108] = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x044c), .vol = 0x3f, .loop = 0}},
+  [113] = {.type = SOUND_TYPE_FADE_OUT_LOOP, .fade_out_loop = {.timer = DMA_TIMER(0x0228), .vol = 0x3f}},
   [115] = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x00f8), .timer2 = DMA_TIMER(0x00f7), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x000a}},
   [116] = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x023d), .timer2 = DMA_TIMER(0x0224), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x0000}},
   [117] = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x017c), .vol = 0x3f, .loop = 0}},
@@ -362,6 +377,8 @@ static void start_sample(uint8_t slot_id, int8_t __far *data, uint16_t size, str
 static void update_sample(struct sound_slot *slot);
 static void start_dual_sample_timed_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
 static void update_dual_sample_timed_loop(struct sound_slot *slot);
+static void start_fade_out_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void update_fade_out_loop(struct sound_slot *slot);
 static void start_music(uint8_t slot_id, int8_t __far *data, struct music_params *params);
 static void update_music(struct sound_slot *slot);
 static void start_alarm(uint8_t slot_id, int8_t __far *data);
@@ -555,6 +572,9 @@ static void play(uint8_t sound_id)
       break;
     case SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP:
       start_dual_sample_timed_loop(slot, sample_ptr, size, params);
+      break;
+    case SOUND_TYPE_FADE_OUT_LOOP:
+      start_fade_out_loop(slot, sample_ptr, size, params);
       break;
     case SOUND_TYPE_PITCHBEND_LOOP:
       start_pitchbend_loop(slot, sample_ptr, size);
@@ -873,6 +893,34 @@ static void update_dual_sample_timed_loop(struct sound_slot *slot)
     }
   }
   priv->num_frames = num_frames;
+}
+
+static void start_fade_out_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+{
+  __auto_type slot = &sound_slots[slot_id];
+  __auto_type priv = &slot->fade_out_loop;
+
+  slot->update  = update_fade_out_loop;
+  slot->stop    = stop_slot;
+
+  // We take the volume times four which will have an effective decrease of the volume every four frames
+  priv->vol = params->fade_out_loop.vol << 2;
+
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, params->fade_out_loop.timer, params->fade_out_loop.vol, PAN_CENTER);
+
+  slot->type = SOUND_TYPE_FADE_OUT_LOOP;
+}
+
+static void update_fade_out_loop(struct sound_slot *slot)
+{
+  __auto_type priv = &slot->fade_out_loop;
+
+  if (!--priv->vol) {
+    slot->finished = 1;
+    return;
+  }
+  // correct the volume when applying, we want to decrease vol by one every four frames.
+  set_channel_vol_and_pan(priv->ch, priv->vol >> 2, PAN_CENTER);
 }
 
 static void start_music(uint8_t slot_id, int8_t __far *data, struct music_params *params)
@@ -1451,3 +1499,4 @@ static void update_wrench_on_pipe(struct sound_slot *slot)
 
 
 /// @} // sound_private
+

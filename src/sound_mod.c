@@ -61,6 +61,7 @@ enum
   SOUND_TYPE_METEORSWITCH,
   SOUND_TYPE_PITCHBEND_LOOP,
   SOUND_TYPE_WRENCH_ON_PIPE,
+  SOUND_TYPE_MARS_ORB,
   SOUND_TYPE_MUSIC
 };
 
@@ -237,8 +238,17 @@ struct priv_pitchbend_loop {
 };
 
 struct priv_wrench_on_pipe {
-  uint8_t       ch;
-  uint8_t       frame;
+  uint8_t ch;
+  uint8_t frame;
+  uint8_t iteration;
+};
+
+struct priv_mars_orb {
+  uint8_t       ch1;
+  uint8_t       ch2;
+  int8_t __far *data;
+  uint16_t      freq;
+  int8_t        freq_step;
   uint8_t       iteration;
 };
 
@@ -274,6 +284,7 @@ struct sound_slot {
     struct priv_meteorswitch meteorswitch;
     struct priv_pitchbend_loop pitchbend_loop;
     struct priv_wrench_on_pipe wrench_on_pipe;
+    struct priv_mars_orb mars_orb;
   };
   
   uint8_t id;
@@ -322,7 +333,7 @@ struct sound_params sounds[119] = {
   [29]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01cb), .vol = 0x3f, .loop = 0}},
   [30]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012a), .vol = 0x3f, .loop = 0}},
   [31]  = {.type = SOUND_TYPE_OLD_RECORD},
-  // [32] is Zak special sound
+  [32]  = {.type = SOUND_TYPE_MARS_ORB},
   // [33] is music
   [34]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x00c8), .vol = 0x32, .loop = 0}},
   [35]  = {.type = SOUND_TYPE_WRENCH_ON_PIPE},
@@ -431,6 +442,8 @@ static void start_pitchbend_loop(uint8_t slot_id, int8_t __far *data, uint16_t s
 static void update_pitchbend_loop(struct sound_slot *slot);
 static void start_wrench_on_pipe(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_wrench_on_pipe(struct sound_slot *slot);
+static void start_mars_orb(uint8_t slot_id, int8_t __far *data);
+static void update_mars_orb(struct sound_slot *slot);
 static void print_slots(void);
 
 /**
@@ -636,6 +649,9 @@ static void play(uint8_t sound_id)
   //     break;
     case SOUND_TYPE_WRENCH_ON_PIPE:
       start_wrench_on_pipe(slot, sample_ptr, size);
+      break;
+    case SOUND_TYPE_MARS_ORB:
+      start_mars_orb(slot, sample_ptr);
       break;
   }
 }
@@ -1531,6 +1547,69 @@ static void update_wrench_on_pipe(struct sound_slot *slot)
   }
 
   priv->frame     = frame;
+  priv->iteration = iteration;
+}
+
+static void start_mars_orb(uint8_t slot_id, int8_t __far *data)
+{
+  __auto_type slot = &sound_slots[slot_id];
+
+  __auto_type priv = &slot->mars_orb;
+
+  slot->update = update_mars_orb;
+  slot->stop   = stop_slot;
+
+  priv->data      = data;
+  priv->freq      = 0x00c8;
+  priv->freq_step = -4;
+  priv->iteration = 0;
+
+  priv->ch1 = alloc_and_start_channel(slot->id, data, 0x0010, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x00c8), 0x3f, PAN_LEFT);
+  priv->ch2 = alloc_and_start_channel(slot->id, data, 0x0010, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x00cb), 0x3f, PAN_RIGHT);
+
+  slot->type = SOUND_TYPE_MARS_ORB;
+}
+
+static void update_mars_orb(struct sound_slot *slot)
+{
+  __auto_type priv = &slot->mars_orb;
+
+  uint16_t freq      = priv->freq;
+  int8_t   freq_step = priv->freq_step;
+  uint8_t  iteration = priv->iteration;
+
+  set_ch_freq(priv->ch1, freq);
+  set_ch_freq(priv->ch2, freq + 3);
+
+  if (iteration < 6) {
+    freq += freq_step;
+    if (freq == 0x0080) {
+      freq_step = 4;
+    }
+    else if (freq == 0x00c8) {
+      freq_step = -4;
+      ++iteration;
+    }
+  }
+  else {
+    if (iteration == 6) {
+      int8_t __far *data = FAR_I8_PTR(HUGE_I8_PTR(priv->data) + 0x10);
+      start_channel(priv->ch1, data, 0x0010, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x00c8), 0x3f, PAN_LEFT);
+      start_channel(priv->ch2, data, 0x0010, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x00cb), 0x3f, PAN_RIGHT);
+      freq = 0x00c6;
+      ++iteration;
+    }
+    else {
+      freq -= 2;
+      if (freq == 0) {
+        slot->finished = 1;
+      }
+    }
+
+  }
+
+  priv->freq      = freq;
+  priv->freq_step = freq_step;
   priv->iteration = iteration;
 }
 

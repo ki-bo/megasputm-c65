@@ -62,6 +62,7 @@ enum
   SOUND_TYPE_PITCHBEND_LOOP,
   SOUND_TYPE_WRENCH_ON_PIPE,
   SOUND_TYPE_MARS_ORB,
+  SOUND_TYPE_PROJECTOR_MOTOR,
   SOUND_TYPE_MUSIC
 };
 
@@ -261,6 +262,11 @@ struct music_channel_state {
   uint16_t        ticks;
 };
 
+struct priv_projector_motor {
+  uint8_t  ch;
+  uint16_t freq;
+};
+
 struct priv_music {
   struct music_params *params;
   struct music_channel_state ch[4];
@@ -285,6 +291,7 @@ struct sound_slot {
     struct priv_pitchbend_loop pitchbend_loop;
     struct priv_wrench_on_pipe wrench_on_pipe;
     struct priv_mars_orb mars_orb;
+    struct priv_projector_motor projector_motor;
   };
   
   uint8_t id;
@@ -350,7 +357,10 @@ struct sound_params sounds[119] = {
   [46]  = {.type = SOUND_TYPE_TYPEWRITER, .typewriter = {.timer = DMA_TIMER(0x00be), .vol = 0x3f, .loop = 0, .durations = typewriter_durations_46}},
   [47]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3f, .loop = 0}},
   [48]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f8), .vol = 0x3f, .loop = 0}},
+  // [49] is music
   [50]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x023d), .timer2 = DMA_TIMER(0x0224), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x0000}},
+  [51]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3f, .loop = 0}},
+  [52]  = {.type = SOUND_TYPE_PROJECTOR_MOTOR},
   [55]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x00c8, .step = 3}},
   [57]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x0190, .step = 5}},
   [63]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0140), .vol = 0x32, .loop = 0}}, // window shades open
@@ -444,6 +454,8 @@ static void start_wrench_on_pipe(uint8_t slot_id, int8_t __far *data, uint16_t s
 static void update_wrench_on_pipe(struct sound_slot *slot);
 static void start_mars_orb(uint8_t slot_id, int8_t __far *data);
 static void update_mars_orb(struct sound_slot *slot);
+static void start_projector_motor(uint8_t slot_id, int8_t __far *data, uint16_t size);
+static void update_projector_motor(struct sound_slot *slot);
 static void print_slots(void);
 
 /**
@@ -652,6 +664,9 @@ static void play(uint8_t sound_id)
       break;
     case SOUND_TYPE_MARS_ORB:
       start_mars_orb(slot, sample_ptr);
+      break;
+    case SOUND_TYPE_PROJECTOR_MOTOR:
+      start_projector_motor(slot, sample_ptr, size);
       break;
   }
 }
@@ -1553,7 +1568,6 @@ static void update_wrench_on_pipe(struct sound_slot *slot)
 static void start_mars_orb(uint8_t slot_id, int8_t __far *data)
 {
   __auto_type slot = &sound_slots[slot_id];
-
   __auto_type priv = &slot->mars_orb;
 
   slot->update = update_mars_orb;
@@ -1611,6 +1625,45 @@ static void update_mars_orb(struct sound_slot *slot)
   priv->freq      = freq;
   priv->freq_step = freq_step;
   priv->iteration = iteration;
+}
+
+static void start_projector_motor(uint8_t slot_id, int8_t __far *data, uint16_t size)
+{
+  __auto_type slot = &sound_slots[slot_id];
+  __auto_type priv = &slot->projector_motor;
+
+  slot->update = update_projector_motor;
+  slot->stop   = stop_slot;
+
+  priv->freq = 0x0312;
+
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x0312), 0x3f, PAN_LEFT);
+
+  slot->type = SOUND_TYPE_PROJECTOR_MOTOR;
+}
+
+static void update_projector_motor(struct sound_slot *slot)
+{
+  __auto_type priv = &slot->projector_motor;
+
+  uint8_t  ch   = priv->ch;
+  uint16_t freq = priv->freq;
+
+  uint8_t vol = (freq - 0xc8) >> 3;
+  if (vol > 0x3f) {
+    vol = 0x3f;
+  }
+  
+  set_channel_vol_and_pan(ch, vol, PAN_LEFT);
+  set_ch_freq(ch, freq);
+
+  --freq;
+  if (freq == 0x0106) {
+    slot->finished = 1;
+    return;
+  }
+
+  priv->freq = freq;
 }
 
 // static void print_slots(void)

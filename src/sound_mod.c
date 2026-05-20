@@ -114,6 +114,13 @@ struct params_phone {
   uint8_t  vol;
 };
 
+struct params_typewriter {
+  uint16_t timer;
+  uint8_t vol;
+  uint8_t loop;
+  const uint8_t *durations;
+};
+
 struct params_pitchbend_loop {
   uint16_t freq_high;
   uint16_t freq_low;
@@ -129,6 +136,7 @@ struct sound_params {
     struct params_ding ding;
     struct params_tentacle tentacle;
     struct params_phone phone;
+    struct params_typewriter typewriter;
     struct params_pitchbend_loop pitchbend_loop;
   };
 };
@@ -207,6 +215,7 @@ struct priv_phone {
 struct priv_typewriter {
   uint8_t ch;
   uint8_t frames;
+  uint8_t loop;
   uint8_t iteration;
 };
 
@@ -271,12 +280,17 @@ struct sound_slot {
   uint8_t type;
   uint8_t finished;
   
+  struct sound_params *params;
+
   void (*update)(struct sound_slot *slot);
   void (*stop)(struct sound_slot *slot);
 } sound_slots[NUM_SOUND_SLOTS];
 
 static uint8_t channel_use[4] = {0xff, 0xff, 0xff, 0xff};
 static uint8_t sound_triggers[NUM_SOUND_SLOTS];
+static const uint8_t typewriter_durations_46[] = {0x0f, 0x0b, 0x04, 0x0f, 0x1e, 0x0f, 0x66, 0x00};
+static const uint8_t typewriter_durations_66[] = {0x20, 0x41, 0x04, 0x21, 0x08, 0x10, 0x13, 0x07, 0x00};
+static const uint8_t typewriter_durations_79[] = {0x14, 0x11, 0x00};
 struct sound_params sounds[119] = {
   [2]   = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0078), .vol = 0x28, .loop = 0}}, // cat clock
   [3]   = {.type = SOUND_TYPE_DING, .ding = {.timer = DMA_TIMER(0x012c), .fade_in_step = 8, .fade_out_step = 4}},
@@ -316,10 +330,13 @@ struct sound_params sounds[119] = {
   [37]  = {.type = SOUND_TYPE_FADE_OUT_LOOP, .fade_out_loop = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f}},
   [38]  = {.type = SOUND_TYPE_DING, .ding = {.timer = DMA_TIMER(0x012c), .fade_in_step = 8, .fade_out_step = 4}}, // this is the same sound as #3, just on the other disk to prevent disk swap
   [39]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 0}},
+  [40]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x0080), .timer2 = DMA_TIMER(0x0090), .vol1 = 0x3f, .vol2 = 0x3b, .frames = 0x0000}},
   [41]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3c, .loop = 1}},
   [42]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x012c), .vol = 0x3f, .loop = 1}},
   [43]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x016e), .vol = 0x3f, .loop = 0}},
   [44]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x007c), .timer2 = DMA_TIMER(0x007b), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x000a}},
+  [45]  = {.type = SOUND_TYPE_ALARM},
+  [46]  = {.type = SOUND_TYPE_TYPEWRITER, .typewriter = {.timer = DMA_TIMER(0x00be), .vol = 0x3f, .loop = 0, .durations = typewriter_durations_46}},
   [47]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3f, .loop = 0}},
   [48]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01f8), .vol = 0x3f, .loop = 0}},
   [50]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x023d), .timer2 = DMA_TIMER(0x0224), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x0000}},
@@ -327,10 +344,12 @@ struct sound_params sounds[119] = {
   [57]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x0190, .step = 5}},
   [63]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0140), .vol = 0x32, .loop = 0}}, // window shades open
   [64]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0190), .vol = 0x32, .loop = 0}}, // window shades close
+  [66]  = {.type = SOUND_TYPE_TYPEWRITER, .typewriter = {.timer = DMA_TIMER(0x023c), .vol = 0x3f, .loop = 1, .durations = typewriter_durations_66}},
   [67]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x023d), .vol = 0x3f, .loop = 0}},
   [68]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01fc), .vol = 0x1e, .loop = 1}},
   [69]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0078), .vol = 0x3f, .loop = 0}},
   [78]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x02bc), .vol = 0x3f, .loop = 0}},
+  [79]  = {.type = SOUND_TYPE_TYPEWRITER, .typewriter = {.timer = DMA_TIMER(0x023c), .vol = 0x3c, .loop = 0, .durations = typewriter_durations_79}},
   [81]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0478), .vol = 0x3f, .loop = 0}},
   [88]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x06a4), .vol = 0x3f, .loop = 1}},
   [89]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x02a8), .vol = 0x3f, .loop = 0}},
@@ -382,25 +401,25 @@ static void start_channel(uint8_t ch, int8_t __far *data, uint16_t size, uint16_
 static void restart_channel(uint8_t ch);
 static void stop_channel(uint8_t ch);
 static void set_channel_vol_and_pan(uint8_t ch, uint8_t vol, uint8_t pan_left);
-static void start_sample(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void start_sample(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_sample(struct sound_slot *slot);
-static void start_dual_sample_timed_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void start_dual_sample_timed_loop(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_dual_sample_timed_loop(struct sound_slot *slot);
-static void start_fade_out_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void start_fade_out_loop(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_fade_out_loop(struct sound_slot *slot);
 static void start_music(uint8_t slot_id, int8_t __far *data, struct music_params *params);
 static void update_music(struct sound_slot *slot);
 static void start_alarm(uint8_t slot_id, int8_t __far *data);
 static void update_alarm(struct sound_slot *slot);
-static void start_ding(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void start_ding(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_ding(struct sound_slot *slot);
-static void start_tentacle(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void start_tentacle(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_tentacle(struct sound_slot *slot);
 static void start_explosion(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_explosion(struct sound_slot *slot);
 static void start_old_record(uint8_t slot_id, int8_t __far *data);
 static void update_old_record(struct sound_slot *slot);
-static void start_phone(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params);
+static void start_phone(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_phone(struct sound_slot *slot);
 static void start_typewriter(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_typewriter(struct sound_slot *slot);
@@ -561,6 +580,7 @@ static void play(uint8_t sound_id)
 
   sound_slots[slot].id       = sound_id;
   sound_slots[slot].finished = 0;
+  sound_slots[slot].params   = &sounds[sound_id];
 
   // stop all already running instances of this sound
   // do this before we allocate the resource as stopping will dectivate/deallocate it
@@ -573,17 +593,16 @@ static void play(uint8_t sound_id)
   uint16_t size          = BYTE_SWAP16(data->sample_size);
   uint16_t sample_offset = BYTE_SWAP16(data->code_size) + sizeof(struct sound_header);
   __auto_type sample_ptr = (int8_t __far *)(data) + sample_offset;
-  __auto_type params     = &sounds[sound_id];
 
-  switch (params->type) {
+  switch (sound_slots[slot].params->type) {
     case SOUND_TYPE_SAMPLE:
-      start_sample(slot, sample_ptr, size, params);
+      start_sample(slot, sample_ptr, size);
       break;
     case SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP:
-      start_dual_sample_timed_loop(slot, sample_ptr, size, params);
+      start_dual_sample_timed_loop(slot, sample_ptr, size);
       break;
     case SOUND_TYPE_FADE_OUT_LOOP:
-      start_fade_out_loop(slot, sample_ptr, size, params);
+      start_fade_out_loop(slot, sample_ptr, size);
       break;
     case SOUND_TYPE_PITCHBEND_LOOP:
       start_pitchbend_loop(slot, sample_ptr, size);
@@ -592,10 +611,10 @@ static void play(uint8_t sound_id)
   //     start_alarm(slot, sample_ptr);
   //     break;
     case SOUND_TYPE_DING:
-      start_ding(slot, sample_ptr, size, params);
+      start_ding(slot, sample_ptr, size);
       break;
   //   case SOUND_TYPE_TENTACLE:
-  //     start_tentacle(slot, sample_ptr, size, params);
+  //     start_tentacle(slot, sample_ptr, size);
   //     break;
   //   case SOUND_TYPE_EXPLOSION:
   //     start_explosion(slot, sample_ptr, size);
@@ -604,11 +623,11 @@ static void play(uint8_t sound_id)
       start_old_record(slot, sample_ptr);
       break;
   //   case SOUND_TYPE_PHONE:
-  //     start_phone(slot, sample_ptr, size, params);
+  //     start_phone(slot, sample_ptr, size);
   //     break;
-  //   case SOUND_TYPE_TYPEWRITER:
-  //     start_typewriter(slot, sample_ptr, size);
-  //     break;
+    case SOUND_TYPE_TYPEWRITER:
+      start_typewriter(slot, sample_ptr, size);
+      break;
   //   case SOUND_TYPE_LABATMO:
   //     start_labatmo(slot, sample_ptr, size);
   //     break;
@@ -847,19 +866,20 @@ static void set_channel_vol_and_pan(uint8_t ch, uint8_t vol, uint8_t pan)
   }
 }
 
-static void start_sample(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+static void start_sample(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
   __auto_type priv = &slot->sample;
+  __auto_type p    = &slot->params->sample;
 
-  slot->update  = update_sample;
-  slot->stop    = stop_slot;
+  slot->update = update_sample;
+  slot->stop   = stop_slot;
 
-  uint8_t flags = params->sample.loop ? ADMA_CHLOOP_MASK : 0;
+  uint8_t flags = p->loop ? ADMA_CHLOOP_MASK : 0;
 
   //debug_out("start sample %d, %d, %d\n", slot_id, size, params->sample.timer);
-  priv->ch = alloc_and_start_channel(slot->id, data, size, params->sample.loop_offset, flags, params->sample.timer, params->sample.vol, PAN_CENTER);
-  //debug_out("playing ch %d", priv->ch);
+  priv->ch = alloc_and_start_channel(slot->id, data, size, p->loop_offset, flags, p->timer, p->vol, PAN_CENTER);
+  //debug_out("playing ch %d", priv->ch)
   slot->type = SOUND_TYPE_SAMPLE;
 }
 
@@ -871,16 +891,16 @@ static void update_sample(struct sound_slot *slot)
   }
 }
 
-static void start_dual_sample_timed_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+static void start_dual_sample_timed_loop(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
   __auto_type priv = &slot->dual_sample_timed_loop;
+  __auto_type p    = &slot->params->dual_sample_timed_loop;
 
-  slot->update     = update_dual_sample_timed_loop;
-  slot->stop       = stop_slot;
+  slot->update = update_dual_sample_timed_loop;
+  slot->stop   = stop_slot;
 
-  __auto_type p    = &params->dual_sample_timed_loop;
-  priv->num_frames = params->dual_sample_timed_loop.frames;
+  priv->num_frames = p->frames;
   priv->ch1        = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, p->timer1, p->vol1, PAN_LEFT);
   priv->ch2        = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, p->timer2, p->vol2, PAN_RIGHT);
 
@@ -904,18 +924,19 @@ static void update_dual_sample_timed_loop(struct sound_slot *slot)
   priv->num_frames = num_frames;
 }
 
-static void start_fade_out_loop(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+static void start_fade_out_loop(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
   __auto_type priv = &slot->fade_out_loop;
+  __auto_type p    = &slot->params->fade_out_loop;
 
   slot->update  = update_fade_out_loop;
   slot->stop    = stop_slot;
 
   // We take the volume times four which will have an effective decrease of the volume every four frames
-  priv->vol = params->fade_out_loop.vol << 2;
+  priv->vol = p->vol << 2;
 
-  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, params->fade_out_loop.timer, params->fade_out_loop.vol, PAN_CENTER);
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, p->timer, p->vol, PAN_CENTER);
 
   slot->type = SOUND_TYPE_FADE_OUT_LOOP;
 }
@@ -1101,18 +1122,19 @@ static void update_alarm(struct sound_slot *slot)
   }
 }
 
-static void start_ding(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+static void start_ding(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
-
   __auto_type priv = &slot->ding;
-  priv->fade_in_step  = params->ding.fade_in_step;
-  priv->fade_out_step = params->ding.fade_out_step;
+  __auto_type p    = &slot->params->ding;
+
+  priv->fade_in_step  = p->fade_in_step;
+  priv->fade_out_step = p->fade_out_step;
 
   slot->update = update_ding;
   slot->stop   = stop_slot;
   
-  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, params->ding.timer, 1, PAN_CENTER);
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, p->timer, 1, PAN_CENTER);
 
   slot->type = SOUND_TYPE_DING;
 }
@@ -1144,13 +1166,14 @@ static void update_ding(struct sound_slot *slot)
   priv->vol = vol;
 }
 
-static void start_tentacle(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+static void start_tentacle(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
-
   __auto_type priv = &slot->tentacle;
+  __auto_type p    = &slot->params->tentacle;
+  
   priv->freq = 0x007c;
-  priv->step = params->tentacle.step;
+  priv->step = p->step;
 
   slot->update = update_tentacle;
   slot->stop   = stop_slot;
@@ -1183,8 +1206,8 @@ static void update_tentacle(struct sound_slot *slot)
 static void start_explosion(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
-
   __auto_type priv = &slot->explosion;
+
   priv->freq = 0x0190;
   priv->vol  = 0x3f;
 
@@ -1223,7 +1246,6 @@ static void update_explosion(struct sound_slot *slot)
 static void start_old_record(uint8_t slot_id, int8_t __far *data)
 {
   __auto_type slot = &sound_slots[slot_id];
-
   __auto_type priv = &slot->old_record;
 
   slot->update = update_old_record;
@@ -1274,18 +1296,20 @@ static void update_old_record(struct sound_slot *slot)
   priv->frame = frame;
 }
 
-static void start_phone(uint8_t slot_id, int8_t __far *data, uint16_t size, struct sound_params *params)
+static void start_phone(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
   __auto_type priv = &slot->phone;
+  __auto_type p    = &slot->params->phone;
+
   priv->loop   = 0;
   priv->frames = 0;
 
   slot->update = update_phone;
   slot->stop   = stop_slot;
   
-  uint16_t freq = params->phone.freq;
-  uint8_t  vol  = params->phone.vol;
+  uint16_t freq = p->freq;
+  uint8_t  vol  = p->vol;
   priv->ch1 = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, freq_to_timer(freq),     vol, PAN_LEFT);
   priv->ch2 = alloc_and_start_channel(slot->id, data, size, 0, ADMA_CHLOOP_MASK, freq_to_timer(freq - 1), vol, PAN_RIGHT);
 
@@ -1324,14 +1348,16 @@ static void start_typewriter(uint8_t slot_id, int8_t __far *data, uint16_t size)
 {
   __auto_type slot = &sound_slots[slot_id];
   __auto_type priv = &slot->typewriter;
+  __auto_type p    = &slot->params->typewriter;
 
-  priv->frames    = 0x20;
+  priv->frames    = p->durations[0];
+  priv->loop      = p->loop;
   priv->iteration = 0;
 
   slot->update = update_typewriter;
   slot->stop   = stop_slot;
   
-  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, 0, DMA_TIMER(0x023c), 0x3f, PAN_CENTER);
+  priv->ch = alloc_and_start_channel(slot->id, data, size, 0, 0, p->timer, p->vol, PAN_CENTER);
 
   slot->type = SOUND_TYPE_TYPEWRITER;
 }
@@ -1339,18 +1365,27 @@ static void start_typewriter(uint8_t slot_id, int8_t __far *data, uint16_t size)
 static void update_typewriter(struct sound_slot *slot)
 {
   __auto_type priv = &slot->typewriter;
+  __auto_type p    = &slot->params->typewriter;
 
-  static const uint8_t dur[] = {0x20, 0x41, 0x04, 0x21, 0x08, 0x10, 0x13, 0x07};
-  uint8_t frames    = priv->frames;
-  uint8_t iteration = priv->iteration;
+  const uint8_t *dur = p->durations;
+  uint8_t frames     = priv->frames;
+  uint8_t iteration  = priv->iteration;
 
   --frames;
   if (!frames) {
-    if (iteration == sizeof(dur)) {
-      iteration = 0;
+    ++iteration;
+    frames = dur[iteration];
+    if (!frames) {
+      if (priv->loop) {
+        iteration = 0;
+        frames = dur[0];
+      }
+      else {
+        slot->finished = 1;
+        return;
+      }
     }
     restart_channel(priv->ch);
-    frames = dur[iteration++];
   }
 
   priv->frames    = frames;

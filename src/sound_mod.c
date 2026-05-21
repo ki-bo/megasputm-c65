@@ -63,6 +63,7 @@ enum
   SOUND_TYPE_WRENCH_ON_PIPE,
   SOUND_TYPE_MARS_ORB,
   SOUND_TYPE_PROJECTOR_MOTOR,
+  SOUND_TYPE_DEPRESSURIZE_HOSTEL,
   SOUND_TYPE_MUSIC
 };
 
@@ -253,6 +254,13 @@ struct priv_mars_orb {
   uint8_t       iteration;
 };
 
+struct priv_depressurize_hostel {
+  int8_t __far *data;
+  uint8_t       ch;
+  uint8_t       vol;
+  uint8_t       num_iterations;
+};
+
 struct music_channel_state {
   int8_t   __far *dataptr_i;
   int8_t   __far *dataptr;
@@ -292,6 +300,7 @@ struct sound_slot {
     struct priv_wrench_on_pipe wrench_on_pipe;
     struct priv_mars_orb mars_orb;
     struct priv_projector_motor projector_motor;
+    struct priv_depressurize_hostel depressurize_hostel;
   };
   
   uint8_t id;
@@ -361,7 +370,10 @@ struct sound_params sounds[119] = {
   [50]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x023d), .timer2 = DMA_TIMER(0x0224), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x0000}},
   [51]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0168), .vol = 0x3f, .loop = 0}},
   [52]  = {.type = SOUND_TYPE_PROJECTOR_MOTOR},
+  [53]  = {.type = SOUND_TYPE_DUAL_SAMPLE_TIMED_LOOP, .dual_sample_timed_loop = {.timer1 = DMA_TIMER(0x0080), .timer2 = DMA_TIMER(0x0090), .vol1 = 0x3f, .vol2 = 0x3f, .frames = 0x0168}},
+  [54]  = {.type = SOUND_TYPE_DEPRESSURIZE_HOSTEL},
   [55]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x00c8, .step = 3}},
+  [56]  = {.type = SOUND_TYPE_METEORSWITCH}, // meteor room switch
   [57]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .pitchbend_loop = {.freq_high = 0x03e8, .freq_low = 0x0190, .step = 5}},
   [63]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0140), .vol = 0x32, .loop = 0}}, // window shades open
   [64]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0190), .vol = 0x32, .loop = 0}}, // window shades close
@@ -456,6 +468,8 @@ static void start_mars_orb(uint8_t slot_id, int8_t __far *data);
 static void update_mars_orb(struct sound_slot *slot);
 static void start_projector_motor(uint8_t slot_id, int8_t __far *data, uint16_t size);
 static void update_projector_motor(struct sound_slot *slot);
+static void start_depressurize_hostel(uint8_t slot_id, int8_t __far *data);
+static void update_depressurize_hostel(struct sound_slot *slot);
 static void print_slots(void);
 
 /**
@@ -656,9 +670,9 @@ static void play(uint8_t sound_id)
   //   case SOUND_TYPE_LABATMO:
   //     start_labatmo(slot, sample_ptr, size);
   //     break;
-  //   case SOUND_TYPE_METEORSWITCH:
-  //     start_meteorswitch(slot, sample_ptr, size);
-  //     break;
+    case SOUND_TYPE_METEORSWITCH:
+      start_meteorswitch(slot, sample_ptr, size);
+      break;
     case SOUND_TYPE_WRENCH_ON_PIPE:
       start_wrench_on_pipe(slot, sample_ptr, size);
       break;
@@ -667,6 +681,9 @@ static void play(uint8_t sound_id)
       break;
     case SOUND_TYPE_PROJECTOR_MOTOR:
       start_projector_motor(slot, sample_ptr, size);
+      break;
+    case SOUND_TYPE_DEPRESSURIZE_HOSTEL:
+      start_depressurize_hostel(slot, sample_ptr);
       break;
   }
 }
@@ -1664,6 +1681,50 @@ static void update_projector_motor(struct sound_slot *slot)
   }
 
   priv->freq = freq;
+}
+
+static void start_depressurize_hostel(uint8_t slot_id, int8_t __far *data)
+{
+  __auto_type slot = &sound_slots[slot_id];
+  __auto_type priv = &slot->depressurize_hostel;
+
+  slot->update = update_depressurize_hostel;
+  slot->stop   = stop_slot;
+
+  priv->data = data;
+  priv->vol = 0x3f << 2;
+  priv->num_iterations = 0x1a25UL * 0x01f4UL * 60 / 3579545;
+
+  priv->ch = alloc_and_start_channel(slot->id, data, 0x1a1b, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x01f4), 0x3f, PAN_CENTER);
+
+  slot->type = SOUND_TYPE_DEPRESSURIZE_HOSTEL;
+}
+
+static void update_depressurize_hostel(struct sound_slot *slot)
+{
+  __auto_type priv = &slot->depressurize_hostel;
+
+  uint8_t ch             = priv->ch;
+  uint8_t vol            = priv->vol;
+  uint8_t num_iterations = priv->num_iterations;
+
+  if (!num_iterations) {
+    --vol;
+    set_channel_vol_and_pan(ch, vol >> 2, PAN_CENTER);
+    if (!vol) {
+      slot->finished = 1;
+    }
+  }
+  else {
+    --num_iterations;
+    if (!num_iterations) {
+      __auto_type data = FAR_I8_PTR(HUGE_I8_PTR(priv->data) + 0x1d40);
+      start_channel(ch, data, 0x0b80, 0, ADMA_CHLOOP_MASK, DMA_TIMER(0x01f4), vol >> 2, PAN_CENTER);
+    }
+  }
+
+  priv->vol            = vol;
+  priv->num_iterations = num_iterations;
 }
 
 // static void print_slots(void)

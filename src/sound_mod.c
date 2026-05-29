@@ -63,6 +63,7 @@ enum
   SOUND_TYPE_MARS_ORB,
   SOUND_TYPE_PROJECTOR_MOTOR,
   SOUND_TYPE_DEPRESSURIZE_HOSTEL,
+  SOUND_TYPE_YELLOW_CRYSTAL,
   SOUND_TYPE_MUSIC
 };
 
@@ -127,6 +128,11 @@ struct params_pitchbend_loop {
   uint16_t step;
 };
 
+struct params_yellow_crystal {
+  uint16_t freq_start;
+  int8_t   freq_step;
+};
+
 struct sound_params {
   uint8_t type;
   struct params_sample sample;
@@ -137,6 +143,7 @@ struct sound_params {
     struct params_phone phone;
     struct params_typewriter typewriter;
     struct params_pitchbend_loop pitchbend_loop;
+    struct params_yellow_crystal yellow_crystal;
   };
 };
 
@@ -256,6 +263,13 @@ struct priv_projector_motor {
   uint16_t freq;
 };
 
+struct priv_yellow_crystal {
+  uint8_t  ch1;
+  uint8_t  ch2;
+  uint16_t freq;
+  uint8_t  iteration;
+};
+
 struct music_channel_state {
   int8_t   __far  *dataptr_i;
   int8_t   __far  *dataptr;
@@ -289,6 +303,7 @@ struct sound_slot {
     struct priv_mars_orb mars_orb;
     struct priv_projector_motor projector_motor;
     struct priv_depressurize_hostel depressurize_hostel;
+    struct priv_yellow_crystal yellow_crystal;
   };
   
   uint8_t id;
@@ -367,8 +382,11 @@ struct sound_params sounds[119] = {
   [58]  = {.type = SOUND_TYPE_EXPLOSION, .sample = {.timer = DMA_TIMER(0x0190), .vol = 0x3f, .loop = 1}},
   [59]  = {.type = SOUND_TYPE_TENTACLE, .sample = {.timer = DMA_TIMER(0x007c), .vol = 0x3f, .loop = 1}, .tentacle = {.step = 1}}, // record with tentacle mating call
   [60]  = {.type = SOUND_TYPE_TENTACLE, .sample = {.timer = DMA_TIMER(0x007c), .vol = 0x3f, .loop = 1}, .tentacle = {.step = 7}},
+  [61]  = {.type = SOUND_TYPE_YELLOW_CRYSTAL, .sample = {.timer = DMA_TIMER(0x01f4), .vol = 0x3f, .loop = 1}, .yellow_crystal = {.freq_start = 0x01f4, .freq_step = 4}},
+  [62]  = {.type = SOUND_TYPE_YELLOW_CRYSTAL, .sample = {.timer = DMA_TIMER(0x0080), .vol = 0x3f, .loop = 1}, .yellow_crystal = {.freq_start = 0x0080, .freq_step = -4}},
   [63]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0140), .vol = 0x32, .loop = 0}}, // window shades open
   [64]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x0190), .vol = 0x32, .loop = 0}}, // window shades close
+  [65]  = {.type = SOUND_TYPE_PITCHBEND_LOOP, .sample = {.timer = DMA_TIMER(0x03e8), .vol = 0x3f, .loop = 1}, .pitchbend_loop = {.freq_end = 0x00c8, .step = 3}},
   [66]  = {.type = SOUND_TYPE_TYPEWRITER, .sample = {.timer = DMA_TIMER(0x023c), .vol = 0x3f}, .typewriter = {.loop = 1, .durations = typewriter_durations_66}},
   [67]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x023d), .vol = 0x3f, .loop = 0}},
   [68]  = {.type = SOUND_TYPE_SAMPLE, .sample = {.timer = DMA_TIMER(0x01fc), .vol = 0x1e, .loop = 1}},
@@ -472,6 +490,8 @@ static void start_projector_motor(void);
 static void update_projector_motor(void);
 static void start_depressurize_hostel(void);
 static void update_depressurize_hostel(void);
+static void start_yellow_crystal(void);
+static void update_yellow_crystal(void);
 static void print_slots(void);
 
 /**
@@ -699,6 +719,9 @@ static void play(uint8_t sound_id)
       break;
     case SOUND_TYPE_DEPRESSURIZE_HOSTEL:
       start_depressurize_hostel();
+      break;
+    case SOUND_TYPE_YELLOW_CRYSTAL:
+      start_yellow_crystal();
       break;
   }
 
@@ -1694,6 +1717,58 @@ static void update_depressurize_hostel(void)
 
   priv->vol            = vol;
   priv->num_iterations = num_iterations;
+}
+
+static void start_yellow_crystal(void)
+{
+  __auto_type priv = &start_slot->yellow_crystal;
+
+  start_slot->update = update_yellow_crystal;
+
+  priv->freq      = start_params->yellow_crystal.freq_start;
+  priv->iteration = 1;
+
+  start_cfg.pan = PAN_LEFT;
+  priv->ch1 = alloc_and_start_channel(&start_cfg);
+
+  start_cfg.vol = 0;
+  start_cfg.pan = PAN_RIGHT;
+  priv->ch2 = alloc_and_start_channel(&start_cfg);
+}
+
+static void update_yellow_crystal(void)
+{
+  __auto_type priv = &update_slot->yellow_crystal;
+
+  uint8_t  ch1       = priv->ch1;
+  uint8_t  ch2       = priv->ch2;
+  uint16_t freq      = priv->freq;
+  uint8_t  iteration = priv->iteration;
+  int8_t   freq_step = update_params->yellow_crystal.freq_step;
+
+  uint16_t new_freq = iteration == 0 ? freq : freq + 16;
+  uint16_t new_vol  = (freq_step < 0) ? new_freq - 0x0076 : 0x0200 - new_freq;
+  uint8_t vol = (new_vol > 0x3f) ? 0x3f : new_vol;
+
+  if (!iteration) {
+    set_ch_freq(ch1, freq);
+    set_channel_vol_and_pan(ch1, vol, PAN_LEFT);
+  }
+  else if(iteration == 1) {
+   set_ch_freq(ch2, new_freq);
+   set_channel_vol_and_pan(ch2, vol, PAN_RIGHT);
+  }
+
+  iteration = (iteration + 1) & 3;
+  if (!iteration) {
+    freq += freq_step;
+    if (freq == 0x0080 || freq == 0x1f4) {
+      update_slot->finished = 1;
+    }
+  }
+
+  priv->freq      = freq;
+  priv->iteration = iteration;
 }
 
 // static void print_slots(void)

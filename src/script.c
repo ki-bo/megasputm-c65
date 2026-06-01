@@ -196,6 +196,9 @@ static uint8_t backup_break_script;
   */
 void script_init(void)
 {
+  // script module lives in bank0 at CS window, make it visible by unmapping CS
+  UNMAP_CS
+
   for (uint8_t i = 0; i < 128; i++) {
     opcode_jump_table[i] = &unimplemented_opcode;
   }

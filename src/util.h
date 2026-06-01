@@ -59,6 +59,8 @@
 #define FAR_I8_PTR(X) ((int8_t __far *)(X))
 #define FAR_U16_PTR(X) ((uint16_t __far *)(X))
 #define FAR_I16_PTR(X) ((int16_t __far *)(X))
+#define FAR_U32_PTR(X) ((uint32_t __far *)(X))
+#define FAR_I32_PTR(X) ((int32_t __far *)(X))
 
 #define FAR_VU8_PTR(X) ((volatile uint8_t __far *)(X))
 #define FAR_VI8_PTR(X) ((volatile int8_t __far *)(X))

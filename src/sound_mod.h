@@ -23,6 +23,22 @@
 
 #include <stdint.h>
 
+enum {
+  SOUND_FLAGS_INIT = 0x10,
+  SOUND_FLAGS_DEFERRABLE = 0x20,
+  SOUND_FLAGS_FINISHED = 0x80
+};
+
+struct sound_slot {
+  uint8_t       id;
+  uint8_t       type;
+  uint8_t       flags;
+  uint8_t       priority;
+  uint8_t       res_slot;
+  uint8_t      *priv_data;
+  int8_t __far *sample_data;
+};
+
 // code_init functions
 void sound_init(void);
 
@@ -39,3 +55,8 @@ void sound_reset(void);
 uint8_t sound_is_music_id(uint8_t sound_id);
 void sound_stop_finished_slots(void);
 void sound_process(void);
+void sound_enable_channel(uint8_t ch, uint8_t flags);
+void sound_stop_channel(uint8_t ch);
+uint16_t sound_freq_to_timer(uint16_t freq);
+void sound_set_channel_vol(uint8_t ch, uint8_t vol);
+

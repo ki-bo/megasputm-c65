@@ -24,6 +24,7 @@
 #include "map.h"
 #include "sound_mod.h"
 #include "sound_sid.h"
+#include "util.h"
 #include "vm.h"
 
 #pragma clang section text="code_init" rodata="cdata_init" data="data_init" bss="zdata"
@@ -110,6 +111,8 @@ void irq_main_handler(void)
     return;
   }
 
+  util_flags |= UTIL_FLAGS_IS_IRQ;
+
   ++raster_irq_counter;
 
   input_update();
@@ -166,6 +169,9 @@ void irq_main_handler(void)
       sound_process();
     }
   }
+
+  restore_math_registers();
+  util_flags &= ~UTIL_FLAGS_IS_IRQ;
 
   VICIV.irr = VICIV.irr; // ack interrupt
 

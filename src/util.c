@@ -31,8 +31,12 @@ char msg[80];
 extern inline int16_t i16_div_by_8(int16_t x);
 extern inline int16_t i16_div_by_256(int16_t x);
 extern inline uint8_t abs8(int8_t x);
-extern inline uint16_t hw_mul16(uint16_t a, uint16_t b);
-extern inline uint32_t hw_32mul16(uint16_t a, uint16_t b);
+
+uint8_t __attribute__((zpage)) util_flags;
+uint32_t save_multina;
+uint32_t save_multinb;
+
+static void save_math_registers(void);
 
 void fatal_error_int(uint8_t error)
 {
@@ -171,3 +175,78 @@ void __far *memset32(void __far *s, uint32_t c, size_t n)
   dma_trigger_global();
   return s;
 }
+
+/**
+ * @brief Hardware-accelerated 16x16 -> 16-bit unsigned multiply (low word)
+ */
+uint16_t hw_mul16(uint16_t a, uint16_t b)
+{
+  if (util_flags & UTIL_FLAGS_IS_IRQ) {
+    save_math_registers();
+  }
+
+  MATH.multina16 = a;
+  MATH.multinb16 = b;
+  return MATH.multout16;
+}
+
+/**
+ * @brief Hardware-accelerated 16x16 -> 32-bit unsigned multiply
+ */
+uint32_t hw_32mul16(uint16_t a, uint16_t b)
+{
+  if (util_flags & UTIL_FLAGS_IS_IRQ) {
+    save_math_registers();
+  }
+
+  MATH.multina32 = (uint32_t)a;
+  MATH.multinb32 = (uint32_t)b;
+  return MATH.multout32;
+}
+
+/**
+ * @brief Hardware-accelerated 32x32 -> 16-bit unsigned division
+ */
+uint32_t hw_16div32(uint32_t a, uint32_t b)
+{
+  if (util_flags & UTIL_FLAGS_IS_IRQ) {
+    save_math_registers();
+  }
+  else {
+    util_flags |= UTIL_FLAGS_DIV_IN_PROGRESS;
+  }
+
+  MATH.multina32 = (uint32_t)a;
+  MATH.multinb32 = (uint32_t)b;
+  while (MATHBUSY & 0x80) continue;
+  uint16_t result = MATH.divout_whole16;
+
+  if (!(util_flags & UTIL_FLAGS_IS_IRQ)) {
+    util_flags &= ~UTIL_FLAGS_DIV_IN_PROGRESS;
+  }
+
+  return result;
+}
+
+static void save_math_registers(void)
+{
+  if (!(util_flags & UTIL_FLAGS_MATH_REGISTERS_SAVED)) {
+    save_multina = *(uint32_t *)0xd770; //MATH.multina32;
+    save_multinb = *(uint32_t *)0xd774; //MATH.multinb32;
+    util_flags |= UTIL_FLAGS_MATH_REGISTERS_SAVED;
+  }
+}
+
+void restore_math_registers(void)
+{
+  if (util_flags & UTIL_FLAGS_MATH_REGISTERS_SAVED) {
+    MATH.multina32 = save_multina;
+    MATH.multinb32 = save_multinb;
+    util_flags &= ~UTIL_FLAGS_MATH_REGISTERS_SAVED;
+
+    if (util_flags & UTIL_FLAGS_DIV_IN_PROGRESS) {
+      while (MATHBUSY & 0x80) continue;
+    }
+  }
+}
+

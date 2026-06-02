@@ -529,10 +529,7 @@ static uint16_t read_be16(void __far *ptr)
 uint16_t sound_freq_to_timer(uint16_t freq)
 {
   static const uint32_t base = (uint32_t)(3579545ULL * 16777215ULL / 40500000ULL);
-  *(volatile uint32_t *)0xd770 = base;
-  *(volatile uint32_t *)0xd774 = freq;
-  while (PEEK(0xd70f) & 0x80) continue;
-  return *(volatile uint16_t *)0xd76c;
+  return hw_16div32(base, freq);
 }
 
 static void set_ch_freq(uint8_t ch, uint16_t freq)

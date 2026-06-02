@@ -156,6 +156,19 @@ void __far *memset32(void __far *s, uint32_t c, size_t n);
           _result;                         \
         })
 
+enum {
+  UTIL_FLAGS_DIV_IN_PROGRESS      = 0x01,
+  UTIL_FLAGS_MATH_REGISTERS_SAVED = 0x02,
+  UTIL_FLAGS_IS_IRQ               = 0x80
+};
+
+extern uint8_t __attribute__((zpage)) util_flags;
+
+uint16_t hw_mul16(uint16_t a, uint16_t b);
+uint32_t hw_32mul16(uint16_t a, uint16_t b);
+uint32_t hw_16div32(uint32_t a, uint32_t b);
+void restore_math_registers(void);
+
 /**
  * @brief Optimized signed division by 8 for int16_t numbers (arithmetic shift incl. rounding toward zero)
  */
@@ -176,25 +189,5 @@ inline int16_t i16_div_by_256(int16_t x)
     x += 255;
   }
   return x >> 8;
-}
-
-/**
- * @brief Hardware-accelerated 16x16 -> 16-bit unsigned multiply (low word)
- */
-inline uint16_t hw_mul16(uint16_t a, uint16_t b)
-{
-  MATH.multina16 = a;
-  MATH.multinb16 = b;
-  return MATH.multout16;
-}
-
-/**
- * @brief Hardware-accelerated 16x16 -> 32-bit unsigned multiply
- */
-inline uint32_t hw_32mul16(uint16_t a, uint16_t b)
-{
-  MATH.multina32 = (uint32_t)a;
-  MATH.multinb32 = (uint32_t)b;
-  return MATH.multout32;
 }
 

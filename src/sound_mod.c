@@ -101,14 +101,14 @@ static uint8_t sound_triggers[NUM_SOUND_TRIGGERS];
 static uint8_t active_sound_triggers;
 static uint8_t music_playing;
 struct music_params music[NUM_MUSIC] = {
-  {.music_id = 33, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 49, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 85, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 87, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 95, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 96, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 112, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 114, .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0}
+  {.music_id = 33,  .instoff = 0x0678, .voloff = 0x06b8, .chan1off = 0x0458, .chan2off = 0x0648, .chan3off = 0x0658, .chan4off = 0x0668, .sampoff = 0x0eb8, .loop = 0},
+  {.music_id = 49,  .instoff = 0x088e, .voloff = 0x092e, .chan1off = 0x048e, .chan2off = 0x05ee, .chan3off = 0x074e, .chan4off = 0x07ee, .sampoff = 0x112e, .loop = 1},
+  {.music_id = 85,  .instoff = 0x054e, .voloff = 0x05ce, .chan1off = 0x044e, .chan2off = 0x04be, .chan3off = 0x052e, .chan4off = 0x053e, .sampoff = 0x0bce, .loop = 1},
+  {.music_id = 87,  .instoff = 0x0626, .voloff = 0x0686, .chan1off = 0x0446, .chan2off = 0x04f6, .chan3off = 0x0606, .chan4off = 0x0616, .sampoff = 0x0c86, .loop = 1},
+  {.music_id = 95,  .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 96,  .instoff = 0x05f6, .voloff = 0x0636, .chan1off = 0x0456, .chan2off = 0x0516, .chan3off = 0x05d6, .chan4off = 0x05e6, .sampoff = 0x0a36, .loop = 1},
+  {.music_id = 112, .instoff = 0x08d0, .voloff = 0x0950, .chan1off = 0x0440, .chan2off = 0x07e0, .chan3off = 0x08b0, .chan4off = 0x08c0, .sampoff = 0x1350, .loop = 0},
+  {.music_id = 114, .instoff = 0x0636, .voloff = 0x0696, .chan1off = 0x0446, .chan2off = 0x0576, .chan3off = 0x0616, .chan4off = 0x0626, .sampoff = 0x0e96, .loop = 1}
 };
 
 #define MAPPED_SOUND ((struct sound_header *)RES_MAPPED)

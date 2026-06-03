@@ -60,13 +60,14 @@ union {
 
 #pragma clang section text="code_sound_mod" data="data_sound_mod" rodata="cdata_sound_mod" bss="bss_sound_mod"
 
-static uint8_t is_irq;
 static uint8_t exit_subroutine;
 static uint8_t __huge *a[4];
 static uint32_t d[8];
 static uint8_t *return_address; // used for flat subroutine calling, no nesting of sub-routines supported
 
 static void execute_opcode(void);
+static void unsupported_src_ea(void);
+static void unsupported_dst_ea(void);
 static void dump_regs(void);
 static uint16_t read_be16(void);
 static uint32_t read_be32(void);
@@ -80,8 +81,6 @@ static void map_sound_res(uint8_t page);
 
 uint8_t vm68k_run(struct sound_slot *slot)
 {
-  is_irq = !(slot->flags & SOUND_FLAGS_INIT); // if bit 4 is set, we are calling the update routine, which is only done in irq context
-
   map_sound_res(slot->res_slot);
 
   // ound code always starts at offset 0xa
@@ -104,16 +103,30 @@ uint8_t vm68k_run(struct sound_slot *slot)
   return (cpu_flags & CPU_FLAGS_C) != 0;
 }
 
+static void unsupported_src_ea(void)
+{
+  debug_out(" opcode=%x, src_reg=%x, src_mode=%x", opcode, ea.src_reg, ea.src_mode); 
+  fatal_error(ERR_UNIMPLEMENTED_EA_SRC);
+}
+
+static void unsupported_dst_ea(void)
+{
+  debug_out(" opcode=%x, dst_reg=%x, dst_mode=%x", opcode, ea.dst_reg, ea.dst_mode); 
+  fatal_error(ERR_UNIMPLEMENTED_EA_DST);
+}
+
 static void dump_regs(void)
 {
-  debug_msg("NZCV");
-  debug_out("%u%u%u%u", (cpu_flags & CPU_FLAGS_N) != 0, (cpu_flags & CPU_FLAGS_Z) != 0, (cpu_flags & CPU_FLAGS_C) != 0, (cpu_flags & CPU_FLAGS_V) != 0);
+  debug_msg("CVZN");
+  debug_out("%u%u%u%u", (cpu_flags & CPU_FLAGS_C) != 0, (cpu_flags & CPU_FLAGS_V) != 0, (cpu_flags & CPU_FLAGS_Z) != 0, (cpu_flags & CPU_FLAGS_N) != 0);
   for (uint8_t i = 0; i < 4; ++i) {
-    debug_out("  d[%u] = %lx", i, d[i]);
+    debug_out2("  d[%u] = %lx", i, d[i]);
   }
+  debug_msg("");
   for (uint8_t i = 0; i < 4; ++i) {
-    debug_out("  a[%u] = %lx", i, (uint32_t)a[i]);
+    debug_out2("  a[%u] = %lx", i, (uint32_t)a[i]);
   }
+  debug_msg("");
 }
 
 static void execute_opcode(void)
@@ -215,21 +228,8 @@ static void execute_opcode(void)
     return;
   }
 
-  // 0x44fc: MOVE.W #n, CCR
-  if (opcode == 0x44fc) {
-    operand = read_be16();
-    cpu_flags = LSB(operand);
-    return;
-  }
-
-  // 0x4e75: RTS
-  if (opcode == 0x4e75) {
-    exit_subroutine = 1;
-    return;
-  }
-
   // 0x4xxx: LEA
-  if (op_hi == 0x40) {
+  if ((MSB(opcode) & 0xf1) == 0x41) {
     uint8_t a_dst_id = (MSB(opcode) >> 1) & 7;
 
     uint8_t op_lo = LSB(opcode);
@@ -364,6 +364,52 @@ static void execute_opcode(void)
     return;
   }
 
+  // 0x6fxx: BLE.B
+  if (MSB(opcode) == 0x6f) {
+    int8_t offset = LSB(opcode);
+    if (offset != 0) {
+      // Check for Z==1 and N!=V
+      uint8_t nv = cpu_flags & (CPU_FLAGS_N | CPU_FLAGS_V);
+      if ((cpu_flags & CPU_FLAGS_Z) && (nv == CPU_FLAGS_N || nv == CPU_FLAGS_V)) {
+        pc += offset;
+      }
+    }
+    else {
+      fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
+    }
+    return;
+  }
+
+  // 0x4axx: TST.W
+  if ((opcode & 0xffc0) == 0x4a40) {
+    parse_ea();
+    uint16_t result = read_ea(16);
+    cpu_flags &= ~(CPU_FLAGS_N | CPU_FLAGS_Z);
+    if (!result) {
+      cpu_flags |= CPU_FLAGS_Z;
+    }
+    else if (MSB(result) & 0x80) {
+      cpu_flags |= CPU_FLAGS_N;
+    }
+
+    return;
+  }
+
+  // 0x44fc: MOVE.W #n, CCR
+  if (opcode == 0x44fc) {
+    operand = read_be16();
+    cpu_flags = LSB(operand);
+    return;
+  }
+
+  // 0x4e75: RTS
+  if (opcode == 0x4e75) {
+    exit_subroutine = 1;
+    return;
+  }
+
+  debug_out("unknown opcode %x", opcode);
+  dump_regs();
   fatal_error(ERR_UNKNOWN_68K_OPCODE);
 }
 
@@ -475,7 +521,6 @@ static void parse_ea(void)
   ea.dst_reg  = MSB(tmp) & 0x07;
   ea.dst_mode = LSB(tmp) & 0xe0;
 
-  // debug_out(" src_reg=%x, src_mode=%x, dst_reg=%x, dst_mode=%x", ea.src_reg, ea.src_mode, ea.dst_reg, ea.dst_mode); 
 }
 
 static uint32_t read_ea(uint8_t size)
@@ -499,7 +544,7 @@ static uint32_t read_ea(uint8_t size)
         break;
       }
 
-      fatal_error(ERR_UNIMPLEMENTED_EA_SRC);
+      unsupported_src_ea();
 
     case 2: // 010
       ret = read_be(size, U32(a[ea.src_reg]));
@@ -524,10 +569,10 @@ static uint32_t read_ea(uint8_t size)
         }
       }
 
-      fatal_error(ERR_UNIMPLEMENTED_EA_SRC);
+      unsupported_src_ea();
 
     default:
-      fatal_error(ERR_UNIMPLEMENTED_EA_SRC);
+      unsupported_src_ea();
   }
 
   return ret;
@@ -559,10 +604,10 @@ static void write_ea(uint8_t size, uint32_t val)
         break;
       }
 
-      fatal_error(ERR_UNIMPLEMENTED_EA_DST);
+      unsupported_dst_ea();
 
     default:
-      fatal_error(ERR_UNIMPLEMENTED_EA_DST);
+      unsupported_dst_ea();
   }
 }
 
@@ -654,7 +699,7 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
 
 static void map_sound_res(uint8_t page)
 {
-  if (is_irq) {
+  if (util_flags & UTIL_FLAGS_IS_IRQ) {
     __asm(" lda #0x40\n"
           " ldx #0x21\n"
           " ldz #0x31\n"

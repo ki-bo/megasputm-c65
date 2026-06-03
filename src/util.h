@@ -157,8 +157,9 @@ void __far *memset32(void __far *s, uint32_t c, size_t n);
         })
 
 enum {
-  UTIL_FLAGS_DIV_IN_PROGRESS      = 0x01,
-  UTIL_FLAGS_MATH_REGISTERS_SAVED = 0x02,
+  UTIL_FLAGS_MULT_IN_PROGRESS     = 0x01,
+  UTIL_FLAGS_DIV_IN_PROGRESS      = 0x02,
+  UTIL_FLAGS_MATH_REGISTERS_SAVED = 0x04,
   UTIL_FLAGS_IS_IRQ               = 0x80
 };
 

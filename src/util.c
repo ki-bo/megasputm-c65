@@ -184,10 +184,19 @@ uint16_t hw_mul16(uint16_t a, uint16_t b)
   if (util_flags & UTIL_FLAGS_IS_IRQ) {
     save_math_registers();
   }
+  else {
+    util_flags |= UTIL_FLAGS_MULT_IN_PROGRESS;
+  }
 
   MATH.multina16 = a;
   MATH.multinb16 = b;
-  return MATH.multout16;
+  uint16_t result = MATH.multout16;
+  
+  if (!(util_flags & UTIL_FLAGS_IS_IRQ)) {
+    util_flags &= ~UTIL_FLAGS_MULT_IN_PROGRESS;
+  }
+
+  return result;
 }
 
 /**
@@ -198,10 +207,19 @@ uint32_t hw_32mul16(uint16_t a, uint16_t b)
   if (util_flags & UTIL_FLAGS_IS_IRQ) {
     save_math_registers();
   }
+  else {
+    util_flags |= UTIL_FLAGS_MULT_IN_PROGRESS;
+  }
 
   MATH.multina32 = (uint32_t)a;
   MATH.multinb32 = (uint32_t)b;
-  return MATH.multout32;
+  uint32_t result = MATH.multout32;
+
+  if (!(util_flags & UTIL_FLAGS_IS_IRQ)) {
+    util_flags &= ~UTIL_FLAGS_MULT_IN_PROGRESS;
+  }
+
+  return result;
 }
 
 /**
@@ -231,9 +249,11 @@ uint32_t hw_16div32(uint32_t a, uint32_t b)
 static void save_math_registers(void)
 {
   if (!(util_flags & UTIL_FLAGS_MATH_REGISTERS_SAVED)) {
-    save_multina = *(uint32_t *)0xd770; //MATH.multina32;
-    save_multinb = *(uint32_t *)0xd774; //MATH.multinb32;
-    util_flags |= UTIL_FLAGS_MATH_REGISTERS_SAVED;
+    if (util_flags & (UTIL_FLAGS_MULT_IN_PROGRESS | UTIL_FLAGS_DIV_IN_PROGRESS)) {
+      save_multina = *(uint32_t *)0xd770; //MATH.multina32;
+      save_multinb = *(uint32_t *)0xd774; //MATH.multinb32;
+      util_flags |= UTIL_FLAGS_MATH_REGISTERS_SAVED;
+    }
   }
 }
 

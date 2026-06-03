@@ -309,6 +309,11 @@ static void play(uint8_t sound_id)
   SAVE_DS_AUTO_RESTORE
 
   debug_out("sound play %d", sound_id);
+  if (!sound_id) {
+    // sound id 0 is not valid
+    return;
+  }
+
   if (sound_is_music_id(sound_id)) {
     fatal_error(ERR_PLAYING_MUSIC_AS_SFX);
   }
@@ -566,7 +571,7 @@ static void start_channel(uint8_t ch, struct channel_config *cfg)
   dma_ch->base_addr.bank      = BANK(loop_address);
   dma_ch->current_addr.addr16 = LSB16(data);
   dma_ch->current_addr.bank   = BANK(data);
-  dma_ch->top_addr            = LSB16(data) + cfg->size - 1;
+  dma_ch->top_addr            = LSB16(data) + cfg->size;
 
   sound_set_channel_vol(ch, cfg->vol);
 
@@ -606,7 +611,10 @@ void sound_set_channel_vol(uint8_t ch, uint8_t vol)
 
 static void start_music(struct music_params *params)
 {
-  __auto_type data = (int8_t __huge *)MUSIC_DATA;
+  __auto_type data = (int8_t __far *)MUSIC_DATA;
+
+  priv_data.music.params = params;
+  priv_data.music.data   = data;
 
   priv_data.music.ch[0].dataptr_i = FAR_I8_PTR(data) + params->chan1off;
   priv_data.music.ch[1].dataptr_i = FAR_I8_PTR(data) + params->chan2off;
@@ -689,12 +697,11 @@ static void update_music(void)
       update_cfg.vol = READ_BE16_LSB(chan->volbase + chan->volptr);
       ++chan->volptr;
 
-      uint16_t offset = read_be16(instptr + 0x14);
-      update_cfg.size = read_be16(instptr + 0x18);
-
+      uint16_t offset        = read_be16(instptr + 0x14);
+      update_cfg.loop_offset = read_be16(instptr + 0x16) - offset;
       update_cfg.data        = HUGE_I8_PTR(priv_data.music.data) + priv_data.music.params->sampoff + offset;
-      update_cfg.flags       = 0;
-      update_cfg.loop_offset = 0;
+      update_cfg.size        = read_be16(instptr + 0x18);
+      update_cfg.flags       = ADMA_CHLOOP_MASK;
 
       start_channel(i, &update_cfg);
 
@@ -705,6 +712,8 @@ static void update_music(void)
 
   if (channels_finished == 4) {
     sound_slots[0].flags |= SOUND_FLAGS_FINISHED;
+    sound_slots[1].flags |= SOUND_FLAGS_FINISHED;
+    music_playing = 0;
   }
 }
 

@@ -495,8 +495,9 @@ void actor_update_animation(uint8_t local_id)
       if (anim_cmds[cmd_offset] & 0x80) {
         //debug_out("anim sound");
 
-        if (actors.sound[local_actors.global_id[local_id]])
+        if (actors.sound[local_actors.global_id[local_id]]) {
           local_actors.sound_count[local_id]++;
+        }
       }
 
       uint8_t num_cmd_offs    = cel_level_num_cmd_offs[level];
@@ -1077,9 +1078,10 @@ static void calculate_step(uint8_t local_id)
 
 static void add_local_actor(uint8_t actor_id)
 {
-  uint8_t local_id                 = get_free_local_id();
-  actors.local_id[actor_id]        = local_id;
-  local_actors.global_id[local_id] = actor_id;
+  uint8_t local_id                   = get_free_local_id();
+  actors.local_id[actor_id]          = local_id;
+  local_actors.global_id[local_id]   = actor_id;
+  local_actors.sound_count[local_id] = 0;
 
   activate_costume(actor_id);
   

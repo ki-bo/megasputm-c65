@@ -2149,12 +2149,9 @@ static void update_actors(void)
           sound_play(actors.sound[actor_id]);
         }
 
-        local_actors.sound_count[i] = 0;
         played_sound = 1;
       } 
-      else {
-        local_actors.sound_count[i] = 0;
-      }
+      local_actors.sound_count[i] = 0;
     }
   }
 }

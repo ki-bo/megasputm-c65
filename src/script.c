@@ -196,6 +196,9 @@ static uint8_t backup_break_script;
   */
 void script_init(void)
 {
+  // script module lives in bank0 at CS window, make it visible by unmapping CS
+  UNMAP_CS
+
   for (uint8_t i = 0; i < 128; i++) {
     opcode_jump_table[i] = &unimplemented_opcode;
   }
@@ -616,9 +619,9 @@ static uint8_t run_active_slot(void)
     map_ds_resource(proc_res_slot[active_script_slot]);
   }
   pc = NEAR_U8_PTR(RES_MAPPED) + vm_state.proc_pc[active_script_slot];
-  // check for PROC_STATE_RUNNING only is sufficient and will also mean we won't continue executing if
-  // flag PROC_FLAGS_FROZEN or PROC_FLAGS_REUSED_LAST_CYCLE is set in addition.
-  while (vm_get_active_proc_state_and_flags() == PROC_STATE_RUNNING && !(break_script)) {
+  // Check for PROC_STATE_RUNNING and ignore PROC_STATE_FROZEN as that flag shall only get evaluated on top level.
+  // If PROC_FLAGS_REUSED_LAST_CYCLE is set we won't continue.
+  while ((vm_get_active_proc_state_and_flags() & ~PROC_FLAGS_FROZEN) == PROC_STATE_RUNNING && !(break_script)) {
     opcode = read_byte();
     param_mask = 0x80;
 #ifdef DEBUG_SCRIPTS
@@ -2166,8 +2169,9 @@ static void start_script(void)
   uint8_t script_id = resolve_next_param8();
   //debug_scr("start-script %d", script_id);
 
-  if ((VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) && (script_id == 15)) {
-    if ((bootflags & (BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY)) == (BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY)) {
+  if (script_id == 15 && VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) {
+    uint16_t use_copy_mask = BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY;
+    if (!((bootflags & use_copy_mask) == use_copy_mask)) {
       return;
     }
   }

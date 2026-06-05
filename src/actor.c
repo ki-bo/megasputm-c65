@@ -65,7 +65,7 @@ static void add_local_actor(uint8_t actor_id);
 static void remove_local_actor(uint8_t actor_id);
 static void reset_animation(uint8_t local_id);
 static void update_walk_direction(uint8_t local_id);
-static uint8_t turn_to_target_direction(uint8_t local_id);
+static uint8_t correct_direction(uint8_t local_id, uint8_t dir);
 static uint8_t turn_to_direction(uint8_t local_id, uint8_t target_dir);
 static void turn(uint8_t local_id);
 static void set_cel_arrays(uint8_t local_id);
@@ -339,7 +339,13 @@ void actor_stop_and_turn(uint8_t actor_id, uint8_t dir)
     return;
   }
 
-  actor_start_animation(local_id, ANIM_STANDING + actors.dir[actor_id]);
+  uint8_t walk_state = local_actors.walking[local_id];
+  if (walk_state != WALKING_STATE_STOPPING && 
+      walk_state != WALKING_STATE_FINISHED && 
+      walk_state != WALKING_STATE_STOPPED)
+  {
+    stop_walking(local_id);
+  }
 
   uint8_t cur_box                    = local_actors.cur_box[local_id];
   local_actors.walk_to_box[local_id] = cur_box;
@@ -489,8 +495,9 @@ void actor_update_animation(uint8_t local_id)
       if (anim_cmds[cmd_offset] & 0x80) {
         //debug_out("anim sound");
 
-        if (actors.sound[local_actors.global_id[local_id]])
+        if (actors.sound[local_actors.global_id[local_id]]) {
           local_actors.sound_count[local_id]++;
+        }
       }
 
       uint8_t num_cmd_offs    = cel_level_num_cmd_offs[level];
@@ -853,10 +860,6 @@ static void start_walking(uint8_t local_id)
 
   if (is_walk_to_done(actor_id, local_id)) {
     stop_walking(local_id);
-    if (local_id == 0xff) {
-      local_actors.walking[local_id]  = WALKING_STATE_STOPPED;
-      local_actors.walk_dir[local_id] = actors.dir[actor_id];
-    }
     return;
   }
   else {
@@ -935,6 +938,7 @@ static void stop_walking(uint8_t local_id)
     local_actors.walking[local_id] = WALKING_STATE_STOPPING;
     actor_start_animation(local_id, ANIM_STANDING + actors.dir[actor_id]);
     uint8_t cur_box = local_actors.cur_box[local_id];
+    local_actors.target_dir[local_id]  = correct_direction(local_id, local_actors.target_dir[local_id]);
     local_actors.walk_to_box[local_id] = cur_box;
     local_actors.next_box[local_id]    = cur_box;
     local_actors.walk_to_x[local_id]   = actors.x[actor_id];
@@ -946,18 +950,14 @@ static void stop_walking(uint8_t local_id)
   if (local_actors.walking[local_id] == WALKING_STATE_FINISHED) {
     //debug_out(" stopped");
     local_actors.walking[local_id] = WALKING_STATE_STOPPED;
-    actor_start_animation(local_id, ANIM_STANDING + actors.dir[actor_id]);
     return;
   }
 
   if (target_dir != 0xff) {
     local_actors.walk_dir[local_id] = target_dir;
   }
-  update_walk_direction(local_id);
   if (actors.dir[actor_id] != local_actors.walk_dir[local_id]) {
-    //debug_out(" turning to %d", target_dir);
-    
-    if (!turn_to_target_direction(local_id)) {
+    if (!turn_to_direction(local_id, local_actors.walk_dir[local_id])) {
       local_actors.walking[local_id] = WALKING_STATE_STOPPING;
     }
     else {
@@ -1078,9 +1078,10 @@ static void calculate_step(uint8_t local_id)
 
 static void add_local_actor(uint8_t actor_id)
 {
-  uint8_t local_id                 = get_free_local_id();
-  actors.local_id[actor_id]        = local_id;
-  local_actors.global_id[local_id] = actor_id;
+  uint8_t local_id                   = get_free_local_id();
+  actors.local_id[actor_id]          = local_id;
+  local_actors.global_id[local_id]   = actor_id;
+  local_actors.sound_count[local_id] = 0;
 
   activate_costume(actor_id);
   
@@ -1122,7 +1123,7 @@ static void reset_animation(uint8_t local_id)
   *
   * This function updates the local actor's walk direction if needed.
   *
-  * If the actor's current walkbos forces a specific direction, the walk direction is overriden.
+  * If the actor's current walkbox forces a specific direction, the walk direction is overriden.
   * If the actor is not currently walking, the walk direction is set to the actor's current direction.
   * Otherwise the walk direction remains unchanged.
   *
@@ -1130,7 +1131,11 @@ static void reset_animation(uint8_t local_id)
   */
 static void update_walk_direction(uint8_t local_id)
 {
-  uint8_t target_dir = local_actors.walk_dir[local_id];
+  local_actors.walk_dir[local_id] = correct_direction(local_id, local_actors.walk_dir[local_id]);
+}
+
+static uint8_t correct_direction(uint8_t local_id, uint8_t dir)
+{
   uint8_t walk_box_direction = walkbox_get_box_classes(local_actors.cur_box[local_id]) & 0x07;
 
   switch (walk_box_direction) {
@@ -1138,50 +1143,44 @@ static void update_walk_direction(uint8_t local_id)
       if (!local_actors.walking[local_id]) {
         // If we are standing in a normal box the walk_dir shall be set to the actor's dir
         uint8_t actor_id = local_actors.global_id[local_id];
-        target_dir = actors.dir[actor_id];
+        return actors.dir[actor_id];
       }
       break;
     case 1:
       // Enforce facing left/right only
       if (local_actors.walking[local_id]) {
-        target_dir = local_actors.walk_step_x[local_id] < 0 ? FACING_LEFT : FACING_RIGHT;
+        return local_actors.walk_step_x[local_id] < 0 ? FACING_LEFT : FACING_RIGHT;
       }
       else {
         uint8_t actor_id = local_actors.global_id[local_id];
-        target_dir = actors.dir[actor_id] == FACING_RIGHT ? FACING_RIGHT : FACING_LEFT;
+        return actors.dir[actor_id] == FACING_RIGHT ? FACING_RIGHT : FACING_LEFT;
       }
       break;
     case 2:
       // Enforce facing back/front only
       if (local_actors.walking[local_id]) {
-        target_dir = local_actors.walk_step_y[local_id] < 0 ? FACING_BACK : FACING_FRONT;
+        return local_actors.walk_step_y[local_id] < 0 ? FACING_BACK : FACING_FRONT;
       }
       else {
         uint8_t actor_id = local_actors.global_id[local_id];
-        target_dir = actors.dir[actor_id] == FACING_FRONT ? FACING_FRONT : FACING_BACK;
+        return actors.dir[actor_id] == FACING_FRONT ? FACING_FRONT : FACING_BACK;
       }
       break;
     case 3:
-      target_dir = FACING_LEFT;
+      return FACING_LEFT;
       break;
     case 4:
-      target_dir = FACING_RIGHT;
+      return FACING_RIGHT;
       break;
     case 5:
-      target_dir = FACING_BACK;
+      return FACING_BACK;
       break;
     case 6:
-      target_dir = FACING_FRONT;
+      return FACING_FRONT;
       break;
   }
 
-  local_actors.walk_dir[local_id] = target_dir;
-}
-
-static uint8_t turn_to_target_direction(uint8_t local_id)
-{
-  update_walk_direction(local_id);
-  return turn_to_direction(local_id, local_actors.walk_dir[local_id]);
+  return dir;
 }
 
 /**
@@ -1196,7 +1195,7 @@ static uint8_t turn_to_target_direction(uint8_t local_id)
   */
 static uint8_t turn_to_direction(uint8_t local_id, uint8_t target_dir)
 {
-  uint8_t actor_id   = local_actors.global_id[local_id];
+  uint8_t actor_id = local_actors.global_id[local_id];
 
   if (target_dir == actor_invert_direction(actors.dir[actor_id])) {
     // actor is facing the opposite direction of the target direction

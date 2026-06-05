@@ -121,8 +121,6 @@ uint8_t chanBuffer[3][45] = {
     }
   };
 
-uint8_t is_irq;
-
 int8_t resID_song;
 uint8_t res_page_music;
 uint8_t act_res_page_music;
@@ -535,8 +533,6 @@ void c64_sound_update() // $481B
   if (initializing)
     return;
 
-  is_irq = 1;
-
   if (_soundInQueue) {
     for (int8_t i = 6; i >= 0; --i) {
       if (_soundQueue[i] != -1) {
@@ -548,7 +544,6 @@ void c64_sound_update() // $481B
 
   // no sound
   if (busyChannelBits == 0) {
-    is_irq = 0;
     return;
   }
 
@@ -584,8 +579,6 @@ void c64_sound_update() // $481B
   if (isMusicPlaying) {
     handle_music_buffer();
   }
-
-  is_irq = 0;
 
   return;
 }
@@ -1797,7 +1790,6 @@ uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
 
   // For the script
   if (flags & C64SOUND_FLAG_SCRIPT) {
-    // if (sound_id == 83) {
     if (sound_id == 95) {
       if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
         switch (vm_state.proc_script_or_object_id[active_script_slot]) {
@@ -1892,7 +1884,7 @@ int8_t get_sound_status(int8_t nr)
 
 void map_sound_res(uint8_t page)
 {
-  if (is_irq) {
+  if (util_flags & UTIL_FLAGS_IS_IRQ) {
     __asm(" lda #0x40\n"
           " ldx #0x21\n"
           " ldz #0x31\n"

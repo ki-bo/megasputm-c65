@@ -683,7 +683,7 @@ void vm_set_current_room(uint8_t room_no)
   }
   else {
     //debug_out("Activating new room %d", room_no);
-    // activate new room data
+    // activate new room data - note this will also map room_res_slot to DS
     load_room(VAR_DIRECT8(VAR_REAL_SELECTED_ROOM));
     camera_x = clamp_camera_x(camera_x);
     vm_write_var(VAR_CAMERA_X, camera_x);
@@ -1018,7 +1018,7 @@ uint8_t vm_get_object_position(uint16_t global_object_id, uint8_t *x, uint8_t *y
   SAVE_DS_AUTO_RESTORE
 
   // check if object is an actor
-  if (global_object_id <= NUM_ACTORS) {
+  if (global_object_id < NUM_ACTORS) {
     // in current room?
     if (actors.local_id[global_object_id] == 0xff) {
       return 0;
@@ -1156,7 +1156,7 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
     obj_hdr->walk_to_y_and_preposition = (obj_hdr->walk_to_y_and_preposition & 0xe0) | (old_walk_to_y + y - old_pos_y);
 
     obj_hdr->pos_x = x;
-    obj_hdr->pos_y_and_parent_state = (obj_hdr->walk_to_y_and_preposition & 0x80) | y;
+    obj_hdr->pos_y_and_parent_state = (obj_hdr->pos_y_and_parent_state & 0x80) | y;
   }
 
   MAP_CS_MAIN_PRIV
@@ -1450,19 +1450,36 @@ uint8_t vm_load_game(uint8_t slot)
   // restore palettes
   memcpy((void *)0xd100, pal_ptr, 0x300);
 
+  load_room(VAR_DIRECT8(VAR_SELECTED_ROOM));
+  map_ds_resource(heap_slot); // load_room is mapping the room data to DS, so we need to restore it
+
   // ensure active scripts are in memory and update their res_slot
   for (uint8_t proc_slot = 0; proc_slot < NUM_SCRIPT_SLOTS; ++proc_slot) {
     if (vm_state.proc_state[proc_slot] == PROC_STATE_FREE) {
       continue;
     }
-    uint8_t script_id = vm_state.proc_script_or_object_id[proc_slot];
-    if (script_id == cur_script_id) {
-      // found the slot where the active script is running
-      active_script_slot = proc_slot;
+    uint8_t proc_type = vm_state.proc_type[proc_slot];
+    if (proc_type & PROC_TYPE_INVENTORY) {
+      // We are not fixing any script offsets of inventory scripts in the process list, but there should be no
+      // such script running at the moment of saving, anyway. Should never happen...
+      fatal_error(ERR_UNEXPECTED_INVENTORY_SCRIPT_IN_SAVEGAME);
     }
-    uint8_t script_page = res_provide(RES_TYPE_SCRIPT, script_id, 0);
-    res_activate_slot(script_page);
-    proc_res_slot[proc_slot] = script_page;
+    
+    if (proc_type == PROC_TYPE_GLOBAL) {
+      uint8_t script_id = vm_state.proc_script_or_object_id[proc_slot];
+      if (script_id == cur_script_id) {
+        // found the slot where the active script is running
+        active_script_slot = proc_slot;
+      }
+      uint8_t script_page = res_provide(RES_TYPE_SCRIPT, script_id, 0);
+      res_activate_slot(script_page);
+      proc_res_slot[proc_slot] = script_page;
+    }
+    else {
+      // We also need to fix any room scripts, as their res_slots were pointing to the slot holding the room data
+      // when saving. This has now changed, of course.
+      proc_res_slot[proc_slot] = room_res_slot;
+    }
   }
 
   // lock resources
@@ -1474,9 +1491,6 @@ uint8_t vm_load_game(uint8_t slot)
   }
   
   res_free_heap(heap_slot);
-
-
-  load_room(VAR_DIRECT8(VAR_SELECTED_ROOM));
 
   UNMAP_CS
   script_break();
@@ -2064,11 +2078,20 @@ static void execute_sentence_stack(void)
   //debug_out("Sentence script verb %d noun1 %d noun2 %d valid-verb %d", verb, noun1, noun2, script_offset != 0);
 }
 
+/**
+ * @brief Loads the room data and does basic initialisation
+ *
+ * Will load the room identified by room_no into resource memory, init bg image and mask, read all objects, and
+ * load walkbox data.
+ *
+ * The function will make the room data available at RES_MAPPED, so DS will be mapped to room_res_slot when returning.
+ * Be aware that this means DS is not restored!
+ */
 static void load_room(uint8_t room_no)
 {
   __auto_type room_hdr = (struct room_header *)RES_MAPPED;
 
-  // reset flag indicating that a savegames image was already mounted when loading any room
+  // reset flag indicating that a savegame image was already mounted when loading any room
   savegames_image_mounted = 0;
 
   room_res_slot = res_provide(RES_TYPE_ROOM, room_no, 0);
@@ -2114,20 +2137,21 @@ static void update_actors(void)
 
   for (uint8_t i = 0; i < MAX_LOCAL_ACTORS; ++i)
   {
-    if (local_actors.global_id[i] != 0xff) {
+    uint8_t actor_id = local_actors.global_id[i];
+    if (actor_id != 0xff) {
       actor_next_step(i);
 
       if (!played_sound && local_actors.sound_count[i]) {
         if (use_sid_sounds) {
-          c64_start_sound(actors.sound[local_actors.global_id[i]], 0);
+          c64_start_sound(actors.sound[actor_id], 0);
+        }
+        else {
+          sound_play(actors.sound[actor_id]);
         }
 
-        local_actors.sound_count[i] = 0;
         played_sound = 1;
       } 
-      else {
-        local_actors.sound_count[i] = 0;
-      }
+      local_actors.sound_count[i] = 0;
     }
   }
 }
@@ -2315,6 +2339,7 @@ static void update_inventory_interface()
     if (inv_ui_entries.next_id != 0xff) {
       gfx_print_interface_text(19, 23, "\xfe\xff", TEXT_STYLE_INVENTORY_ARROW);
     }
+    prev_inventory_highlighted = 0xff;
   }
 }
 

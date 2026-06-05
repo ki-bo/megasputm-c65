@@ -29,9 +29,6 @@
 #include "vm68k.h"
 #include <stdint.h>
 
-#define DMA_TIMER(f) \
-    ((uint16_t)((double)(3579545.0 / (f) * 16777215.0 / 40500000.0) + 0.5))
-
 #define BYTE_SWAP16(x) \
     ((((x) & 0xff) << 8) | (((x) >> 8) & 0xff))
 

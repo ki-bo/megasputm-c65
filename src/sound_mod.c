@@ -252,6 +252,7 @@ void sound_stop_finished_slots(void)
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i< NUM_SOUND_SLOTS; ++i, ++slot) {
     if (slot->id != 0xff && (slot->flags & SOUND_FLAGS_FINISHED)) {
+      debug_out("stop finished sound %u in slot %u", slot->id, i);
       stop_slot(slot);
     }
   }
@@ -285,6 +286,7 @@ void sound_process(void)
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i < 2; ++i, ++slot) {
     if (slot->id != 0xff && !(slot->flags & SOUND_FLAGS_FINISHED)) {
+      debug_out("u%u,%u", slot->id, i);
       POKE(0xd020, 1);
       if (vm68k_run(slot)) {
         slot->flags |= SOUND_FLAGS_FINISHED;
@@ -312,7 +314,9 @@ static void play(uint8_t sound_id)
   }
 
   if (sound_is_music_id(sound_id)) {
-    fatal_error(ERR_PLAYING_MUSIC_AS_SFX);
+    // fatal_error(ERR_PLAYING_MUSIC_AS_SFX);
+    play_music(sound_id);
+    return;
   }
 
   // stop all already running instances of this sound
@@ -402,6 +406,7 @@ static void play(uint8_t sound_id)
     slot->flags &= ~SOUND_FLAGS_DEFERRABLE;
   }
 
+  debug_out("start sound %u in slot %u", sound_id, i);
   start_slot(slot);
 
   // setting the id will enable updates from within the irq, so we only set it once everything else is done

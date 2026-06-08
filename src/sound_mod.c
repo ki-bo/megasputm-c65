@@ -116,13 +116,14 @@ static void stop(uint8_t sound_id);
 static void play_music(uint8_t music_id);
 static void start_slot(struct sound_slot *slot);
 static void stop_music(void);
-static void stop_all(void);
+static void defer_for_music(void);
 static uint8_t is_playing(uint8_t sound_id);
 static void stop_slot(struct sound_slot *slot);
 static uint16_t read_be16(void __far *ptr);
 static void set_ch_freq(uint8_t ch, uint16_t freq);
 static void start_channel(uint8_t ch, struct channel_config *cfg);
 static void restart_channel(uint8_t ch);
+static void handle_deferred_sound_slot(void);
 static void start_music(struct music_params *params);
 static void update_music(void);
 
@@ -189,6 +190,8 @@ void sound_stop(uint8_t sound_id)
       sound_triggers[i] = 0xff;
     }
   }
+
+  handle_deferred_sound_slot();
 }
 
 void sound_play_music(uint8_t music_id)
@@ -256,6 +259,8 @@ void sound_stop_finished_slots(void)
       stop_slot(slot);
     }
   }
+
+  handle_deferred_sound_slot();
 }
 
 void sound_enable_channel(uint8_t ch, uint8_t flags)
@@ -359,7 +364,6 @@ static void play(uint8_t sound_id)
           sound_slots[2].id = slot->id;
           sound_slots[2].priority = slot->priority;
           sound_slots[2].res_slot = slot->res_slot;
-          sound_slots[2].sample_data = slot->sample_data;
           deferred = 1;
         }
 
@@ -434,6 +438,11 @@ static void start_slot(struct sound_slot *slot)
 
 static void stop(uint8_t sound_id)
 {
+  if (music_playing && sound_id == sound_slots[0].id) {
+    stop_music();
+    return;
+  }
+
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i, ++slot) {
     if (slot->id != 0xff && slot->id == sound_id) {
@@ -458,15 +467,20 @@ static void play_music(uint8_t music_id)
     fatal_error(ERR_UNDEFINED_MUSIC);
   }
 
-  // music playback is exclusive, so stop all other sounds
-  stop_all();
+  defer_for_music();
 
   res_provide_music(music_id);
   start_music(params);
 
   music_playing = 1;
-  sound_slots[0].id = music_id;
-  sound_slots[1].id = music_id;
+  // Music is exclusive: it uses all 4 channels and the whole priv_data union.
+  // Manually set the priority of the slots to 0xff so sounds will never override music.
+  // Note there are no sounds with that high priority values, so they will never
+  // interfere with music playing.
+  sound_slots[0].id       = music_id;
+  sound_slots[0].priority = 0xff;
+  sound_slots[1].id       = music_id;
+  sound_slots[1].priority = 0xff;
 }
 
 static void stop_music(void)
@@ -475,17 +489,52 @@ static void stop_music(void)
     return;
   }
 
-  stop_all();
+  stop_slot(&sound_slots[0]);
+  stop_slot(&sound_slots[1]);
+  music_playing = 0;
+
+  handle_deferred_sound_slot();
 }
 
-static void stop_all(void)
+static void defer_for_music(void)
 {
-  __auto_type slot = sound_slots;
-  for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i, ++slot) {
-    if (slot->id != 0xff) {
-      stop_slot(slot);
+  // Find the highest priority deferrable candidate among the two playing slots.
+  // Skip this when music is already playing: slots 0/1 then hold music, not sounds.
+  struct sound_slot *best = NULL;
+  if (!music_playing) {
+    __auto_type slot = sound_slots;
+    for (uint8_t i = 0; i < 2; ++i, ++slot) {
+      if (slot->id != 0xff && (slot->flags & (SOUND_FLAGS_DEFERRABLE | SOUND_FLAGS_FINISHED)) == SOUND_FLAGS_DEFERRABLE) {
+        if (!best || slot->priority > best->priority) {
+          best = slot;
+        }
+      }
     }
   }
+
+  uint8_t deferred = 0;
+  if (best && (sound_slots[2].id == 0xff || best->priority >= sound_slots[2].priority)) {
+    // A currently playing sound has higher prio than the backup slot -> move it there
+    if (sound_slots[2].id != 0xff) {
+      // Backup slot contained a sound, but lower prio -> unload it
+      res_deactivate_slot(sound_slots[2].res_slot);
+    }
+    sound_slots[2].id          = best->id;
+    sound_slots[2].priority    = best->priority;
+    sound_slots[2].res_slot    = best->res_slot;
+    deferred = 1;
+  }
+
+  // Stop the two playing slots to free all audio channels for the music.
+  stop_slot(&sound_slots[0]);
+  stop_slot(&sound_slots[1]);
+
+  if (deferred) {
+    // Stopping the slot deactivated the resource we just moved into the backup
+    // slot, so it needs to be activated again.
+    res_activate_slot(sound_slots[2].res_slot);
+  }
+
   music_playing = 0;
 }
 
@@ -580,6 +629,57 @@ static void start_channel(uint8_t ch, struct channel_config *cfg)
   dma_ch->ctrl                = ADMA_CHEN_MASK | ADMA_SBITS_8 | cfg->flags;
 
   //debug_out("start channel looped %d base %lx, loop_offset %d, size %d, timer %d, vol %d, taddr %x\n", ch, (uint32_t)data, loop_offset, size, timer, vol, DMA.aud_ch[ch].top_addr);
+}
+
+static void handle_deferred_sound_slot(void)
+{
+  if (sound_slots[2].id == 0xff) {
+    // nothing in the backup slot, nothing to do
+    return;
+  }
+
+  struct sound_slot *slot = NULL;
+
+  // check for free sound slot
+  if (sound_slots[0].id == 0xff) {
+    slot = &sound_slots[0];
+  }
+  else if (sound_slots[1].id == 0xff) {
+    slot = &sound_slots[1];
+  }
+
+  if (!slot) {
+    // no slot is free, check which one has the lower priority
+    slot = sound_slots[0].priority < sound_slots[1].priority ? &sound_slots[0] : &sound_slots[1];
+    if (slot->priority >= sound_slots[2].priority) {
+      slot = NULL;
+    }
+  }
+
+  if (slot) {
+    // We found a slot we will use for moving the deferred sound to
+    // First make sure it is stopped (id is then 0xff), will do nothing if slot is already stopped
+    stop_slot(slot);
+
+    map_ds_resource(sound_slots[2].res_slot);
+
+    slot->res_slot = sound_slots[2].res_slot;
+    slot->priority = sound_slots[2].priority;
+    slot->flags &= ~SOUND_FLAGS_FINISHED;
+    if (MAPPED_SOUND->defer_flag) {
+      slot->flags |= SOUND_FLAGS_DEFERRABLE;
+    }
+    else {
+      slot->flags &= ~SOUND_FLAGS_DEFERRABLE;
+    }
+
+    start_slot(slot); // will set slot->sample_data
+
+    // slot id != 0xff indicates to the irq routine it can call update on the sound, so set it last
+    slot->id = sound_slots[2].id;
+
+    sound_slots[2].id = 0xff;
+  }
 }
 
 static void restart_channel(uint8_t ch)

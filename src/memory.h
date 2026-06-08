@@ -28,6 +28,7 @@
 #define SCREEN_RAM          0x10000UL
 #define DISKIO_SECTION      0x12000UL
 #define GFX_SECTION         0x14000UL
+#define SOUND_SECTION       0x16000UL
 #define RESOURCE_BASE       0x18000UL
 #define FLASHLIGHT_CHARS    0x28000
 #define BG_BITMAP           0x28100

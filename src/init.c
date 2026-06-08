@@ -35,6 +35,7 @@
 #include "resource.h"
 #include "script.h"
 #include "vm.h"
+#include "vm68k.h"
 
 #pragma clang section rodata="autoboot_load_address"
 const uint16_t mega65_load_address = 0x2001;
@@ -160,6 +161,7 @@ void global_init(void)
   if (!use_sid_sounds) {
     diskio_load_file(0, "M13", (uint8_t __far *)(0x16000)); // load mod sound code
     sound_init();
+    vm68k_init();
   }
   else {
     diskio_load_file(0, "M14", (uint8_t __far *)(0x16000)); // load sid sound code

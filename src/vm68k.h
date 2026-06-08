@@ -24,5 +24,9 @@
 #include "sound_mod.h"
 #include <stdint.h>
 
+// init functions
+void vm68k_init(void);
+
+// main_sound functions
 uint8_t vm68k_run(struct sound_slot *slot);
 

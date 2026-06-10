@@ -285,7 +285,7 @@ static void execute_opcode(void)
     if (vm68k_state.ea.src_mode != 1 || (vm68k_state.ea.dst_mode != 0x20 && vm68k_state.ea.dst_mode != 0xa0)) {
       fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
     }
-    uint8_t cnt = vm68k_state.ea.dst_reg - 1 & 7;
+    uint8_t cnt = (vm68k_state.ea.dst_reg - 1) & 7;
     uint8_t d_id = vm68k_state.ea.src_reg;
     uint8_t carry = 0;
     vm68k_state.cpu_flags = 0;
@@ -385,10 +385,10 @@ static void execute_opcode(void)
   // 0x6exx: BGT
   if (MSB(vm68k_state.opcode) == 0x6e) {
     int8_t offset = LSB(vm68k_state.opcode);
+    // Check for Z==0 and N==V
     uint8_t nv = vm68k_state.cpu_flags & (CPU_FLAGS_N | CPU_FLAGS_V);
     uint8_t do_branch = !(vm68k_state.cpu_flags & CPU_FLAGS_Z) && (nv == 0 || nv == (CPU_FLAGS_N | CPU_FLAGS_V));
     if (offset != 0) {
-      // Check for Z==0 and N==V
       if (do_branch) {
         vm68k_state.pc += offset;
       }
@@ -396,7 +396,27 @@ static void execute_opcode(void)
     else {
       int16_t offset16 = read_be16();
       if (do_branch) {
-        vm68k_state.pc += offset16;
+        vm68k_state.pc += offset16 - 2;
+      }
+    }
+    return;
+  }
+
+  // 0x6cxx: BGE
+  if (MSB(vm68k_state.opcode) == 0x6c) {
+    int8_t offset = LSB(vm68k_state.opcode);
+    // Check for N==V
+    uint8_t nv = vm68k_state.cpu_flags & (CPU_FLAGS_N | CPU_FLAGS_V);
+    uint8_t do_branch = nv == 0 || nv == (CPU_FLAGS_N | CPU_FLAGS_V);
+    if (offset != 0) {
+      if (do_branch) {
+        vm68k_state.pc += offset;
+      }
+    }
+    else {
+      int16_t offset16 = read_be16();
+      if (do_branch) {
+        vm68k_state.pc += offset16 - 2;
       }
     }
     return;
@@ -427,7 +447,7 @@ static void execute_opcode(void)
       vm68k_state.pc += offset;
     }
     else {
-      vm68k_state.pc += I16(read_be16());
+      vm68k_state.pc += I16(read_be16()) - 2;
     }
     return;
   }
@@ -461,6 +481,60 @@ static void execute_opcode(void)
     else {
       fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
     }
+    return;
+  }
+
+  // 9xxx: SUB.W
+  if (op_hi == 0x90) {
+    parse_ea_src();
+    parse_ea_dst();
+    uint16_t src = read_ea(16);
+    vm68k_state.ea.src_reg  = vm68k_state.ea.dst_reg;
+    vm68k_state.ea.src_mode = vm68k_state.ea.dst_mode >> 5;
+    uint16_t dst = read_ea(16);
+    uint16_t res = dst - src;
+
+    vm68k_state.cpu_flags = 0;
+    if (dst < src) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_C;
+    }
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+    if ((MSB(dst) ^ MSB(src)) & ((MSB(res) ^ MSB(dst))) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_V;
+    }
+
+    write_ea(16, res, 1);
+    return;
+  }
+
+  // Dxxx: ADD.W src, Dn
+  if ((vm68k_state.opcode & 0xf0e0) == 0xd000) {
+    parse_ea_src();
+    uint16_t src = read_ea(16);
+    uint8_t d_idx = (MSB(vm68k_state.opcode) >> 1) & 7;
+    uint16_t dst = vm68k_state.d[d_idx];
+    uint16_t res = dst + src;
+    vm68k_state.d[d_idx] = res;
+
+    vm68k_state.cpu_flags = 0;
+    if (res < dst) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_C;
+    }
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+    if (~(MSB(dst) ^ MSB(src)) & ((MSB(res) ^ MSB(dst))) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_V;
+    }
+
     return;
   }
 
@@ -515,10 +589,25 @@ static void execute_opcode(void)
     else {
       int16_t offset16 = read_be16();
       if (vm68k_state.cpu_flags & CPU_FLAGS_Z) {
-        vm68k_state.pc += offset16;
+        vm68k_state.pc += offset16 - 2;
       }
     }
 
+    return;
+  }
+
+  // 0x66xx: BNE.B
+  if (MSB(vm68k_state.opcode) == 0x66) {
+    int8_t offset = LSB(vm68k_state.opcode);
+    if (offset != 0) {
+      // Check for Z==0
+      if (!(vm68k_state.cpu_flags & CPU_FLAGS_Z)) {
+        vm68k_state.pc += offset;
+      }
+    }
+    else {
+      fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
+    }
     return;
   }
 

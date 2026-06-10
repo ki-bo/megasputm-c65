@@ -281,15 +281,28 @@ static void execute_opcode(void)
   if (op_hi == 0xe0) {
     parse_ea_src();
     parse_ea_dst();
-    if (vm68k_state.ea.src_mode != 1 || vm68k_state.ea.dst_mode != 0x20) {
+    // Opcode is only valid if src_mode == 1 and dst_mode is either 0x20 or 0xa0 (in case of LSL)
+    if (vm68k_state.ea.src_mode != 1 || (vm68k_state.ea.dst_mode != 0x20 && vm68k_state.ea.dst_mode != 0xa0)) {
       fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
     }
-    uint8_t cnt  = vm68k_state.ea.dst_reg;
+    uint8_t cnt = vm68k_state.ea.dst_reg - 1 & 7;
     uint8_t d_id = vm68k_state.ea.src_reg;
     uint8_t carry = 0;
+    vm68k_state.cpu_flags = 0;
 
     uint16_t val = vm68k_state.d[d_id];
-    for (uint8_t i = 0; i < cnt; ++i) {
+    if (MSB(vm68k_state.opcode) & 0x01) {
+      // LSL
+      val <<= cnt;
+      carry = MSB(val) & 0x80;
+      val <<= 1;
+      if (MSB(val) & 0x80) {
+        vm68k_state.cpu_flags |= CPU_FLAGS_N;
+      }
+    }
+    else {
+      // LSR
+      val >>= cnt;
       carry = LSB(val) & 1;
       val >>= 1;
     }
@@ -298,10 +311,9 @@ static void execute_opcode(void)
     if (carry) {
       vm68k_state.cpu_flags |= CPU_FLAGS_C;
     }
-    else {
-      vm68k_state.cpu_flags &= ~CPU_FLAGS_C;
+    if (!val) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
     }
-    vm68k_state.cpu_flags &= ~CPU_FLAGS_N;
 
     return;
   }
@@ -373,15 +385,19 @@ static void execute_opcode(void)
   // 0x6exx: BGT
   if (MSB(vm68k_state.opcode) == 0x6e) {
     int8_t offset = LSB(vm68k_state.opcode);
+    uint8_t nv = vm68k_state.cpu_flags & (CPU_FLAGS_N | CPU_FLAGS_V);
+    uint8_t do_branch = !(vm68k_state.cpu_flags & CPU_FLAGS_Z) && (nv == 0 || nv == (CPU_FLAGS_N | CPU_FLAGS_V));
     if (offset != 0) {
       // Check for Z==0 and N==V
-      uint8_t nv = vm68k_state.cpu_flags & (CPU_FLAGS_N | CPU_FLAGS_V);
-      if (!(vm68k_state.cpu_flags & CPU_FLAGS_Z) && (nv == 0 || nv == (CPU_FLAGS_N | CPU_FLAGS_V))) {
+      if (do_branch) {
         vm68k_state.pc += offset;
       }
     }
     else {
-      fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
+      int16_t offset16 = read_be16();
+      if (do_branch) {
+        vm68k_state.pc += offset16;
+      }
     }
     return;
   }
@@ -411,7 +427,7 @@ static void execute_opcode(void)
       vm68k_state.pc += offset;
     }
     else {
-      vm68k_state.pc += I8(read_be16());
+      vm68k_state.pc += I16(read_be16());
     }
     return;
   }
@@ -493,11 +509,14 @@ static void execute_opcode(void)
     int8_t offset = LSB(vm68k_state.opcode);
     if (offset != 0) {
       if (vm68k_state.cpu_flags & CPU_FLAGS_Z) {
-        vm68k_state.pc += I8(offset);
+        vm68k_state.pc += offset;
       }
     }
     else {
-      fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
+      int16_t offset16 = read_be16();
+      if (vm68k_state.cpu_flags & CPU_FLAGS_Z) {
+        vm68k_state.pc += offset16;
+      }
     }
 
     return;

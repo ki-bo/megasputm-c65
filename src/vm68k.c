@@ -49,6 +49,7 @@ static uint32_t read_ea_memory_address(uint8_t size);
 static void write_be(uint8_t size, uint32_t addr, uint32_t val);
 static void parse_ea_src(void);
 static void parse_ea_dst(void);
+static void move_ea_src_to_dst(void);
 static uint32_t read_ea(uint8_t size);
 static void write_ea(uint8_t size, uint32_t val, uint8_t use_read_address);
 static void write_to_address(uint8_t size, uint32_t addr, uint32_t val);
@@ -114,15 +115,15 @@ void vm68k_init(void)
     .count    = sizeof(vm68k_state),
     .src_addr = LSB16(&vm68k_state),
     .src_bank = 0x00,
-    .dst_addr = LSB16(UNBANKED_PTR(&vm68k_saved_state)),
-    .dst_bank = BANK(UNBANKED_PTR(&vm68k_saved_state)),
+    .dst_addr = LSB16(&vm68k_saved_state),
+    .dst_bank = BANK(&vm68k_saved_state),
   };
 
    dmalist_restore_vm68k_state = (dmalist_t) {
     .command  = DMA_CMD_COPY,
     .count    = sizeof(vm68k_state),
-    .src_addr = LSB16(UNBANKED_PTR(&vm68k_saved_state)),
-    .src_bank = BANK(UNBANKED_PTR(&vm68k_saved_state)),
+    .src_addr = LSB16(&vm68k_saved_state),
+    .src_bank = BANK(&vm68k_saved_state),
     .dst_addr = LSB16(&vm68k_state),
     .dst_bank = 0x00,
   };
@@ -277,7 +278,7 @@ static void execute_opcode(void)
     return;
   }
 
-  // 0xexxx: LSR
+  // 0xexxx: LSR.W/LSL.W
   if (op_hi == 0xe0) {
     parse_ea_src();
     parse_ea_dst();
@@ -376,8 +377,7 @@ static void execute_opcode(void)
       }
     }
 
-    vm68k_state.ea.dst_reg  = vm68k_state.ea.src_reg;
-    vm68k_state.ea.dst_mode = vm68k_state.ea.src_mode << 5;
+    move_ea_src_to_dst();
     write_ea(16, new_val, 1);
     return;
   }
@@ -512,7 +512,33 @@ static void execute_opcode(void)
     return;
   }
 
-  // Dxxx: ADD.W src, Dn
+  // 0x044x: SUBI.W
+  if ((vm68k_state.opcode & 0xffc0) == 0x0440) {
+    uint16_t imm = read_be16();
+    parse_ea_src();
+    uint16_t dst = read_ea(16);
+    uint16_t res = dst - imm;
+
+    vm68k_state.cpu_flags = 0;
+    if (dst < imm) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_C;
+    }
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+    if ((MSB(dst) ^ MSB(imm)) & ((MSB(res) ^ MSB(dst))) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_V;
+    }
+
+    move_ea_src_to_dst();
+    write_ea(16, res, 1);
+    return;
+  }
+
+  // 0xdxxx: ADD.W src, Dn
   if ((vm68k_state.opcode & 0xf0e0) == 0xd000) {
     parse_ea_src();
     uint16_t src = read_ea(16);
@@ -538,6 +564,52 @@ static void execute_opcode(void)
     return;
   }
 
+  // 0x06[4,5,6]x: ADDI.W
+  if ((vm68k_state.opcode & 0xffc0) == 0x0640) {
+    uint16_t imm = read_be16();
+    parse_ea_src();
+    uint16_t dst = read_ea(16);
+    uint16_t res = dst + imm;
+
+    vm68k_state.cpu_flags = 0;
+    if (res < dst) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_C;
+    }
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+    if (~(MSB(dst) ^ MSB(imm)) & ((MSB(res) ^ MSB(dst))) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_V;
+    }
+
+    move_ea_src_to_dst();
+    write_ea(16, res, 1);
+    return;
+  }
+
+  // 0x024x: ANDI.W
+  if ((vm68k_state.opcode & 0xffc0) == 0x0240) {
+    uint16_t imm = read_be16();
+    parse_ea_src();
+    uint16_t dst = read_ea(16);
+    uint16_t res = dst & imm;
+
+    vm68k_state.cpu_flags = 0;
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+
+    move_ea_src_to_dst();
+    write_ea(16, res, 1);
+    return;
+  }
+
   // 0x4axx: TST.W
   if ((vm68k_state.opcode & 0xffc0) == 0x4a40) {
     parse_ea_src();
@@ -549,6 +621,29 @@ static void execute_opcode(void)
     }
     else if (MSB(result) & 0x80) {
       vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+
+    return;
+  }
+
+  // 0x4446: NEG.W D6
+  if (vm68k_state.opcode == 0x4446) {
+    int16_t src = I16(vm68k_state.d[6]);
+    int16_t res = 0 - src;
+    vm68k_state.d[6] = res;
+
+    vm68k_state.cpu_flags = 0;
+    if (res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_C;
+    }
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+    if (MSB(src) & MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_V;
     }
 
     return;
@@ -685,9 +780,6 @@ static uint32_t read_ea_memory_address(uint8_t size)
   if ((U8(addr >> 8) & 0xf0) == 0xf0 && U8(addr >> 16) == 0xdf) {
     fatal_error(ERR_READ_VM68K_IO_NOT_IMPLEMENTED);
   }
-  if (!(addr & 0xffff0000)) {
-    addr = U32(UNBANKED_PTR(addr));
-  }
   __auto_type p = HUGE_U8_PTR(addr);
 
   switch (size) {
@@ -715,9 +807,6 @@ static uint32_t read_ea_memory_address(uint8_t size)
 
 static void write_be(uint8_t size, uint32_t addr, uint32_t val)
 {
-  if (!(addr & 0xffff0000)) {
-    addr = U32(UNBANKED_PTR(addr));
-  }
   __auto_type p = HUGE_U8_PTR(addr);
 
   switch (size) {
@@ -753,6 +842,12 @@ static void parse_ea_dst(void)
   
   vm68k_state.ea.dst_reg  = MSB(tmp) & 0x07;
   vm68k_state.ea.dst_mode = LSB(tmp) & 0xe0;
+}
+
+static void move_ea_src_to_dst(void)
+{
+  vm68k_state.ea.dst_reg  = vm68k_state.ea.src_reg;
+  vm68k_state.ea.dst_mode = vm68k_state.ea.src_mode << 5;
 }
 
 static uint32_t read_ea(uint8_t size)

@@ -480,6 +480,11 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
 
 void actor_update_animation(uint8_t local_id)
 {
+  uint8_t global_id = local_actors.global_id[local_id];
+  if (actors.costume[global_id] == 0) {
+    return;
+  }
+
   uint8_t redraw_needed = 0;
 
   map_ds_resource(local_actors.res_slot[local_id]);

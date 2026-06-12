@@ -498,10 +498,6 @@ __task void vm_mainloop(void)
         //but we can only delay after the fact, into the next cycle...
         objects_drawn += (timer > 1) ? 3 : (timer) ? 15 : 0; 
       }
-      else {
-        //This will need testing when we have the MOD music
-        objects_drawn += (objects_drawn >> 1) + 1;
-      }
 
       if (objects_drawn) {
         //debug_out("most important code in the game... %d", objects_drawn);

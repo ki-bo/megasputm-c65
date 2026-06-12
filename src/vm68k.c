@@ -156,6 +156,7 @@ uint8_t vm68k_run(struct sound_slot *slot)
   vm68k_state.a[1] = HUGE_U8_PTR(slot->sample_data);
 
   vm68k_state.exit_subroutine = 0;
+  vm68k_state.return_address = NULL;
 
   while (!vm68k_state.exit_subroutine) {
     vm68k_state.opcode = read_be16();
@@ -193,8 +194,8 @@ static void unsupported_dst_ea(void)
 
 static void dump_regs(void)
 {
-  debug_msg("CVZN");
-  debug_out("%u%u%u%u", (vm68k_state.cpu_flags & CPU_FLAGS_C) != 0, (vm68k_state.cpu_flags & CPU_FLAGS_V) != 0, (vm68k_state.cpu_flags & CPU_FLAGS_Z) != 0, (vm68k_state.cpu_flags & CPU_FLAGS_N) != 0);
+  // debug_msg("CVZN");
+  // debug_out("%u%u%u%u", (vm68k_state.cpu_flags & CPU_FLAGS_C) != 0, (vm68k_state.cpu_flags & CPU_FLAGS_V) != 0, (vm68k_state.cpu_flags & CPU_FLAGS_Z) != 0, (vm68k_state.cpu_flags & CPU_FLAGS_N) != 0);
   for (uint8_t i = 0; i < 4; ++i) {
     // Not working due to compiler bug in Calypsi 5.17.1
     // debug_out2("  d[%u] = %lx", i, vm68k_state.d[i]);
@@ -221,36 +222,39 @@ static void execute_opcode(void)
     uint8_t size;
     switch (op_hi) {
       case 0x10:
-        size = 8;
+        size = 1;
         break;
       case 0x30:
-        size = 16;
+        size = 2;
         break;
       case 0x20:
-        size = 32;
+        size = 4;
         break;
     }
 
     uint32_t val = read_ea(size);
     write_ea(size, val, 0);
 
-    uint8_t neg;
-    if (size == 8) {
-      neg = I8(val) < 0;
-    }
-    else if (size == 16) {
-      neg = I16(val) < 0;
-    }
-    else {
-      neg = val < 0;
-    }
+    // Flags shall not get updated in case dst is An
+    if (vm68k_state.ea.dst_mode != 0x20) {
+      uint8_t neg;
+      if (size == 1) {
+        neg = I8(val) < 0;
+      }
+      else if (size == 2) {
+        neg = I16(val) < 0;
+      }
+      else {
+        neg = val < 0;
+      }
 
-    vm68k_state.cpu_flags = 0;
-    if (neg) {
-      vm68k_state.cpu_flags |= CPU_FLAGS_N;
-    }
-    if (!val) {
-      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+      vm68k_state.cpu_flags = 0;
+      if (neg) {
+        vm68k_state.cpu_flags |= CPU_FLAGS_N;
+      }
+      if (!val) {
+        vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+      }
     }
 
     return;
@@ -346,7 +350,7 @@ static void execute_opcode(void)
     }
 
     // Regular case: addq/subq.w - 16 bit
-    uint16_t old_val = read_ea(16);
+    uint16_t old_val = read_ea(2);
     uint16_t new_val = is_subq ? old_val - imm : old_val + imm;
 
     // Update flags
@@ -380,7 +384,7 @@ static void execute_opcode(void)
     }
 
     move_ea_src_to_dst();
-    write_ea(16, new_val, 1);
+    write_ea(2, new_val, 1);
     return;
   }
 
@@ -442,14 +446,23 @@ static void execute_opcode(void)
     return;
   }
 
-  // 0x60xx: BRA
-  if (MSB(vm68k_state.opcode) == 0x60) {
+  // 0x60xx: BRA / 0x61xx: BSR
+  if ((MSB(vm68k_state.opcode) & 0xfe) == 0x60) {
     if (LSB(vm68k_state.opcode) != 0) {
       int8_t offset = LSB(vm68k_state.opcode);
+      if (MSB(vm68k_state.opcode) & 1) {
+        // BSR
+        vm68k_state.return_address = vm68k_state.pc;
+      }
       vm68k_state.pc += offset;
     }
     else {
-      vm68k_state.pc += I16(read_be16()) - 2;
+      int16_t offset16 = I16(read_be16()) - 2;
+      if (MSB(vm68k_state.opcode) & 1) {
+        // BSR
+        vm68k_state.return_address = vm68k_state.pc;
+      }
+      vm68k_state.pc += offset16;
     }
     return;
   }
@@ -490,10 +503,10 @@ static void execute_opcode(void)
   if (op_hi == 0x90) {
     parse_ea_src();
     parse_ea_dst();
-    uint16_t src = read_ea(16);
+    uint16_t src = read_ea(2);
     vm68k_state.ea.src_reg  = vm68k_state.ea.dst_reg;
     vm68k_state.ea.src_mode = vm68k_state.ea.dst_mode >> 5;
-    uint16_t dst = read_ea(16);
+    uint16_t dst = read_ea(2);
     uint16_t res = dst - src;
 
     vm68k_state.cpu_flags = 0;
@@ -510,7 +523,7 @@ static void execute_opcode(void)
       vm68k_state.cpu_flags |= CPU_FLAGS_V;
     }
 
-    write_ea(16, res, 1);
+    write_ea(2, res, 1);
     return;
   }
 
@@ -518,7 +531,7 @@ static void execute_opcode(void)
   if ((vm68k_state.opcode & 0xffc0) == 0x0440) {
     uint16_t imm = read_be16();
     parse_ea_src();
-    uint16_t dst = read_ea(16);
+    uint16_t dst = read_ea(2);
     uint16_t res = dst - imm;
 
     vm68k_state.cpu_flags = 0;
@@ -536,14 +549,14 @@ static void execute_opcode(void)
     }
 
     move_ea_src_to_dst();
-    write_ea(16, res, 1);
+    write_ea(2, res, 1);
     return;
   }
 
   // 0xdxxx: ADD.W src, Dn
   if ((vm68k_state.opcode & 0xf0e0) == 0xd000) {
     parse_ea_src();
-    uint16_t src = read_ea(16);
+    uint16_t src = read_ea(2);
     uint8_t d_idx = (MSB(vm68k_state.opcode) >> 1) & 7;
     uint16_t dst = vm68k_state.d[d_idx];
     uint16_t res = dst + src;
@@ -566,11 +579,18 @@ static void execute_opcode(void)
     return;
   }
 
+  // 0xd2fc: ADDA.W #n, A1
+  if (vm68k_state.opcode == 0xd2fc) {
+    int16_t imm = read_be16();
+    vm68k_state.a[2] += imm;
+    return;
+  }
+
   // 0x06[4,5,6]x: ADDI.W
   if ((vm68k_state.opcode & 0xffc0) == 0x0640) {
     uint16_t imm = read_be16();
     parse_ea_src();
-    uint16_t dst = read_ea(16);
+    uint16_t dst = read_ea(2);
     uint16_t res = dst + imm;
 
     vm68k_state.cpu_flags = 0;
@@ -588,7 +608,7 @@ static void execute_opcode(void)
     }
 
     move_ea_src_to_dst();
-    write_ea(16, res, 1);
+    write_ea(2, res, 1);
     return;
   }
 
@@ -596,7 +616,7 @@ static void execute_opcode(void)
   if ((vm68k_state.opcode & 0xffc0) == 0x0240) {
     uint16_t imm = read_be16();
     parse_ea_src();
-    uint16_t dst = read_ea(16);
+    uint16_t dst = read_ea(2);
     uint16_t res = dst & imm;
 
     vm68k_state.cpu_flags = 0;
@@ -608,14 +628,14 @@ static void execute_opcode(void)
     }
 
     move_ea_src_to_dst();
-    write_ea(16, res, 1);
+    write_ea(2, res, 1);
     return;
   }
 
   // 0x4axx: TST.W
   if ((vm68k_state.opcode & 0xffc0) == 0x4a40) {
     parse_ea_src();
-    uint16_t result = read_ea(16);
+    uint16_t result = read_ea(2);
     // 68000: TST always clears V and C
     vm68k_state.cpu_flags = 0;
     if (!result) {
@@ -714,7 +734,7 @@ static void execute_opcode(void)
     parse_ea_src();
     uint16_t imm = read_be16();
     // debug_out("read_be16 imm %x pc=%x", imm, U16(vm68k_state.pc));
-    uint16_t dst = read_ea(16);
+    uint16_t dst = read_ea(2);
     vm68k_state.cpu_flags = 0;
     uint16_t diff = dst - imm;
     if (MSB(diff) & 0x80) {
@@ -796,7 +816,13 @@ static void execute_opcode(void)
  
   // 0x4e75: RTS
   if (vm68k_state.opcode == 0x4e75) {
-    vm68k_state.exit_subroutine = 1;
+    if (vm68k_state.return_address) {
+      vm68k_state.pc = vm68k_state.return_address;
+      vm68k_state.return_address = NULL;
+    }
+    else {
+      vm68k_state.exit_subroutine = 1;
+    }
     return;
   }
 
@@ -837,17 +863,17 @@ static uint32_t read_ea_memory_address(uint8_t size)
   __auto_type p = HUGE_U8_PTR(addr);
 
   switch (size) {
-    case 8:
+    case 1:
       ret = *p;
       break;
 
-    case 16:
+    case 2:
       vm68k_state.be.b[0] = p[1];
       vm68k_state.be.b[1] = p[0];
       ret = vm68k_state.be.w[0];
       break;
 
-    case 32:
+    case 4:
       vm68k_state.be.b[0] = p[3];
       vm68k_state.be.b[1] = p[2];
       vm68k_state.be.b[2] = p[1];
@@ -864,17 +890,17 @@ static void write_be(uint8_t size, uint32_t addr, uint32_t val)
   __auto_type p = HUGE_U8_PTR(addr);
 
   switch (size) {
-    case 8:
+    case 1:
       *p = val;
       break;
 
-    case 16:
+    case 2:
       vm68k_state.be.w[0] = val;
       p[0] = vm68k_state.be.b[1];
       p[1] = vm68k_state.be.b[0];
       break;
 
-    case 32:
+    case 4:
       vm68k_state.be.l = val;
       p[0] = vm68k_state.be.b[3];
       p[1] = vm68k_state.be.b[2];
@@ -911,16 +937,16 @@ static uint32_t read_ea(uint8_t size)
   switch (vm68k_state.ea.src_mode) {
     case 0: // 000 Dn
       ret = vm68k_state.d[vm68k_state.ea.src_reg];
-      if (size == 8) {
+      if (size == 1) {
         ret &= 0xff;
       }
-      else if (size == 16) {
+      else if (size == 2) {
         ret &= 0xffff;
       }
       break;
 
     case 1: // 001 An
-      if (size == 32) {
+      if (size == 4) {
         ret = U32(vm68k_state.a[vm68k_state.ea.src_reg]);
         break;
       }
@@ -928,8 +954,12 @@ static uint32_t read_ea(uint8_t size)
       unsupported_src_ea();
 
     case 2: // 010 (An)
+    case 3: // 011 (An)+
       vm68k_state.memory_read_addr = U32(vm68k_state.a[vm68k_state.ea.src_reg]);
       ret = read_ea_memory_address(size);
+      if (vm68k_state.ea.src_mode == 3) {
+        vm68k_state.a[vm68k_state.ea.src_reg] += size;
+      }
       break;
 
     case 5: // 101 d16(An)
@@ -941,13 +971,27 @@ static uint32_t read_ea(uint8_t size)
       break;
     }
 
+    case 6: // 110 d8(An, Xn)
+    {
+      uint16_t ext = read_be16();
+      uint8_t reg_id = MSB(ext) >> 4;
+      if (reg_id & 8) {
+        unsupported_src_ea();
+      }
+      int32_t index = (MSB(ext) & 0x08) ? I32(vm68k_state.d[reg_id]) : I16(vm68k_state.d[reg_id]);
+      index += I8(ext);
+      vm68k_state.memory_read_addr = U32(vm68k_state.a[vm68k_state.ea.src_reg]) + index;
+      ret = read_ea_memory_address(size);
+      break;
+    }
+
     case 7: // 111 100 #imm.w / #imm.l
       if (vm68k_state.ea.src_reg == 4) {
-        if (size == 16) {
+        if (size == 2) {
           ret = read_be16();
           break;
         }
-        else if (size == 32) {
+        else if (size == 4) {
           ret = read_be32();
           break;
         }
@@ -969,8 +1013,20 @@ static void write_ea(uint8_t size, uint32_t val, uint8_t use_read_address)
       vm68k_state.d[vm68k_state.ea.dst_reg] = val;
       break;
 
+    case 0x20: // 001 An
+      // other sizes than 4 (long) would require handling of sign extension and such, but not needed for our use case
+      if (size != 4) {
+        unsupported_dst_ea();
+      }
+      vm68k_state.a[vm68k_state.ea.dst_reg] = HUGE_U8_PTR(val);
+      break;
+
     case 0x40: // 010 (An)
+    case 0x60: // 011 (An)+
       write_to_address(size, U32(vm68k_state.a[vm68k_state.ea.dst_reg]), val);
+      if (vm68k_state.ea.dst_mode == 0x60) {
+        vm68k_state.a[vm68k_state.ea.dst_reg] += size;
+      }
       break;
 
     case 0xa0: // 101 d16(An)
@@ -982,10 +1038,9 @@ static void write_ea(uint8_t size, uint32_t val, uint8_t use_read_address)
     }
 
     case 0xe0: // 111 001 abs.l
-      if (vm68k_state.ea.dst_reg == 1 && size == 16) {
-        uint16_t val16 = val;
+      if (vm68k_state.ea.dst_reg == 1) {
         uint32_t addr = use_read_address ? vm68k_state.memory_read_addr : read_be32();
-        write_to_address(size, addr, val16);
+        write_to_address(size, addr, val);
         break;
       }
 
@@ -1002,7 +1057,7 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
 
   // I/O register DMACON
   if (addr == DMACON) {
-    if (size != 16) {
+    if (size != 2) {
       fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
     }
     uint16_t val16 = val;

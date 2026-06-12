@@ -363,6 +363,7 @@ static void execute_opcode(void)
       if (old_val < imm) {
         vm68k_state.cpu_flags |= CPU_FLAGS_C;
       }
+      // this simplified V expression works as imm is always a positive number 1-8
       if ((MSB(old_val) & ~MSB(new_val)) & 0x80) {
         vm68k_state.cpu_flags |= CPU_FLAGS_V;
       }
@@ -372,6 +373,7 @@ static void execute_opcode(void)
       if (old_val > new_val) {
         vm68k_state.cpu_flags |= CPU_FLAGS_C;
       }
+      // this simplified V expression works as imm is always a positive number 1-8
       if (!(MSB(old_val) & 0x80) && (MSB(new_val) & 0x80)) {
         vm68k_state.cpu_flags |= CPU_FLAGS_V;
       }
@@ -721,7 +723,7 @@ static void execute_opcode(void)
     if (!diff) {
       vm68k_state.cpu_flags |= CPU_FLAGS_Z;
     }
-    if ((MSB(dst) & ~MSB(diff)) & 0x80) {
+    if ((MSB(dst) ^ MSB(imm)) & (MSB(dst) ^ MSB(diff)) & 0x80) {
       vm68k_state.cpu_flags |= CPU_FLAGS_V;
     }
     if (imm > dst) {
@@ -729,16 +731,68 @@ static void execute_opcode(void)
     }
     return;
   }
-  
- if (vm68k_state.opcode == 0x48e7 || vm68k_state.opcode == 0x4cdf) {
-   // 0xe748: 48E7: MOVEM.L
-   // 0xdf4c: 4CDF: MOVEM.L
-   // Stack push/pull are only used to save/restore registers at beginning/end of the routine
-   // We can ignore that -> noop
-   // Skip parameter word
+
+  // 0xb242: CMP.W D2, D1
+  // special version of opcode only used once, thus we just implement that special case here
+  if (vm68k_state.opcode == 0xb242) {
+    uint16_t dst = vm68k_state.d[1];
+    uint16_t src = vm68k_state.d[2];
+    uint16_t res = dst - src;
+
+    vm68k_state.cpu_flags = 0;
+    if (MSB(res) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_N;
+    }
+    if (!res) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_Z;
+    }
+    if ((MSB(dst) ^ MSB(src)) & (MSB(dst) ^ MSB(res)) & 0x80) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_V;
+    }
+    if (src > dst) {
+      vm68k_state.cpu_flags |= CPU_FLAGS_C;
+    }
+
+    return;
+  }
+
+  // 0xcxxx: EXG.L
+  if ((MSB(vm68k_state.opcode) & 0xf1) == 0xc1) {
+    uint8_t r1 = (MSB(vm68k_state.opcode) >> 1) & 7;
+    uint8_t r2 = LSB(vm68k_state.opcode) & 7;
+    uint8_t mode = LSB(vm68k_state.opcode) & 0xf8;
+
+    uint32_t tmp;
+    switch (mode) {
+      case 0x40:
+        tmp = vm68k_state.d[r1];
+        vm68k_state.d[r1] = vm68k_state.d[r2];
+        vm68k_state.d[r2] = tmp;
+        return;
+      case 0x48:
+        tmp = U32(vm68k_state.a[r1]);
+        vm68k_state.a[r1] = vm68k_state.a[r2];
+        vm68k_state.a[r2] = HUGE_U8_PTR(tmp);
+        return;
+      case 0x88:
+        tmp = vm68k_state.d[r1];
+        vm68k_state.d[r1] = U32(vm68k_state.a[r2]);
+        vm68k_state.a[r2] = HUGE_U8_PTR(tmp);
+        return;
+    }
+
+    // If none of the modes was found, then this was not an EXG.L opcode, so continue checking for other opcodes and don't return
+  }
+
+  if (vm68k_state.opcode == 0x48e7 || vm68k_state.opcode == 0x4cdf) {
+    // 0xe748: 48E7: MOVEM.L
+    // 0xdf4c: 4CDF: MOVEM.L
+    // Stack push/pull are only used to save/restore registers at beginning/end of the routine
+    // We can ignore that -> noop
+    // Skip parameter word
     vm68k_state.pc += 2;
     return;
- }
+  }
  
   // 0x4e75: RTS
   if (vm68k_state.opcode == 0x4e75) {

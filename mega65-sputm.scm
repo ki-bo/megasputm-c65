@@ -120,7 +120,7 @@
 
         ; memory for main program bss data and soft stack
         (block cstack (size #x0500))
-        (memory bss_main_hi (address (#xe100 . #xfff9))
+        (memory bss_main_hi (address (#xe200 . #xfff9))
                 (section
                         bss_sound_mod
                         zdata
@@ -251,7 +251,7 @@
         ;;;; ********************************************
 
         ; memory holding code_main_private section (will be mapped to 0x3000 during execution)
-        (memory m0-3 (address (#xc000 . #xe0ff))
+        (memory m0-3 (address (#xc000 . #xe1ff))
                 (section
                         (bank0_c000 #xc000)
                         (cdata_main #xe000)

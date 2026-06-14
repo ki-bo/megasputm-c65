@@ -34,9 +34,22 @@ uint8_t	judeLogClrToSys(uint16_t colour){
     "   jsr _judeLogClrToSys \n"
     : "=Ka" (result)
     : "Ka" ((uint8_t)(colour & 0xff)), "Kx" ((uint8_t)(colour >> 8))
+    : "a", "x", "y"
     );
 
   return result;
+};
+
+void	judeEraseBkg(uint16_t colour){
+  __asm(
+    " .extern _judeEraseBkg \n"
+    "   lda %0 \n"
+    "   ldx %1 \n"
+    "   jsr _judeEraseBkg \n"
+    : 
+    : "Kzp8" ((uint8_t)(colour & 0xff)), "Kzp8" ((uint8_t)(colour >> 8))
+    : "a", "x", "z"
+    );
 };
 
 

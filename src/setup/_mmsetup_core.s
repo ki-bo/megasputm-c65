@@ -864,12 +864,12 @@ labeldata:
 headerdata:
   .byte 0x28, 0x03, 0x44, 0x00        ;4
 headerlabel:
-  .ascii "MANIAC MANSION"
-  .byte 0xa0, 0xa0                    ;16
+  .ascii "ZAK MCKRACKEN"
+  .byte 0xa0, 0xa0, 0xa0              ;16
 headerpadding0:
   .byte 0xa0, 0xa0                    ;2
 headerlabelid:
-  .byte 'M', 0xa0                     ;2
+  .byte 'Z', 0xa0                     ;2
 headerpadding1:
   .byte 0xa0                          ;1
 headerdiskid:

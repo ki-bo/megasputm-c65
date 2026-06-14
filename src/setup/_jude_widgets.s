@@ -60,7 +60,7 @@
 	.extern		judeDownCtrl
 	.extern		judeDeActivateCtrl
 	.extern		judeActivateCtrl
-	.extern		judeEraseBkg
+	.extern		_judeEraseBkg
 	.extern		_judeDrawText
 	.extern		_judeDrawTextDirect
 	.extern		judeDrawAccel
@@ -270,7 +270,7 @@ draw$:
 		sta	zp:zregAb0
 		stx	zp:zregAb1
 
-		jsr	judeEraseBkg
+		jsr	_judeEraseBkg
 
 		lda	#0x00
 		sta	zp:zregAb2
@@ -502,7 +502,7 @@ judeDefEdtPresent:
 		ldx	#.byte1 CLR_TEXT
 		stx	zp:zregAb1
 
-		jsr	judeEraseBkg
+		jsr	_judeEraseBkg
 
 		ldz	#CONTROL__textoffx
 		;nop

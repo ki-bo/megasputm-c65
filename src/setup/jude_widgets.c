@@ -107,13 +107,16 @@ void judePrgBarPresent(void) {
   progressRealise();
 }
 
-const char str_lbx_prior[] = "[UP]";
-const char str_lbx_next[]  = "[DOWN]";
+
 
 //LISTBOX
 
-#define RECAST_T(type, source)((type __huge *)(source))
+const char str_lbx_prior[] = "[UP]";
+const char str_lbx_next[]  = "[DOWN]";
 
+
+/*
+#define RECAST_T(type, source)((type __huge *)(source))
 
 void judeLBxPresent(void) {
 	uint32_t data; // data
@@ -199,7 +202,7 @@ void judeLBxPresent(void) {
       y++;
       n++;
       
-      lineptr+= RECAST_T(judeListBox_t, self)->linewidth /*64*/;	
+      lineptr+= RECAST_T(judeListBox_t, self)->linewidth;	
       lines--;
     }
 
@@ -226,68 +229,189 @@ void judeLBxPresent(void) {
     }
   }
 }
+*/
+
+
+void judeLBxPresent(void) {
+	karlFarPtr_t data;
+	judeListBox_t *self;
+
+	uint8_t lines = 0;
+	uint16_t colour = CLR_TEXT;
+	uint16_t clrtmp;
+	uint32_t lineptr;
+	uint8_t y, x, w, f, f2, n, pgh, pgl, pgm, cl;
+
+	self = (judeListBox_t *)(zptrself);
+	karlObjExcludeState(STATE_DIRTY);
+
+	f = self->_control._element._object.state & STATE_ENABLED;
+	if 	(!f)
+		colour = CLR_SHADOW;
+
+	y = self->_control._element.posy;
+	x = self->_control._element.posx;
+	w = self->_control._element.width;
+
+	cl = (self->currline == 0xFF) ? 0 : self->currline;
+
+	data = self->lines_p;
+
+	pgl = (self->linesoff > 0) ? 1 : 0;
+	pgm = ((self->linescnt - self->linesoff) > (self->_control._element.height - pgl)) ? 1 : 0;
+	pgh = self->_control._element.height - (pgl + pgm);
+
+	lines = pgh;
+
+	if  (lines > self->linescnt) {
+		lines = self->linescnt; 
+  } else if ((lines + self->linesoff) > self->linescnt) {
+		lines = self->linescnt - self->linesoff;
+  }
+
+	f2 = (self->_control._element._object.state & STATE_PICKED);
+	self->_control._element._object.tag = 1;
+
+	judeEraseBkg(colour);
+
+	if (lines) {
+    n = 0;
+    lineptr = (uint32_t)data + (self->linewidth * self->linesoff);
+
+    if 	(pgl) {
+      data = (karlFarPtr_t)(str_lbx_prior);
+
+       if  (cl == n)
+         clrtmp = (f) ? (self->_control._element._object.state & STATE_ACTIVE) ? CLR_MONEY : CLR_PAPER  :  colour;
+       else
+         clrtmp = colour;
+
+      if ((self->hotline == n) && f && f2)
+        clrtmp = CLR_FOCUS;
+
+      judeEraseLine(w, x, y, clrtmp);
+      
+      // need to calculate indent outside of the parameter passing due to compiler bug in Calypsi 5.8.1
+      uint8_t indent = (uint8_t)(w - sizeof(str_lbx_prior) - 1) >> 1;
+      judeDrawTextDirect(clrtmp, indent, w, 0x00, x, y, 0, (uint32_t)data);
+      y++;
+      n++;
+    }
+
+    while (lines) {
+      if  (self->selline == (n + self->linesoff - pgl))
+        clrtmp = (f) ? CLR_FOCUS : CLR_PAPER;
+      else if  (cl == n)
+        clrtmp = (f) ? (self->_control._element._object.state & STATE_ACTIVE) ? CLR_MONEY : CLR_PAPER  : colour;
+      else
+        clrtmp = colour;
+
+      if ((self->hotline == n) && f && f2)
+        clrtmp = (clrtmp == CLR_FOCUS) ? CLR_PAPER : CLR_FOCUS;
+
+      judeEraseLine(w, x, y, clrtmp);
+      judeDrawTextDirect(clrtmp, 0, w, 0x00, x, y, 0, lineptr);
+      y++;
+      n++;
+      
+      lineptr+= self->linewidth;	
+      lines--;
+    }
+
+    if 	(pgm) {
+       if  (cl == n)
+         clrtmp = (f) ? (self->_control._element._object.state & STATE_ACTIVE) ? CLR_MONEY : CLR_PAPER : colour;
+       else
+         clrtmp = colour;
+
+      if ((self->hotline == n) && f && f2)
+        clrtmp = CLR_FOCUS;
+
+      data = (karlFarPtr_t)(str_lbx_next);
+
+      judeEraseLine(w, x, y, clrtmp);
+
+      uint8_t indent = (uint8_t)(w - sizeof(str_lbx_next) - 1) >> 1;
+      judeDrawTextDirect(clrtmp, indent, w, 0x00, x, y, 0, (uint32_t)data);
+
+      // y++;
+      // n++;
+      // lines--;
+    }
+  }
+}
 
 void judeLBxChange(void) {
 	karlFarPtr_t data;
 	judeListBox_t *self;
-	uint8_t dwn, flg = 0;
-	uint8_t h;
+	uint8_t dwn, flg, pgl, pgm;//, btns;
 	
   void (*sel)(void);
 
 	self = (judeListBox_t *)(zptrself);
 
 	flg = (self->_control._element._object.state & (STATE_ENABLED | STATE_VISIBLE));
-
 	dwn = (flg && (self->_control._element._object.state & STATE_DOWN));
 
-	if  (flg && (mouseXCol >= self->_control._element.posx) && 
+  pgl = (self->linesoff > 0) ? 1 : 0;
+  pgm = ((self->linescnt - self->linesoff) > (self->_control._element.height - pgl)) ? 1 : 0;
+  //btns = pgl + pgm;
+
+	if  (flg && 
+      (mouseXCol >= self->_control._element.posx) && 
       (mouseXCol < (self->_control._element.posx + self->_control._element.width)) && 
       (mouseYRow >= self->_control._element.posy) &&   
       (mouseYRow < (self->_control._element.posy + self->_control._element.height))) {
 
     self->hotline = mouseYRow - self->_control._element.posy;
-    if  (self->hotline >= self->linescnt) 
+    if  (!pgl && (self->hotline >= self->linescnt)) { 
       self->hotline = self->linescnt - 1;
-    if  (self->hotline > (self->linescnt - self->linesoff))
+    } else if  (pgl && (self->hotline > (self->linescnt - self->linesoff))) {
       self->hotline = self->linescnt - self->linesoff;
+    }
 
     self->_control._element._object.tag = 0;
 
-    karlObjIncludeState(STATE_DIRTY);
+		if  (dwn) {
+			uint8_t h = (self->_control._element.height - 2 /*btns*/ );
 
-		if  (self->_control._element._object.state & STATE_DOWN) {
-      uint8_t btns = (self->linesoff >= (self->_control._element.height - 1)) ?
-          (self->linescnt >= (self->linesoff + self->_control._element.height - 2)) ? 2 : 1 : 0;
+      self->currline = self->hotline;
 
-			h = (self->_control._element.height - btns);
-
-			if  ((self->linesoff > 0) && (self->hotline == 0)) {
-				if  ((self->linesoff - h) <= 0)
+			if  (pgl && (self->hotline == 0)) {
+				if  (h >= self->linesoff)
 					self->linesoff = 0;
 				else 
-					self->linesoff-= h + 1;
-				flg = 0;
-			} else if ((self->hotline == (self->_control._element.height - 1)) && 
-                 ((self->linescnt - self->linesoff) > h)) {
-				if ((self->linesoff + h) > self->linescnt)
-					self->linesoff = self->linescnt - h - 1;
-				else
-					self->linesoff+= h - 1;
+					self->linesoff -= h;
 
-				flg = 0;
-			}
+        //dengland Work-around for scrolling with different buttons up/down
+        if (self->linesoff == 1) 
+          self->linesoff = 0;  
+        
+				// flg = 0;
+        dwn = 0;
+  			// self->currline = 0xff;
+			} else if ((self->hotline == (self->_control._element.height - 1)) && pgm) {
+  			self->linesoff += h;
+
+        if ((self->linesoff + h) > self->linescnt)
+					self->linesoff = self->linescnt - self->_control._element.height + 1;
+
+        // flg = 0;
+        dwn = 0;
+	  		// self->currline = 0xff;
+  		}
 		}
 
 		if (!flg) {
-			self->hotline = 0x00;
+	    self->hotline = 0x00;
 			self->currline = 0x00;
 		} else if (dwn) {
-			self->currline = self->hotline;
+			// self->currline = self->hotline;
 		}
 	};
 	
 	judeDefCtlChange();
+  // karlObjIncludeState(STATE_DIRTY);
 
 	if (dwn && flg && (self->currline != 0xFF)) {
 		self->selline = self->linesoff + self->currline - ((self->linesoff > 0) ? 1 : 0);

@@ -1576,6 +1576,8 @@ static void start_sound(void)
 {
   //debug_scr("start-sound");
   uint8_t sound_id = resolve_next_param8();
+  vm_write_var(VAR_LAST_SOUND, sound_id);
+
   if (use_sid_sounds) {
     c64_start_sound(sound_id, C64SOUND_FLAG_SCRIPT);
   }

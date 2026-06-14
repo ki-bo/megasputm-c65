@@ -187,8 +187,7 @@ void res_provide_music(uint8_t id)
   }
   SAVE_CS_AUTO_RESTORE
   MAP_CS_DISKIO
-  uint16_t chunk_size = diskio_start_resource_loading(RES_TYPE_SOUND, id);
-  debug_out("Music %u size %x", id, chunk_size);
+  diskio_start_resource_loading(RES_TYPE_SOUND, id);
   diskio_continue_resource_loading(HUGE_U8_PTR(MUSIC_DATA));
   music_res_loaded = id;
 }

@@ -321,7 +321,7 @@ void actor_walk_to_object(uint8_t actor_id, uint16_t object_id)
     return;
   }
 
-  debug_out("object: %u", object_id);
+  // debug_out("object: %u", object_id);
 
   uint8_t x             = object_hdr->walk_to_x;
   uint8_t y             = (object_hdr->walk_to_y_and_preposition & 0x1f) << 2;

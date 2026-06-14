@@ -1817,6 +1817,9 @@ static void handle_input(void)
       if (use_sid_sounds) {
         c64_mute_sounds(1);
       }
+      else {
+        sound_mute_sounds(1);
+      }
 
       while (1) {
         if (input_key_pressed) {
@@ -1825,6 +1828,9 @@ static void handle_input(void)
             
             if (use_sid_sounds) {
               c64_mute_sounds(0);
+            }
+            else {
+              sound_mute_sounds(0);
             }
 
             wait_for_jiffy();  // this resets the elapsed jiffies timer

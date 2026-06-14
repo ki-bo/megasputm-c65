@@ -227,6 +227,11 @@ void sound_handle_play_triggers(void)
   active_sound_triggers = 0;
 }
 
+void sound_mute_sounds(uint8_t enable_mute)
+{
+  DMA.aud_ctrl = enable_mute ? 0 : 0x90;
+}
+
 #pragma clang section text="code_sound_mod" data="data_sound_mod" rodata="cdata_sound_mod" bss="bss_sound_mod"
 void sound_reset(void)
 {
@@ -255,7 +260,7 @@ void sound_stop_finished_slots(void)
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i< NUM_SOUND_SLOTS; ++i, ++slot) {
     if (slot->id != 0xff && (slot->flags & SOUND_FLAGS_FINISHED)) {
-      debug_out("stop finished sound %u in slot %u", slot->id, i);
+      // debug_out("stop finished sound %u in slot %u", slot->id, i);
       stop_slot(slot);
     }
   }
@@ -291,12 +296,11 @@ void sound_process(void)
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i < 2; ++i, ++slot) {
     if (slot->id != 0xff && !(slot->flags & SOUND_FLAGS_FINISHED)) {
-      debug_out("u%u,%u", slot->id, i);
-      POKE(0xd020, 1);
+      // POKE(0xd020, 1);
       if (vm68k_run(slot)) {
         slot->flags |= SOUND_FLAGS_FINISHED;
       }
-      POKE(0xd020, 0);
+      // POKE(0xd020, 0);
     }
   }
 }
@@ -312,7 +316,7 @@ static void play(uint8_t sound_id)
 {
   SAVE_DS_AUTO_RESTORE
 
-  debug_out("sound play %d", sound_id);
+  // debug_out("sound play %d", sound_id);
   if (!sound_id) {
     // sound id 0 is not valid
     return;
@@ -410,7 +414,7 @@ static void play(uint8_t sound_id)
     slot->flags &= ~SOUND_FLAGS_DEFERRABLE;
   }
 
-  debug_out("start sound %u in slot %u", sound_id, i);
+  // debug_out("start sound %u in slot %u", sound_id, i);
   start_slot(slot);
 
   // setting the id will enable updates from within the irq, so we only set it once everything else is done
@@ -429,9 +433,9 @@ static void start_slot(struct sound_slot *slot)
   if (flags & 0x0f) {
     // Sound slot is using actual channels, execute start routine
     slot->flags |= SOUND_FLAGS_INIT;
-    POKE(0xd020, 2);
+    // POKE(0xd020, 2);
     vm68k_run(slot);
-    POKE(0xd020, 0);
+    // POKE(0xd020, 0);
     slot->flags &= ~SOUND_FLAGS_INIT;
   }
 }
@@ -453,7 +457,7 @@ static void stop(uint8_t sound_id)
 
 static void play_music(uint8_t music_id)
 {
-  debug_out("music play %d", music_id);
+  // debug_out("music play %d", music_id);
 
   struct music_params *params;
   uint8_t i;

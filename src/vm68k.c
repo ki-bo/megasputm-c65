@@ -143,7 +143,7 @@ uint8_t vm68k_run(struct sound_slot *slot)
     vm_running = 1;
   }
   else if (vm_running) {
-    POKE(0xd020, 3);
+    //POKE(0xd020, 3);
     dma_trigger(&dmalist_save_vm68k_state);
   }
 
@@ -171,7 +171,7 @@ uint8_t vm68k_run(struct sound_slot *slot)
     vm_running = 0;
   }
   else if (vm_running) {
-    POKE(0xd020, 0);
+    //POKE(0xd020, 0);
     dma_trigger(&dmalist_restore_vm68k_state);
   }
 
@@ -1066,6 +1066,9 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
       uint8_t chan_mask = LSB(val16);
       for (uint8_t i = 0; i < 4; ++i, chan_mask >>= 1) {
         if (chan_mask & 1) {
+          // we re-enable audio again each time a channel is enabled, because the user could enter the FREEZER at any time which will always
+          // disable audio DMA again...
+          DMA.aud_ctrl |= 0x90;
           sound_enable_channel(i,  ADMA_CHLOOP_MASK);
         }
       }

@@ -400,6 +400,10 @@ void actor_next_step(uint8_t local_id)
     return;
   }
 
+  // make sure we reset the walking state if no turning is happening, otherwise a stale walking state of a turn might trigger a 
+  // restart of anmiation at the next box boundary (when start_walking is triggered again)
+  local_actors.walking[local_id] = WALKING_STATE_CONTINUE;
+
   do_step(actor_id, local_id);
 }
 

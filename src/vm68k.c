@@ -245,7 +245,7 @@ static void execute_opcode(void)
         neg = I16(val) < 0;
       }
       else {
-        neg = val < 0;
+        neg = I32(val) < 0;
       }
 
       vm68k_state.cpu_flags = 0;
@@ -430,7 +430,7 @@ static void execute_opcode(void)
 
   // 0x8x7c: or.w #n, Dx
   if ((vm68k_state.opcode & 0xf1ff) == 0x807c) {
-    uint8_t reg_id = MSB(vm68k_state.opcode) >> 1;
+    uint8_t reg_id = (MSB(vm68k_state.opcode) >> 1) & 7;
     operand = read_be16();
     uint16_t res = vm68k_state.d[reg_id] | operand;
     vm68k_state.d[reg_id] = res;
@@ -582,7 +582,7 @@ static void execute_opcode(void)
   // 0xd2fc: ADDA.W #n, A1
   if (vm68k_state.opcode == 0xd2fc) {
     int16_t imm = read_be16();
-    vm68k_state.a[2] += imm;
+    vm68k_state.a[1] += imm;
     return;
   }
 
@@ -1032,7 +1032,7 @@ static void write_ea(uint8_t size, uint32_t val, uint8_t use_read_address)
     case 0xa0: // 101 d16(An)
     {
       uint32_t addr = use_read_address ? vm68k_state.memory_read_addr
-                                       : U32(vm68k_state.a[vm68k_state.ea.dst_reg] + read_be16());
+                                       : U32(vm68k_state.a[vm68k_state.ea.dst_reg] + I16(read_be16()));
       write_to_address(size, addr, val);
       break;
     }
@@ -1114,7 +1114,7 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
         }
         else {
           val <<= 1; // convert length from words to samples
-          dma_ch->top_addr = dma_ch->base_addr.addr16 + val - 1;
+          dma_ch->top_addr = dma_ch->base_addr.addr16 + val;
         }
         break;
 

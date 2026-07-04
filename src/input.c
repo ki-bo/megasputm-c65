@@ -206,10 +206,10 @@ static int8_t apply_acceleration(int8_t value)
         : "Ka"(value)
         : "a", "x");
 
-  if (abs_diff > 15) {
+  if (abs_diff > 10) {
     return value << 2;
   }
-  if (abs_diff > 10) {
+  if (abs_diff > 5) {
     return value << 1;
   }
   return value;

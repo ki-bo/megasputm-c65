@@ -31,13 +31,15 @@ enum {
 
 struct sound_slot {
   uint8_t       id;
-  uint8_t       type;
+  uint8_t       slot_id;
   uint8_t       flags;
   uint8_t       priority;
-  uint8_t       res_slot;
+  uint8_t       sfx_slot;
   uint8_t      *priv_data;
   int8_t __far *sample_data;
 };
+
+extern uint8_t sfx_slot_id[3];
 
 // code_init functions
 void sound_init(void);

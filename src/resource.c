@@ -139,7 +139,7 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
       //debug_out("check music for %u", id);
       if (sound_is_music_id(id)) {
         //debug_msg("is music");
-        res_provide_music(id);
+        res_preload_music(id);
         return 0;
       }
     }
@@ -178,6 +178,14 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
 #endif
 
   return allocated_page;
+}
+
+void res_preload_music(uint8_t id)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_DISKIO
+  diskio_start_resource_loading(RES_TYPE_SOUND, id);
+  diskio_continue_resource_loading(NULL);
 }
 
 void res_provide_music(uint8_t id)

@@ -36,11 +36,14 @@ enum res_type_flags_t {
   RES_ACTIVE_MASK = 0x40
 };
 
+extern uint8_t music_res_loaded;
+
 // code_init functions
 void res_init(void);
 
 // code_main functions
 uint8_t res_provide(uint8_t type_and_flags, uint8_t id, uint8_t hint);
+void res_preload_music(uint8_t id);
 void res_provide_music(uint8_t id);
 void res_deactivate_and_unlock_all(void);
 uint8_t __huge *res_get_huge_ptr(uint8_t slot);

@@ -751,8 +751,12 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
   */
 void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
 {
-  *(uint16_t __huge *)target_ptr = cur_chunk_size;
-  target_ptr += 2;
+  uint8_t do_copy = target_ptr != NULL;
+
+  if (do_copy) {
+    *(uint16_t __huge *)target_ptr = cur_chunk_size;
+    target_ptr += 2;
+  }
   cur_chunk_size -= 2;
 
   while (cur_chunk_size != 0) {
@@ -760,8 +764,10 @@ void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
     bytes_left_in_block -= cur_block_read_ptr;
     
     uint8_t bytes_to_read = min(cur_chunk_size, bytes_left_in_block);
-    for (uint8_t i = 0; i < bytes_to_read; ++i) {
-      *target_ptr++ = FDC.data ^ 0xff;
+    if (do_copy) {
+      for (uint8_t i = 0; i < bytes_to_read; ++i) {
+        *target_ptr++ = FDC.data ^ 0xff;
+      }
     }
     
     cur_chunk_size -= bytes_to_read;

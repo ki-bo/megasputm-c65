@@ -219,3 +219,6 @@ void map_ds_resource(uint8_t res_page);
   * Code section: code
   */
 uint8_t *map_ds_room_offset(uint16_t room_offset);
+
+void map_ds_sfx(uint8_t sfx_slot_id);
+

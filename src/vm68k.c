@@ -53,7 +53,6 @@ static void move_ea_src_to_dst(void);
 static uint32_t read_ea(uint8_t size);
 static void write_ea(uint8_t size, uint32_t val, uint8_t use_read_address);
 static void write_to_address(uint8_t size, uint32_t addr, uint32_t val);
-static void map_sound_res(uint8_t page);
 
 // type definitions
 
@@ -135,16 +134,27 @@ void vm68k_init(void)
 
 uint8_t vm68k_run(struct sound_slot *slot)
 {
-  map_sound_res(slot->res_slot);
+  uint32_t map_regs_save;
+  uint8_t  is_irq = util_flags & UTIL_FLAGS_IS_IRQ;
+
+  if (is_irq) {
+    map_regs_save = map_regs.quad;
+    map_regs.cs = 0x2140; // force CS_SOUND mapping in irq context
+  }
+
+  map_ds_sfx(slot->sfx_slot);
 
   // if we are outside the irq, we flag we are using the global vm state so the irq knows whether it
   // has to save/restore that state in case it interrupts our routine
-  if (!(util_flags & UTIL_FLAGS_IS_IRQ)) {
+  if (!is_irq) {
     vm_running = 1;
   }
-  else if (vm_running) {
-    //POKE(0xd020, 3);
-    dma_trigger(&dmalist_save_vm68k_state);
+  else {
+    map_regs.quad = map_regs_save;
+    if (vm_running) {
+      //POKE(0xd020, 3);
+      dma_trigger(&dmalist_save_vm68k_state);
+    }
   }
 
   // sound code always starts at offset 0xa
@@ -182,13 +192,13 @@ uint8_t vm68k_run(struct sound_slot *slot)
 
 static void unsupported_src_ea(void)
 {
-  debug_out(" vm68k_state.opcode=%x, src_reg=%x, src_mode=%x", vm68k_state.opcode, vm68k_state.ea.src_reg, vm68k_state.ea.src_mode); 
+  //debug_out(" vm68k_state.opcode=%x, src_reg=%x, src_mode=%x", vm68k_state.opcode, vm68k_state.ea.src_reg, vm68k_state.ea.src_mode); 
   fatal_error(ERR_UNIMPLEMENTED_EA_SRC);
 }
 
 static void unsupported_dst_ea(void)
 {
-  debug_out(" vm68k_state.opcode=%x, dst_reg=%x, dst_mode=%x", vm68k_state.opcode, vm68k_state.ea.dst_reg, vm68k_state.ea.dst_mode); 
+  //debug_out(" vm68k_state.opcode=%x, dst_reg=%x, dst_mode=%x", vm68k_state.opcode, vm68k_state.ea.dst_reg, vm68k_state.ea.dst_mode); 
   fatal_error(ERR_UNIMPLEMENTED_EA_DST);
 }
 
@@ -200,13 +210,13 @@ static void dump_regs(void)
     // Not working due to compiler bug in Calypsi 5.17.1
     // debug_out2("  d[%u] = %lx", i, vm68k_state.d[i]);
     uint32_t tmp = vm68k_state.d[i];
-    debug_out2("  d[%u] = %lx", i, tmp);
+    //debug_out2("  d[%u] = %lx", i, tmp);
   }
   debug_msg("");
   for (uint8_t i = 0; i < 4; ++i) {
-    debug_out2("  a[%u] = %lx", i, (uint32_t)vm68k_state.a[i]);
+    //debug_out2("  a[%u] = %lx", i, (uint32_t)vm68k_state.a[i]);
   }
-  debug_msg("");
+  //debug_msg("");
 }
 
 static void execute_opcode(void)
@@ -1133,22 +1143,5 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
 
   // Regular memory write operation
   write_be(size, addr, val);
-}
-
-static void map_sound_res(uint8_t page)
-{
-  if (util_flags & UTIL_FLAGS_IS_IRQ) {
-    __asm(" lda #0x40\n"
-          " ldx #0x21\n"
-          " ldz #0x31\n"
-          " map\n"
-          " eom\n"
-          :
-          : "Ky" (page)
-          : "a", "x", "y", "z");
-  }
-  else {
-    map_ds_resource(page);
-  }
 }
 

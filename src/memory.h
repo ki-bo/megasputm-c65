@@ -33,6 +33,9 @@
 #define FLASHLIGHT_CHARS    0x28000
 #define BG_BITMAP           0x28100
 #define MUSIC_DATA          0x54200
+#define MOD_SFX0            0x54200
+#define MOD_SFX1            0x58100
+#define MOD_SFX2            0x5c000
 #define COLRAM              0xff80800UL
 
 #define HEAP_SIZE           0x2000

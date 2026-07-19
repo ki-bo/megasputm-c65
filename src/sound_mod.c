@@ -89,6 +89,8 @@ struct priv_music {
 };
 
 static struct sound_slot sound_slots[3];
+uint8_t sfx_slot_id[3];
+
 static union {
   uint8_t slot[2][64];
   struct priv_music music;
@@ -112,13 +114,14 @@ struct music_params music[NUM_MUSIC] = {
 
 // private functions
 static void play(uint8_t sound_id);
+static void __far *get_sfx_slot_addr(uint8_t sfx_slot);
 static void stop(uint8_t sound_id);
 static void play_music(uint8_t music_id);
 static void start_slot(struct sound_slot *slot);
 static void stop_music(void);
 static void defer_for_music(void);
 static uint8_t is_playing(uint8_t sound_id);
-static void stop_slot(struct sound_slot *slot);
+static uint8_t stop_slot(struct sound_slot *slot);
 static uint16_t read_be16(void __far *ptr);
 static void set_ch_freq(uint8_t ch, uint16_t freq);
 static void start_channel(uint8_t ch, struct channel_config *cfg);
@@ -143,13 +146,16 @@ void sound_init(void)
 
   DMA.aud_ctrl |= 0x90; // Enable audio, set NOMIX
 
-  sound_slots[0].id = 0xff;
+  for (uint8_t i = 0; i < 3; ++i) {
+    sound_slots[i].id = 0xff;
+    sound_slots[i].slot_id = i;
+    sound_slots[i].sfx_slot = i;
+    sfx_slot_id[i] = 0xff;
+  }
   sound_slots[0].flags = 0x03; // Slot 0 uses ADMA channels 0/1
   sound_slots[0].priv_data = priv_data.slot[0];
-  sound_slots[1].id = 0xff;
   sound_slots[1].flags = 0x0c; // Slot 1 uses ADMA channels 2/3
   sound_slots[1].priv_data = priv_data.slot[1];
-  sound_slots[2].id = 0xff;
   sound_slots[2].flags = 0x00; // Slot 2 is deferred sound slot, and is not using any DMA channels
   sound_slots[2].priv_data = NULL;
 
@@ -332,20 +338,43 @@ static void play(uint8_t sound_id)
   // do this before we allocate the resource as stopping will dectivate/deallocate it
   stop(sound_id);
 
-  // Load sound resource
-  uint8_t res_slot = res_provide(RES_TYPE_SOUND, sound_id, 0);
-  res_activate_slot(res_slot);
-  map_ds_resource(res_slot);
-  
-  // Determine sound slot to use
-  __auto_type slot = sound_slots;
-  uint8_t i;
-  for (i = 0; i < 2; ++i, ++slot) {
-    if (slot->id == 0xff) {
+  // check if sound is already available in a buffer
+  uint8_t sfx_buffer = 0xff;
+  for (uint8_t i = 0; i < 3; ++i) {
+    if (sfx_slot_id[i] == sound_id) {
+      sfx_buffer = i;
       break;
     }
   }
-  if (i == 2) {
+
+  uint8_t res_slot;
+  if (sfx_buffer != 0xff) {
+    // sound already available
+    map_ds_sfx(sfx_buffer);
+  }
+  else {
+    // sound not yet available, load its sound resource, but don't activate it as we will copy it to an SFX buffer
+    res_slot = res_provide(RES_TYPE_SOUND, sound_id, 0);
+    map_ds_resource(res_slot);
+  }
+
+  // Determine sound slot to use
+  uint8_t slot_id;
+  if (sound_slots[0].id == 0xff) {
+    slot_id = 0;
+  }
+  else if (sound_slots[1].id == 0xff) {
+    slot_id = 1;
+  }
+  else {
+    slot_id = 2;
+  }
+
+  struct sound_slot *slot;
+  if (slot_id != 2) {
+    slot = slot_id == 0 ? &sound_slots[0] : &sound_slots[1];
+  }
+  else {
     // No free sound slot available, determine the one with the lower priority
     slot = sound_slots[0].priority < sound_slots[1].priority ? &sound_slots[0] : &sound_slots[1];
 
@@ -354,58 +383,72 @@ static void play(uint8_t sound_id)
       // Now check if we need to keep the previously running sound in the backup slot
       // Needs to be deferrable but shall not have finished playing
       
-      uint8_t deferred = 0;
-
-      if ((slot->flags & (SOUND_FLAGS_DEFERRABLE | SOUND_FLAGS_FINISHED)) == SOUND_FLAGS_DEFERRABLE) {
-
-        if (sound_slots[2].id == 0xff || slot->priority >= sound_slots[2].priority) {
-          if (sound_slots[2].id != 0xff) {
-            // Backup slot contained sound, but lower prio -> unload it
-            res_deactivate_slot(sound_slots[2].res_slot);
-          }
-
-          // Move previously playing sound to backup slot
-          sound_slots[2].id = slot->id;
-          sound_slots[2].priority = slot->priority;
-          sound_slots[2].res_slot = slot->res_slot;
-          deferred = 1;
-        }
-
-      }
-      
+      uint8_t id = slot->id; // remember old id
       // We need to stop the slot that is selected for our new sound
-      stop_slot(slot);
-      if (deferred) {
-        // Stopping the sound did deactivate its resource, but if we deferred the sound into the backup
-        // slot, it needs to get activated again.
-        res_activate_slot(sound_slots[2].res_slot);
-      }
+      uint8_t still_playing = stop_slot(slot);
+      uint8_t deferrable = slot->flags & SOUND_FLAGS_DEFERRABLE;
 
+      if (deferrable && still_playing) {
+        // slot was still playing when we stopped it, needs to be deferred if priority allows for it
+        if (sound_slots[2].id == 0xff || slot->priority >= sound_slots[2].priority) {
+          // move previously playing sound to backup slot
+          sound_slots[2].id = id;
+          sound_slots[2].priority = slot->priority;
+          uint8_t tmp = slot->sfx_slot;
+          slot->sfx_slot = sound_slots[2].sfx_slot;
+          sound_slots[2].sfx_slot = tmp;
+        }
+      }
     }
     else {
-      // Our new sound has lower priority than both currently playing sounds, check backup slot next
+      // our new sound has lower priority than both currently playing sounds, check backup slot next
 
       if (!(MAPPED_SOUND->defer_flag)) {
-        // We are not supposed to be deferred, just exit and play nothing
-        res_deactivate_slot(res_slot);
+        // we are not supposed to be deferred, just exit and ignore the new sound completely
         return;
       }
 
       if (sound_slots[2].id == 0xff || MAPPED_SOUND->priority >= sound_slots[2].priority) {
-        if (sound_slots[2].id != 0xff) {
-          res_deactivate_slot(sound_slots[2].res_slot);
-        }
-
         slot = &sound_slots[2];
       }
       else {
-        res_deactivate_slot(res_slot);
+        // no slot found, and defer-slot is also already taken, nothing to do
         return;
       }
     }
   }
 
-  slot->res_slot = res_slot;
+  // check if sfx_buffer needs to be swapped to make it available in our selected slot
+  slot_id = slot->slot_id;
+  if (sfx_buffer != 0xff) {
+    if (slot->sfx_slot != sfx_buffer) {
+      uint8_t i;
+      // if neither slot 0 or 1 hold sfx_buffer then slot 2 must, loop will fall through with i=2
+      for (i = 0; i < 2; ++i) {
+        if (i == slot_id) {
+          continue;
+        }
+        if (sound_slots[i].sfx_slot == sfx_buffer) {
+          break;
+        }
+      }
+      // swap buffer indices
+      sound_slots[i].sfx_slot = slot->sfx_slot;
+      slot->sfx_slot = sfx_buffer;
+    }
+  }
+  else {
+    if (!music_playing) {
+      sfx_buffer = slot->sfx_slot;
+      sfx_slot_id[sfx_buffer] = sound_id;
+
+      __auto_type sfx_slot_addr = get_sfx_slot_addr(sfx_buffer);
+      memcpy_far(sfx_slot_addr, FAR_U8_PTR(res_get_huge_ptr(res_slot)), MAPPED_SOUND->chunk_size);
+
+      music_res_loaded = 0;
+    }
+  }
+  
   slot->priority = MAPPED_SOUND->priority;
   if (MAPPED_SOUND->defer_flag) {
     slot->flags |= SOUND_FLAGS_DEFERRABLE;
@@ -421,23 +464,36 @@ static void play(uint8_t sound_id)
   slot->id = sound_id;
 }
 
+static void __far *get_sfx_slot_addr(uint8_t sfx_slot)
+{
+  switch (sfx_slot) {
+    case 0:
+      return (void __far *)MOD_SFX0;
+    case 1:
+      return (void __far *)MOD_SFX1;
+    case 2:
+    default:
+      return (void __far *)MOD_SFX2;
+  }
+}
+
 static void start_slot(struct sound_slot *slot)
 {
-  __auto_type data = (struct sound_header __huge *)res_get_huge_ptr(slot->res_slot);
-
-  // Determine offset in the resource where actual sample data begin
-  uint16_t sample_offset = BYTE_SWAP16(data->code_size) + sizeof(struct sound_header);
-  slot->sample_data = FAR_I8_PTR(data) + sample_offset;
-
-  uint8_t flags = slot->flags;
-  if (flags & 0x0f) {
-    // Sound slot is using actual channels, execute start routine
-    slot->flags |= SOUND_FLAGS_INIT;
-    // POKE(0xd020, 2);
-    vm68k_run(slot);
-    // POKE(0xd020, 0);
-    slot->flags &= ~SOUND_FLAGS_INIT;
+  uint8_t slot_id = slot->slot_id;
+  if (slot_id == 2) {
+    // Nothing to do for deferred slot
+    return;
   }
+
+  // determine offset in the resource where actual sample data begins
+  uint16_t sample_offset = BYTE_SWAP16(MAPPED_SOUND->code_size) + sizeof(struct sound_header);
+  slot->sample_data = FAR_I8_PTR(get_sfx_slot_addr(slot->sfx_slot)) + sample_offset;
+
+  slot->flags |= SOUND_FLAGS_INIT;
+  // POKE(0xd020, 2);
+  vm68k_run(slot);
+  // POKE(0xd020, 0);
+  slot->flags &= ~SOUND_FLAGS_INIT;
 }
 
 static void stop(uint8_t sound_id)
@@ -471,9 +527,19 @@ static void play_music(uint8_t music_id)
     fatal_error(ERR_UNDEFINED_MUSIC);
   }
 
+  // this will stop all playing sounds and keep the highest prio one in the deferred slot
   defer_for_music();
 
   res_provide_music(music_id);
+  
+  uint16_t music_res_size = ((struct sound_header __far *)MUSIC_DATA)->chunk_size;
+  sfx_slot_id[0] = 0xff;
+  if (music_res_size > (MOD_SFX1 - MOD_SFX0)) {
+    // music data is spanning more than the first sfx data buffer -> invalidate all music memory
+    sfx_slot_id[1] = 0xff;
+    sfx_slot_id[2] = 0xff;
+  }
+
   start_music(params);
 
   music_playing = 1;
@@ -516,27 +582,20 @@ static void defer_for_music(void)
     }
   }
 
-  uint8_t deferred = 0;
-  if (best && (sound_slots[2].id == 0xff || best->priority >= sound_slots[2].priority)) {
-    // A currently playing sound has higher prio than the backup slot -> move it there
-    if (sound_slots[2].id != 0xff) {
-      // Backup slot contained a sound, but lower prio -> unload it
-      res_deactivate_slot(sound_slots[2].res_slot);
-    }
-    sound_slots[2].id          = best->id;
-    sound_slots[2].priority    = best->priority;
-    sound_slots[2].res_slot    = best->res_slot;
-    deferred = 1;
-  }
+  uint8_t best_id = best ? best->id : 0xff;
 
-  // Stop the two playing slots to free all audio channels for the music.
+  // stop the two playing slots to free all audio channels for the music
+  // (we exploit the fact that priority will still be preserved, as stop_slot is not resetting it)
   stop_slot(&sound_slots[0]);
   stop_slot(&sound_slots[1]);
 
-  if (deferred) {
-    // Stopping the slot deactivated the resource we just moved into the backup
-    // slot, so it needs to be activated again.
-    res_activate_slot(sound_slots[2].res_slot);
+  if (best && (sound_slots[2].id == 0xff || best->priority >= sound_slots[2].priority)) {
+    // A currently playing sound has higher prio than the backup slot -> move it there
+    sound_slots[2].id = best_id;
+    sound_slots[2].priority = best->priority;
+    uint8_t tmp = sound_slots[2].sfx_slot;
+    sound_slots[2].sfx_slot = best->sfx_slot;
+    best->sfx_slot = tmp;
   }
 
   music_playing = 0;
@@ -553,16 +612,17 @@ static uint8_t is_playing(uint8_t sound_id)
   return 0;
 }
 
-static void stop_slot(struct sound_slot *slot)
+static uint8_t stop_slot(struct sound_slot *slot)
 {
   // debug_out("stop slot sound id %d", slot->id);
   if (slot->id == 0xff) {
-    return;
+    return 0;
   }
 
   uint8_t sound_id = slot->id;
 
   slot->id = 0xff; // will prevent irq from calling update()
+  uint8_t was_still_playing = !(slot->flags & SOUND_FLAGS_FINISHED);
   slot->flags &= ~SOUND_FLAGS_FINISHED;
   
   uint8_t ch_mask = slot->flags;
@@ -573,9 +633,8 @@ static void stop_slot(struct sound_slot *slot)
     }
     ch_mask >>= 1;
   }
-
-  res_deactivate(RES_TYPE_SOUND, sound_id, 0);
   //print_slots();
+  return was_still_playing;
 }
 
 static uint16_t read_be16(void __far *ptr)
@@ -656,34 +715,16 @@ static void handle_deferred_sound_slot(void)
     // no slot is free, check which one has the lower priority
     slot = sound_slots[0].priority < sound_slots[1].priority ? &sound_slots[0] : &sound_slots[1];
     if (slot->priority >= sound_slots[2].priority) {
-      slot = NULL;
+      return;
     }
   }
 
-  if (slot) {
-    // We found a slot we will use for moving the deferred sound to
-    // First make sure it is stopped (id is then 0xff), will do nothing if slot is already stopped
-    stop_slot(slot);
+  // We found a slot we will use for moving the deferred sound to
+  // First make sure it is stopped (id is then 0xff), will do nothing if slot is already stopped
+  stop_slot(slot);
 
-    map_ds_resource(sound_slots[2].res_slot);
-
-    slot->res_slot = sound_slots[2].res_slot;
-    slot->priority = sound_slots[2].priority;
-    slot->flags &= ~SOUND_FLAGS_FINISHED;
-    if (MAPPED_SOUND->defer_flag) {
-      slot->flags |= SOUND_FLAGS_DEFERRABLE;
-    }
-    else {
-      slot->flags &= ~SOUND_FLAGS_DEFERRABLE;
-    }
-
-    start_slot(slot); // will set slot->sample_data
-
-    // slot id != 0xff indicates to the irq routine it can call update on the sound, so set it last
-    slot->id = sound_slots[2].id;
-
-    sound_slots[2].id = 0xff;
-  }
+  // play() will make sure slot 2 is stopped and cleared, so we don't need to take care of that
+  play(sound_slots[2].id);
 }
 
 static void restart_channel(uint8_t ch)

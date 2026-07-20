@@ -333,6 +333,9 @@ void actor_walk_to_object(uint8_t actor_id, uint16_t object_id)
 
 void actor_stop_and_turn(uint8_t actor_id, uint8_t dir)
 {
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV  // needed for private stop_walking() function
+
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id == 0xff) {
     actors.dir[actor_id] = dir;

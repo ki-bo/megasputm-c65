@@ -91,14 +91,10 @@ struct priv_music {
 static struct sound_slot sound_slots[3];
 uint8_t sfx_slot_id[3];
 
-static union {
-  uint8_t slot[2][64];
-  struct priv_music music;
-} priv_data;
+uint8_t priv_data[2][74];
 
 static uint8_t sound_triggers[NUM_SOUND_TRIGGERS];
 static uint8_t active_sound_triggers;
-static uint8_t music_playing;
 struct music_params music[NUM_MUSIC] = {
   {.music_id = 33,  .instoff = 0x0678, .voloff = 0x06b8, .chan1off = 0x0458, .chan2off = 0x0648, .chan3off = 0x0658, .chan4off = 0x0668, .sampoff = 0x0eb8, .loop = 0},
   {.music_id = 49,  .instoff = 0x088e, .voloff = 0x092e, .chan1off = 0x048e, .chan2off = 0x05ee, .chan3off = 0x074e, .chan4off = 0x07ee, .sampoff = 0x112e, .loop = 1},
@@ -116,8 +112,8 @@ struct music_params music[NUM_MUSIC] = {
 static void play(uint8_t sound_id);
 static void __far *get_sfx_slot_addr(uint8_t sfx_slot);
 static void stop(uint8_t sound_id);
-static void play_music(uint8_t music_id);
-static void start_slot(struct sound_slot *slot);
+static void play_music(uint8_t music_id, struct sound_slot *slot);
+static void start_slot(uint8_t sound_id, struct sound_slot *slot);
 static void stop_music(void);
 static void defer_for_music(void);
 static uint8_t is_playing(uint8_t sound_id);
@@ -127,8 +123,8 @@ static void set_ch_freq(uint8_t ch, uint16_t freq);
 static void start_channel(uint8_t ch, struct channel_config *cfg);
 static void restart_channel(uint8_t ch);
 static void handle_deferred_sound_slot(void);
-static void start_music(struct music_params *params);
-static void update_music(void);
+static void start_music(struct sound_slot *slot, struct music_params *params);
+static void update_music(struct sound_slot *slot);
 
 /**
   * @defgroup sound_init Sound Init Functions
@@ -153,9 +149,9 @@ void sound_init(void)
     sfx_slot_id[i] = 0xff;
   }
   sound_slots[0].flags = 0x03; // Slot 0 uses ADMA channels 0/1
-  sound_slots[0].priv_data = priv_data.slot[0];
+  sound_slots[0].priv_data = priv_data[0];
   sound_slots[1].flags = 0x0c; // Slot 1 uses ADMA channels 2/3
-  sound_slots[1].priv_data = priv_data.slot[1];
+  sound_slots[1].priv_data = priv_data[1];
   sound_slots[2].flags = 0x00; // Slot 2 is deferred sound slot, and is not using any DMA channels
   sound_slots[2].priv_data = NULL;
 
@@ -200,18 +196,17 @@ void sound_stop(uint8_t sound_id)
   handle_deferred_sound_slot();
 }
 
-void sound_play_music(uint8_t music_id)
-{
-  SAVE_CS_AUTO_RESTORE
-  MAP_CS_SOUND
-  play_music(music_id);
-}
-
 void sound_stop_music(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
-  stop_music();
+  for (uint8_t i = 0; i < 3; ++i) {
+    if (sound_slots[i].flags & SOUND_FLAGS_MUSIC) {
+      stop_slot(&sound_slots[i]);
+    }
+  }
+
+  handle_deferred_sound_slot();
 }
 
 uint8_t sound_is_playing(uint8_t sound_id)
@@ -248,7 +243,6 @@ void sound_reset(void)
     }
   }
   active_sound_triggers = 0;
-  music_playing = 0;
 }
 
 uint8_t sound_is_music_id(uint8_t sound_id)
@@ -294,20 +288,41 @@ void sound_stop_channel(uint8_t ch)
 
 void sound_process(void)
 {
-  if (music_playing && sound_slots[0].id != 0xff) {
-    update_music();
-    return;
-  }
-
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i < 2; ++i, ++slot) {
     if (slot->id != 0xff && !(slot->flags & SOUND_FLAGS_FINISHED)) {
-      // POKE(0xd020, 1);
-      if (vm68k_run(slot)) {
-        slot->flags |= SOUND_FLAGS_FINISHED;
+      if (slot->flags & SOUND_FLAGS_MUSIC) {
+        update_music(slot);
       }
-      // POKE(0xd020, 0);
+      else {
+        // POKE(0xd020, 1);
+        if (vm68k_run(slot)) {
+          slot->flags |= SOUND_FLAGS_FINISHED;
+        }
+        // POKE(0xd020, 0);
+      }
     }
+  }
+}
+
+uint16_t sound_freq_to_timer(uint16_t freq)
+{
+  static const uint32_t base = (uint32_t)(3579545ULL * 16777215ULL / 40500000ULL);
+  return hw_16div32(base, freq);
+}
+
+void sound_set_channel_vol(uint8_t ch, uint8_t vol)
+{
+  // MEGA65: LLRR
+  // Amiga:  LRRL
+  
+  if (ch & 1) {
+    // Channels 1 and 3 have to swap their native panning, as MEGA65 and Amiga use different defaults there
+    DMA.aud_ch_pan_vol[ch] = vol;
+  }
+  else {
+    // Channels 0 and 2 just drive the volume as the MEGA65 native panning is already correct
+    DMA.aud_ch[ch].volume = vol;
   }
 }
 
@@ -328,15 +343,29 @@ static void play(uint8_t sound_id)
     return;
   }
 
-  if (sound_is_music_id(sound_id)) {
-    // fatal_error(ERR_PLAYING_MUSIC_AS_SFX);
-    play_music(sound_id);
-    return;
-  }
+  uint8_t is_music = sound_is_music_id(sound_id);
 
-  // stop all already running instances of this sound
-  // do this before we allocate the resource as stopping will dectivate/deallocate it
-  stop(sound_id);
+  if (sound_id == 95) {
+    // sound id 95 is special: it is the only sound (music) which is greater than one sfx slot, and takes the whole space
+    __auto_type slot = &sound_slots[0];
+    for (uint8_t i = 0; i < 3; ++i, ++slot) {
+      if (slot->id != 0xff) {
+        stop_slot(slot);
+      }
+      // relocate all sfx_slots, this will make sure the sound will get loaded to sfx slot 0 later in this function
+      // irq won't access this anymore as we already set slot->id to 0xff
+      slot->sfx_slot = i;
+    }
+    sfx_slot_id[0] = 95;
+    sfx_slot_id[1] = 0xff;
+    sfx_slot_id[2] = 0xff;
+    res_provide_music95();
+  }
+  else {
+    // stop all already running instances of this sound
+    // do this before we allocate the resource as stopping will dectivate/deallocate it
+    stop(sound_id);
+  }
 
   // check if sound is already available in a buffer
   uint8_t sfx_buffer = 0xff;
@@ -438,17 +467,13 @@ static void play(uint8_t sound_id)
     }
   }
   else {
-    if (!music_playing) {
-      sfx_buffer = slot->sfx_slot;
-      sfx_slot_id[sfx_buffer] = sound_id;
+    sfx_buffer = slot->sfx_slot;
+    sfx_slot_id[sfx_buffer] = sound_id;
 
-      __auto_type sfx_slot_addr = get_sfx_slot_addr(sfx_buffer);
-      memcpy_far(sfx_slot_addr, FAR_U8_PTR(res_get_huge_ptr(res_slot)), MAPPED_SOUND->chunk_size);
-
-      music_res_loaded = 0;
-    }
+    __auto_type sfx_slot_addr = get_sfx_slot_addr(sfx_buffer);
+    memcpy_far(sfx_slot_addr, FAR_U8_PTR(res_get_huge_ptr(res_slot)), MAPPED_SOUND->chunk_size);
   }
-  
+
   slot->priority = MAPPED_SOUND->priority;
   if (MAPPED_SOUND->defer_flag) {
     slot->flags |= SOUND_FLAGS_DEFERRABLE;
@@ -457,8 +482,15 @@ static void play(uint8_t sound_id)
     slot->flags &= ~SOUND_FLAGS_DEFERRABLE;
   }
 
+  if (is_music) {
+    slot->flags |= SOUND_FLAGS_MUSIC;
+  }
+  else {
+    slot->flags &= ~SOUND_FLAGS_MUSIC;
+  }
+
   // debug_out("start sound %u in slot %u", sound_id, i);
-  start_slot(slot);
+  start_slot(sound_id, slot);
 
   // setting the id will enable updates from within the irq, so we only set it once everything else is done
   slot->id = sound_id;
@@ -477,11 +509,16 @@ static void __far *get_sfx_slot_addr(uint8_t sfx_slot)
   }
 }
 
-static void start_slot(struct sound_slot *slot)
+static void start_slot(uint8_t sound_id, struct sound_slot *slot)
 {
   uint8_t slot_id = slot->slot_id;
   if (slot_id == 2) {
     // Nothing to do for deferred slot
+    return;
+  }
+
+  if (slot->flags & SOUND_FLAGS_MUSIC) {
+    play_music(sound_id, slot);
     return;
   }
 
@@ -498,11 +535,6 @@ static void start_slot(struct sound_slot *slot)
 
 static void stop(uint8_t sound_id)
 {
-  if (music_playing && sound_id == sound_slots[0].id) {
-    stop_music();
-    return;
-  }
-
   __auto_type slot = sound_slots;
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i, ++slot) {
     if (slot->id != 0xff && slot->id == sound_id) {
@@ -511,9 +543,9 @@ static void stop(uint8_t sound_id)
   }
 }
 
-static void play_music(uint8_t music_id)
+static void play_music(uint8_t music_id, struct sound_slot *slot)
 {
-  // debug_out("music play %d", music_id);
+  //debug_out("music play %d", music_id);
 
   struct music_params *params;
   uint8_t i;
@@ -527,78 +559,7 @@ static void play_music(uint8_t music_id)
     fatal_error(ERR_UNDEFINED_MUSIC);
   }
 
-  // this will stop all playing sounds and keep the highest prio one in the deferred slot
-  defer_for_music();
-
-  res_provide_music(music_id);
-  
-  uint16_t music_res_size = ((struct sound_header __far *)MUSIC_DATA)->chunk_size;
-  sfx_slot_id[0] = 0xff;
-  if (music_res_size > (MOD_SFX1 - MOD_SFX0)) {
-    // music data is spanning more than the first sfx data buffer -> invalidate all music memory
-    sfx_slot_id[1] = 0xff;
-    sfx_slot_id[2] = 0xff;
-  }
-
-  start_music(params);
-
-  music_playing = 1;
-  // Music is exclusive: it uses all 4 channels and the whole priv_data union.
-  // Manually set the priority of the slots to 0xff so sounds will never override music.
-  // Note there are no sounds with that high priority values, so they will never
-  // interfere with music playing.
-  sound_slots[0].id       = music_id;
-  sound_slots[0].priority = 0xff;
-  sound_slots[1].id       = music_id;
-  sound_slots[1].priority = 0xff;
-}
-
-static void stop_music(void)
-{
-  if (!music_playing) {
-    return;
-  }
-
-  stop_slot(&sound_slots[0]);
-  stop_slot(&sound_slots[1]);
-  music_playing = 0;
-
-  handle_deferred_sound_slot();
-}
-
-static void defer_for_music(void)
-{
-  // Find the highest priority deferrable candidate among the two playing slots.
-  // Skip this when music is already playing: slots 0/1 then hold music, not sounds.
-  struct sound_slot *best = NULL;
-  if (!music_playing) {
-    __auto_type slot = sound_slots;
-    for (uint8_t i = 0; i < 2; ++i, ++slot) {
-      if (slot->id != 0xff && (slot->flags & (SOUND_FLAGS_DEFERRABLE | SOUND_FLAGS_FINISHED)) == SOUND_FLAGS_DEFERRABLE) {
-        if (!best || slot->priority > best->priority) {
-          best = slot;
-        }
-      }
-    }
-  }
-
-  uint8_t best_id = best ? best->id : 0xff;
-
-  // stop the two playing slots to free all audio channels for the music
-  // (we exploit the fact that priority will still be preserved, as stop_slot is not resetting it)
-  stop_slot(&sound_slots[0]);
-  stop_slot(&sound_slots[1]);
-
-  if (best && (sound_slots[2].id == 0xff || best->priority >= sound_slots[2].priority)) {
-    // A currently playing sound has higher prio than the backup slot -> move it there
-    sound_slots[2].id = best_id;
-    sound_slots[2].priority = best->priority;
-    uint8_t tmp = sound_slots[2].sfx_slot;
-    sound_slots[2].sfx_slot = best->sfx_slot;
-    best->sfx_slot = tmp;
-  }
-
-  music_playing = 0;
+  start_music(slot, params);
 }
 
 static uint8_t is_playing(uint8_t sound_id)
@@ -624,8 +585,10 @@ static uint8_t stop_slot(struct sound_slot *slot)
   slot->id = 0xff; // will prevent irq from calling update()
   uint8_t was_still_playing = !(slot->flags & SOUND_FLAGS_FINISHED);
   slot->flags &= ~SOUND_FLAGS_FINISHED;
-  
-  uint8_t ch_mask = slot->flags;
+
+  // make sure we also stop the other slot in case we played music, as 4ch music might have used the inactive slot's channels
+  uint8_t slot_id = slot->slot_id;
+  uint8_t ch_mask = ((slot->flags & SOUND_FLAGS_MUSIC) && slot_id < 2 && sound_slots[slot_id ^ 1].id == 0xff) ? 0xf : slot->flags;
 
   for (uint8_t ch = 0; ch < 4; ++ch) {
     if (ch_mask & 1) {
@@ -643,20 +606,6 @@ static uint16_t read_be16(void __far *ptr)
   uint8_t msb = p8[0];
   uint8_t lsb = p8[1];
   return (msb << 8) | lsb;
-}
-
-uint16_t sound_freq_to_timer(uint16_t freq)
-{
-  static const uint32_t base = (uint32_t)(3579545ULL * 16777215ULL / 40500000ULL);
-  return hw_16div32(base, freq);
-}
-
-static void set_ch_freq(uint8_t ch, uint16_t freq)
-{
-  if (ch >= 4) {
-    return;
-  }
-  DMA.aud_ch[ch].freq.lsb16 = sound_freq_to_timer(freq);
 }
 
 static void start_channel(uint8_t ch, struct channel_config *cfg)
@@ -741,35 +690,21 @@ static void restart_channel(uint8_t ch)
   dma_ch->ctrl = ADMA_CHEN_MASK | ADMA_SBITS_8 | flags;
 }
 
-void sound_set_channel_vol(uint8_t ch, uint8_t vol)
+static void start_music(struct sound_slot *slot, struct music_params *params)
 {
-  // MEGA65: LLRR
-  // Amiga:  LRRL
-  
-  if (ch & 1) {
-    // Channels 1 and 3 have to swap their native panning, as MEGA65 and Amiga use different defaults there
-    DMA.aud_ch_pan_vol[ch] = vol;
-  }
-  else {
-    // Channels 0 and 2 just drive the volume as the MEGA65 native panning is already correct
-    DMA.aud_ch[ch].volume = vol;
-  }
-}
+  __auto_type data = (int8_t __far *)get_sfx_slot_addr(slot->sfx_slot);
+  __auto_type priv_data = (struct priv_music *)slot->priv_data;
 
-static void start_music(struct music_params *params)
-{
-  __auto_type data = (int8_t __far *)MUSIC_DATA;
+  priv_data->params = params;
+  priv_data->data   = data;
 
-  priv_data.music.params = params;
-  priv_data.music.data   = data;
-
-  priv_data.music.ch[0].dataptr_i = FAR_I8_PTR(data) + params->chan1off;
-  priv_data.music.ch[1].dataptr_i = FAR_I8_PTR(data) + params->chan2off;
-  priv_data.music.ch[2].dataptr_i = FAR_I8_PTR(data) + params->chan3off;
-  priv_data.music.ch[3].dataptr_i = FAR_I8_PTR(data) + params->chan4off;
+  priv_data->ch[0].dataptr_i = data + params->chan1off;
+  priv_data->ch[1].dataptr_i = data + params->chan2off;
+  priv_data->ch[2].dataptr_i = data + params->chan3off;
+  priv_data->ch[3].dataptr_i = data + params->chan4off;
 
   for (uint8_t i = 0; i < 4; ++i) {
-    __auto_type chan = &priv_data.music.ch[i];
+    __auto_type chan = &priv_data->ch[i];
     chan->dataptr = chan->dataptr_i;
     chan->volbase = 0;
     chan->volptr  = 0;
@@ -778,25 +713,30 @@ static void start_music(struct music_params *params)
   }
 }
 
-static void update_music(void)
+static void update_music(struct sound_slot *slot)
 {
   static struct channel_config update_cfg;
 
   uint8_t channels_finished = 0;
+  __auto_type priv_data = (struct priv_music *)slot->priv_data;
+
+  uint8_t dma_ch_mask = (slot->flags >> 2) & 0x02;
 
   for (uint8_t i = 0; i < 4; ++i) {
-    __auto_type chan = &priv_data.music.ch[i];
+    uint8_t dma_ch = i | dma_ch_mask;
+
+    __auto_type chan = &priv_data->ch[i];
 
     if (chan->dur) {
       if (!--chan->dur) {
-        sound_stop_channel(i);
+        sound_stop_channel(dma_ch);
       }
       else {
         uint8_t vol = READ_BE16_LSB(chan->volbase + chan->volptr);
-        sound_set_channel_vol(i, vol);
+        sound_set_channel_vol(dma_ch, vol);
 
         if (++chan->volptr == 0) {
-          sound_stop_channel(i);
+          sound_stop_channel(dma_ch);
           chan->dur = 0;
         }
       }
@@ -810,7 +750,7 @@ static void update_music(void)
     if (read_be16(chan->dataptr) <= chan->ticks) {
       uint16_t freq = read_be16(chan->dataptr + 2);
       if (freq == 0xffff) {
-        if (priv_data.music.params->loop) {
+        if (priv_data->params->loop) {
           chan->dataptr = chan->dataptr_i;
           chan->ticks   = 0;
           if (read_be16(chan->dataptr) > 0) {
@@ -828,16 +768,15 @@ static void update_music(void)
 
       update_cfg.timer    = sound_freq_to_timer(freq);
       uint16_t inst       = read_be16(chan->dataptr + 8);
-      __auto_type instptr = priv_data.music.data + priv_data.music.params->instoff + (inst << 5);
-      chan->volbase       = (uint16_t __far *)(priv_data.music.data + priv_data.music.params->voloff + (read_be16(instptr) << 9));
+      __auto_type instptr = priv_data->data + priv_data->params->instoff + (inst << 5);
+      chan->volbase       = (uint16_t __far *)(priv_data->data + priv_data->params->voloff + (read_be16(instptr) << 9));
       chan->volptr        = 0;
-      uint8_t ch          = U8(read_be16(chan->dataptr + 6)) & U8(0x03);
       /*debug_out("got ch %u, exp %u", ch, i);
       if (ch != i) {
         fatal_error(ERR_MUSIC_CHANNEL_MISMATCH);
       }*/
       if (chan->dur) {
-        sound_stop_channel(i);
+        sound_stop_channel(dma_ch);
       }
       chan->dur = read_be16(chan->dataptr + 4);
       
@@ -846,11 +785,11 @@ static void update_music(void)
 
       uint16_t offset        = read_be16(instptr + 0x14);
       update_cfg.loop_offset = read_be16(instptr + 0x16) - offset;
-      update_cfg.data        = HUGE_I8_PTR(priv_data.music.data) + priv_data.music.params->sampoff + offset;
+      update_cfg.data        = HUGE_I8_PTR(priv_data->data) + priv_data->params->sampoff + offset;
       update_cfg.size        = read_be16(instptr + 0x18);
       update_cfg.flags       = ADMA_CHLOOP_MASK;
 
-      start_channel(i, &update_cfg);
+      start_channel(dma_ch, &update_cfg);
 
       chan->dataptr += 16;
     }
@@ -858,9 +797,7 @@ static void update_music(void)
   }
 
   if (channels_finished == 4) {
-    sound_slots[0].flags |= SOUND_FLAGS_FINISHED;
-    sound_slots[1].flags |= SOUND_FLAGS_FINISHED;
-    music_playing = 0;
+    slot->flags |= SOUND_FLAGS_FINISHED;
   }
 }
 

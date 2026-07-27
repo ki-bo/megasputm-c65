@@ -49,7 +49,6 @@ enum heap_strategy_t {
 
 uint8_t page_res_type[256];
 uint8_t page_res_index[256];
-uint8_t music_res_loaded = 0;
 
 //-----------------------------------------------------------------------------------------------
 
@@ -135,11 +134,11 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
       if (!id) {
         return 0;
       }
-      MAP_CS_SOUND
-      //debug_out("check music for %u", id);
-      if (sound_is_music_id(id)) {
-        //debug_msg("is music");
-        res_preload_music(id);
+      // special case: music 95 needs preloading into disk cache only, as it is too large for the heap
+      if (id == 95) {
+        MAP_CS_DISKIO
+        diskio_start_resource_loading(RES_TYPE_SOUND, 95);
+        diskio_continue_resource_loading(NULL);
         return 0;
       }
     }
@@ -180,24 +179,13 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
   return allocated_page;
 }
 
-void res_preload_music(uint8_t id)
+void res_provide_music95(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_DISKIO
-  diskio_start_resource_loading(RES_TYPE_SOUND, id);
-  diskio_continue_resource_loading(NULL);
-}
-
-void res_provide_music(uint8_t id)
-{
-  if (music_res_loaded == id) {
-    return;
-  }
-  SAVE_CS_AUTO_RESTORE
-  MAP_CS_DISKIO
-  diskio_start_resource_loading(RES_TYPE_SOUND, id);
+  
+  diskio_start_resource_loading(RES_TYPE_SOUND, 95);
   diskio_continue_resource_loading(HUGE_U8_PTR(MUSIC_DATA));
-  music_res_loaded = id;
 }
 
 /**

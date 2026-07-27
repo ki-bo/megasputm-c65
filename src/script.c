@@ -1064,7 +1064,7 @@ static void start_music(void)
     c64_start_sound(music_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
-    sound_play_music(music_id);
+    sound_play(music_id);
   }
 }
 

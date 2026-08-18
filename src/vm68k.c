@@ -564,7 +564,7 @@ static void execute_opcode(void)
   }
 
   // 0xdxxx: ADD.W src, Dn
-  if ((vm68k_state.opcode & 0xf0e0) == 0xd000) {
+  if ((vm68k_state.opcode & 0xf1c0) == 0xd040) {
     parse_ea_src();
     uint16_t src = read_ea(2);
     uint8_t d_idx = (MSB(vm68k_state.opcode) >> 1) & 7;

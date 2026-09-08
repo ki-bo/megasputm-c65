@@ -114,7 +114,7 @@ void actor_walk_to(uint8_t actor_id, uint8_t x, uint8_t y, uint8_t target_dir);
 void actor_walk_to_object(uint8_t actor_id, uint16_t object_id);
 void actor_stop_and_turn(uint8_t actor_id, uint8_t dir);
 void actor_next_step(uint8_t local_id);
-void actor_start_animation(uint8_t actor_id, uint8_t animation);
+void actor_start_animation(uint8_t local_id, uint8_t animation);
 void actor_update_animation(uint8_t local_id);
 void actor_sort_and_draw_all(void);
 void actor_draw(uint8_t local_id);

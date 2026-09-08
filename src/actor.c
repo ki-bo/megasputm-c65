@@ -196,8 +196,8 @@ void actor_change_costume(uint8_t actor_id, uint8_t costume_id)
     deactivate_costume(actor_id);
     actors.costume[actor_id] = costume_id;
     activate_costume(actor_id);
-    reset_animation(local_id);
     actor_place_at(actor_id, actors.x[actor_id], actors.y[actor_id]);
+    reset_animation(local_id);
     vm_update_actors();
   }
   else {
@@ -248,6 +248,8 @@ void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
 
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id != 0xff) {
+    uint8_t prev_walking_state = local_actors.walking[local_id];
+
     uint8_t cur_box = walkbox_correct_position_to_closest_box(actor_id, &x, &y);
     local_actors.walk_to_box[local_id] = cur_box;
     local_actors.cur_box[local_id]     = cur_box;
@@ -260,6 +262,7 @@ void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
     local_actors.walk_step_y[local_id] = 0;
     local_actors.masking[local_id]     = walkbox_get_box_masking(cur_box);
     local_actors.walking[local_id]     = WALKING_STATE_STOPPED;
+    local_actors.sound_count[local_id] = 0;
     
     update_walk_direction(local_id);
     
@@ -267,6 +270,10 @@ void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
     actors.y[actor_id]                 = local_actors.walk_to_y[local_id];
     actors.dir[actor_id]               = local_actors.walk_dir[local_id];
   
+    if (prev_walking_state != WALKING_STATE_STOPPED) {
+      actor_start_animation(local_id, ANIM_STANDING + actors.dir[actor_id]);
+    }
+
     vm_update_actors();
   }
   else {
@@ -443,6 +450,11 @@ void actor_start_animation(uint8_t local_id, uint8_t animation)
       RESTORE_CS
       local_actors.walking[local_id] = WALKING_STATE_STOPPED;
       return;
+  }
+
+  uint8_t actor_id = local_actors.global_id[local_id];
+  if (actors.costume[actor_id] == 0) {
+    return;
   }
 
   set_cel_arrays(local_id);
@@ -1093,7 +1105,7 @@ static void add_local_actor(uint8_t actor_id)
   uint8_t local_id                   = get_free_local_id();
   actors.local_id[actor_id]          = local_id;
   local_actors.global_id[local_id]   = actor_id;
-  local_actors.sound_count[local_id] = 0;
+  local_actors.walking[local_id]     = WALKING_STATE_STOPPED;
 
   activate_costume(actor_id);
   

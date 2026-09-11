@@ -65,21 +65,18 @@ struct music_params {
   uint8_t  music_id;
   uint16_t instoff;
   uint16_t voloff;
-  uint16_t chan1off;
-  uint16_t chan2off;
-  uint16_t chan3off;
-  uint16_t chan4off;
+  uint16_t chanoff[4];
   uint16_t sampoff;
   uint8_t  loop;
 };
 
 struct music_channel_state {
-  int8_t   __far  *dataptr_i;
   int8_t   __far  *dataptr;
   uint16_t __far  *volbase;
   uint8_t          volptr;
   uint16_t         dur;
   uint16_t         ticks;
+  uint8_t          dma_ch;
 };
 
 struct priv_music {
@@ -91,19 +88,19 @@ struct priv_music {
 static struct sound_slot sound_slots[3];
 uint8_t sfx_slot_id[3];
 
-uint8_t priv_data[2][74];
+uint8_t priv_data[2][64];
 
 static uint8_t sound_triggers[NUM_SOUND_TRIGGERS];
 static uint8_t active_sound_triggers;
 struct music_params music[NUM_MUSIC] = {
-  {.music_id = 33,  .instoff = 0x0678, .voloff = 0x06b8, .chan1off = 0x0458, .chan2off = 0x0648, .chan3off = 0x0658, .chan4off = 0x0668, .sampoff = 0x0eb8, .loop = 0},
-  {.music_id = 49,  .instoff = 0x088e, .voloff = 0x092e, .chan1off = 0x048e, .chan2off = 0x05ee, .chan3off = 0x074e, .chan4off = 0x07ee, .sampoff = 0x112e, .loop = 1},
-  {.music_id = 85,  .instoff = 0x054e, .voloff = 0x05ce, .chan1off = 0x044e, .chan2off = 0x04be, .chan3off = 0x052e, .chan4off = 0x053e, .sampoff = 0x0bce, .loop = 1},
-  {.music_id = 87,  .instoff = 0x0626, .voloff = 0x0686, .chan1off = 0x0446, .chan2off = 0x04f6, .chan3off = 0x0606, .chan4off = 0x0616, .sampoff = 0x0c86, .loop = 1},
-  {.music_id = 95,  .instoff = 0x634a, .voloff = 0x64ca, .chan1off = 0x049a, .chan2off = 0x18fa, .chan3off = 0x398a, .chan4off = 0x511a, .sampoff = 0x6cca, .loop = 0},
-  {.music_id = 96,  .instoff = 0x05f6, .voloff = 0x0636, .chan1off = 0x0456, .chan2off = 0x0516, .chan3off = 0x05d6, .chan4off = 0x05e6, .sampoff = 0x0a36, .loop = 1},
-  {.music_id = 112, .instoff = 0x08d0, .voloff = 0x0950, .chan1off = 0x0440, .chan2off = 0x07e0, .chan3off = 0x08b0, .chan4off = 0x08c0, .sampoff = 0x1350, .loop = 0},
-  {.music_id = 114, .instoff = 0x0636, .voloff = 0x0696, .chan1off = 0x0446, .chan2off = 0x0576, .chan3off = 0x0616, .chan4off = 0x0626, .sampoff = 0x0e96, .loop = 1}
+  {.music_id = 33,  .instoff = 0x0678, .voloff = 0x06b8, .chanoff = { 0x0458, 0x0648, 0x0658, 0x0668}, .sampoff = 0x0eb8, .loop = 0},
+  {.music_id = 49,  .instoff = 0x088e, .voloff = 0x092e, .chanoff = { 0x048e, 0x05ee, 0x074e, 0x07ee}, .sampoff = 0x112e, .loop = 1},
+  {.music_id = 85,  .instoff = 0x054e, .voloff = 0x05ce, .chanoff = { 0x044e, 0x04be, 0x052e, 0x053e}, .sampoff = 0x0bce, .loop = 1},
+  {.music_id = 87,  .instoff = 0x0626, .voloff = 0x0686, .chanoff = { 0x0446, 0x04f6, 0x0606, 0x0616}, .sampoff = 0x0c86, .loop = 1},
+  {.music_id = 95,  .instoff = 0x634a, .voloff = 0x64ca, .chanoff = { 0x049a, 0x18fa, 0x398a, 0x511a}, .sampoff = 0x6cca, .loop = 0},
+  {.music_id = 96,  .instoff = 0x05f6, .voloff = 0x0636, .chanoff = { 0x0456, 0x0516, 0x05d6, 0x05e6}, .sampoff = 0x0a36, .loop = 1},
+  {.music_id = 112, .instoff = 0x08d0, .voloff = 0x0950, .chanoff = { 0x0440, 0x07e0, 0x08b0, 0x08c0}, .sampoff = 0x1350, .loop = 0},
+  {.music_id = 114, .instoff = 0x0636, .voloff = 0x0696, .chanoff = { 0x0446, 0x0576, 0x0616, 0x0626}, .sampoff = 0x0e96, .loop = 1}
 };
 
 #define MAPPED_SOUND ((struct sound_header *)RES_MAPPED)
@@ -698,18 +695,14 @@ static void start_music(struct sound_slot *slot, struct music_params *params)
   priv_data->params = params;
   priv_data->data   = data;
 
-  priv_data->ch[0].dataptr_i = data + params->chan1off;
-  priv_data->ch[1].dataptr_i = data + params->chan2off;
-  priv_data->ch[2].dataptr_i = data + params->chan3off;
-  priv_data->ch[3].dataptr_i = data + params->chan4off;
-
   for (uint8_t i = 0; i < 4; ++i) {
     __auto_type chan = &priv_data->ch[i];
-    chan->dataptr = chan->dataptr_i;
+    chan->dataptr = data + params->chanoff[i];
     chan->volbase = 0;
     chan->volptr  = 0;
     chan->dur     = 0;
     chan->ticks   = 0;
+    chan->dma_ch  = 0;
   }
 }
 
@@ -723,9 +716,8 @@ static void update_music(struct sound_slot *slot)
   uint8_t dma_ch_mask = (slot->flags >> 2) & 0x02;
 
   for (uint8_t i = 0; i < 4; ++i) {
-    uint8_t dma_ch = i | dma_ch_mask;
-
     __auto_type chan = &priv_data->ch[i];
+    uint8_t dma_ch = chan->dma_ch;
 
     if (chan->dur) {
       if (!--chan->dur) {
@@ -751,7 +743,7 @@ static void update_music(struct sound_slot *slot)
       uint16_t freq = read_be16(chan->dataptr + 2);
       if (freq == 0xffff) {
         if (priv_data->params->loop) {
-          chan->dataptr = chan->dataptr_i;
+          chan->dataptr = priv_data->data + priv_data->params->chanoff[i];
           chan->ticks   = 0;
           if (read_be16(chan->dataptr) > 0) {
             ++chan->ticks;
@@ -771,23 +763,26 @@ static void update_music(struct sound_slot *slot)
       __auto_type instptr = priv_data->data + priv_data->params->instoff + (inst << 5);
       chan->volbase       = (uint16_t __far *)(priv_data->data + priv_data->params->voloff + (read_be16(instptr) << 9));
       chan->volptr        = 0;
-      /*debug_out("got ch %u, exp %u", ch, i);
-      if (ch != i) {
-        fatal_error(ERR_MUSIC_CHANNEL_MISMATCH);
-      }*/
       if (chan->dur) {
-        sound_stop_channel(dma_ch);
+        sound_stop_channel(dma_ch); // stop the old channel if duration reached 0
       }
       chan->dur = read_be16(chan->dataptr + 4);
       
+      uint8_t voice = READ_BE16_LSB(chan->dataptr + 6) & 3;
+      // If music is put into slot 1 (using ch 2 and 3), the stereo panning is inverted (amiga panning is LRRL).
+      // We therefore invert dma_ch to correct for that in case we use ch 2/3.
+      dma_ch = (voice ^ (dma_ch_mask >> 1)) | dma_ch_mask;
+      chan->dma_ch = dma_ch;
+
       update_cfg.vol = READ_BE16_LSB(chan->volbase + chan->volptr);
       ++chan->volptr;
 
+      uint16_t looplen       = read_be16(instptr + 0x10);
       uint16_t offset        = read_be16(instptr + 0x14);
       update_cfg.loop_offset = read_be16(instptr + 0x16) - offset;
       update_cfg.data        = HUGE_I8_PTR(priv_data->data) + priv_data->params->sampoff + offset;
       update_cfg.size        = read_be16(instptr + 0x18);
-      update_cfg.flags       = ADMA_CHLOOP_MASK;
+      update_cfg.flags       = looplen > 2 ? ADMA_CHLOOP_MASK : 0;
 
       start_channel(dma_ch, &update_cfg);
 

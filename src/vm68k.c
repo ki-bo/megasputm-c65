@@ -510,14 +510,26 @@ static void execute_opcode(void)
   }
 
   // 9xxx: SUB.W
-  if (op_hi == 0x90) {
+  if ((vm68k_state.opcode & 0xf0c0) == 0x9040) {
     parse_ea_src();
-    parse_ea_dst();
-    uint16_t src = read_ea(2);
-    vm68k_state.ea.src_reg  = vm68k_state.ea.dst_reg;
-    vm68k_state.ea.src_mode = vm68k_state.ea.dst_mode >> 5;
-    uint16_t dst = read_ea(2);
-    uint16_t res = dst - src;
+    uint8_t d_idx = (MSB(vm68k_state.opcode) >> 1) & 7;
+    uint16_t src, dst, res;
+
+    if (MSB(vm68k_state.opcode) & 1) {
+      // Dn -> <ea>
+      src = vm68k_state.d[d_idx];
+      dst = read_ea(2);
+      res = dst - src;
+      move_ea_src_to_dst();
+      write_ea(2, res, 1);
+    }
+    else {
+      // <ea> - Dn -> Dn
+      src = read_ea(2);
+      dst = vm68k_state.d[d_idx];
+      res = dst - src;
+      vm68k_state.d[d_idx] = res;
+    }
 
     vm68k_state.cpu_flags = 0;
     if (dst < src) {
@@ -533,7 +545,6 @@ static void execute_opcode(void)
       vm68k_state.cpu_flags |= CPU_FLAGS_V;
     }
 
-    write_ea(2, res, 1);
     return;
   }
 

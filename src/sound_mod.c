@@ -118,7 +118,6 @@ static uint8_t stop_slot(struct sound_slot *slot);
 static uint16_t read_be16(void __far *ptr);
 static void set_ch_freq(uint8_t ch, uint16_t freq);
 static void start_channel(uint8_t ch, struct channel_config *cfg);
-static void restart_channel(uint8_t ch);
 static void handle_deferred_sound_slot(void);
 static void start_music(struct sound_slot *slot, struct music_params *params);
 static void update_music(struct sound_slot *slot);
@@ -671,20 +670,6 @@ static void handle_deferred_sound_slot(void)
 
   // play() will make sure slot 2 is stopped and cleared, so we don't need to take care of that
   play(sound_slots[2].id);
-}
-
-static void restart_channel(uint8_t ch)
-{
-  if (ch >= 4) {
-    return;
-  }
-  __auto_type dma_ch = &DMA.aud_ch[ch];
-
-  uint8_t flags = dma_ch->ctrl & ADMA_CHLOOP_MASK;
-  dma_ch->ctrl = 0;
-  dma_ch->current_addr.addr16 = dma_ch->base_addr.addr16;
-  dma_ch->current_addr.bank   = dma_ch->base_addr.bank;
-  dma_ch->ctrl = ADMA_CHEN_MASK | ADMA_SBITS_8 | flags;
 }
 
 static void start_music(struct sound_slot *slot, struct music_params *params)

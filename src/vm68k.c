@@ -848,7 +848,7 @@ static void execute_opcode(void)
   }
 
   debug_out("unknown opcode %x", vm68k_state.opcode);
-  dump_regs();
+  //dump_regs();
   fatal_error(ERR_UNKNOWN_68K_OPCODE);
 }
 
@@ -1136,6 +1136,11 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
         else {
           val <<= 1; // convert length from words to samples
           dma_ch->top_addr = dma_ch->base_addr.addr16 + val;
+          // setting AUDLEN > 2 on Amiga will actually retrigger the sample due to the automatic looping
+          // do the same on the MEGA65 variant by manually restarting the sample
+          dma_ch->ctrl = 0;
+          dma_ch->current_addr = dma_ch->base_addr;
+          dma_ch->ctrl = ADMA_CHEN_MASK | ADMA_SBITS_8 | ADMA_CHLOOP_MASK;
         }
         break;
 

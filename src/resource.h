@@ -36,8 +36,6 @@ enum res_type_flags_t {
   RES_ACTIVE_MASK = 0x40
 };
 
-extern uint8_t music_res_loaded;
-
 // code_init functions
 void res_init(void);
 

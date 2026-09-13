@@ -52,7 +52,6 @@ struct sound_header {
 };
 
 struct channel_config {
-  uint8_t        sound_id; 
   int8_t __huge *data;
   uint16_t       size;    
   uint16_t       timer; 
@@ -111,12 +110,9 @@ static void __far *get_sfx_slot_addr(uint8_t sfx_slot);
 static void stop(uint8_t sound_id);
 static void play_music(uint8_t music_id, struct sound_slot *slot);
 static void start_slot(uint8_t sound_id, struct sound_slot *slot);
-static void stop_music(void);
-static void defer_for_music(void);
 static uint8_t is_playing(uint8_t sound_id);
 static uint8_t stop_slot(struct sound_slot *slot);
 static uint16_t read_be16(void __far *ptr);
-static void set_ch_freq(uint8_t ch, uint16_t freq);
 static void start_channel(uint8_t ch, struct channel_config *cfg);
 static void handle_deferred_sound_slot(void);
 static void start_music(struct sound_slot *slot, struct music_params *params);
@@ -196,9 +192,10 @@ void sound_stop_music(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
-  for (uint8_t i = 0; i < 3; ++i) {
-    if (sound_slots[i].flags & SOUND_FLAGS_MUSIC) {
-      stop_slot(&sound_slots[i]);
+  __auto_type slot = sound_slots;
+  for (uint8_t i = 0; i < 3; ++i, ++slot) {
+    if (sound_is_music_id(slot->id)) {
+      stop_slot(slot);
     }
   }
 
@@ -273,9 +270,6 @@ void sound_enable_channel(uint8_t ch, uint8_t flags)
 
 void sound_stop_channel(uint8_t ch)
 {
-  if (ch >= 4) {
-    return;
-  }
   // debug_out("stop channel %u", ch);
   // we don't set ctrl to 0 but just disable the ENABLE flag, because we want to keep the other settings
   // (to be able to easily restart the channel without complete reconfiguring, see restart_channel())
@@ -606,10 +600,6 @@ static uint16_t read_be16(void __far *ptr)
 
 static void start_channel(uint8_t ch, struct channel_config *cfg)
 {
-  if (ch >= 4) {
-    return;
-  }
-
   // we re-enable audio again each time a channel is started, because the user could enter the FREEZER at any time which will always
   // disable audio DMA again...
   DMA.aud_ctrl |= 0x90;
@@ -645,29 +635,11 @@ static void handle_deferred_sound_slot(void)
     // nothing in the backup slot, nothing to do
     return;
   }
-
-  struct sound_slot *slot = NULL;
-
-  // check for free sound slot
-  if (sound_slots[0].id == 0xff) {
-    slot = &sound_slots[0];
-  }
-  else if (sound_slots[1].id == 0xff) {
-    slot = &sound_slots[1];
+  if (sound_slots[0].id != 0xff && sound_slots[1].id != 0xff) {
+    return;
   }
 
-  if (!slot) {
-    // no slot is free, check which one has the lower priority
-    slot = sound_slots[0].priority < sound_slots[1].priority ? &sound_slots[0] : &sound_slots[1];
-    if (slot->priority >= sound_slots[2].priority) {
-      return;
-    }
-  }
-
-  // We found a slot we will use for moving the deferred sound to
-  // First make sure it is stopped (id is then 0xff), will do nothing if slot is already stopped
-  stop_slot(slot);
-
+  // a deferred sound never has higher priority than a playing one. If anyone frees a slot, this function will get called.
   // play() will make sure slot 2 is stopped and cleared, so we don't need to take care of that
   play(sound_slots[2].id);
 }
@@ -766,7 +738,8 @@ static void update_music(struct sound_slot *slot)
       uint16_t offset        = read_be16(instptr + 0x14);
       update_cfg.loop_offset = read_be16(instptr + 0x16) - offset;
       update_cfg.data        = HUGE_I8_PTR(priv_data->data) + priv_data->params->sampoff + offset;
-      update_cfg.size        = read_be16(instptr + 0x18);
+      // looplen <= 2 indicates a non-looping (single-shot) sound
+      update_cfg.size        = looplen > 2 ? update_cfg.loop_offset + (looplen & 0xfffe) : read_be16(instptr + 0x18);
       update_cfg.flags       = looplen > 2 ? ADMA_CHLOOP_MASK : 0;
 
       start_channel(dma_ch, &update_cfg);

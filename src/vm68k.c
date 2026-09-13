@@ -36,8 +36,6 @@
 #define AUDPER 6
 #define AUDVOL 8
 
-#define UNBANKED_PTR(ptr) ((void __far *)((uint32_t)(ptr) - 0x2000UL + SOUND_SECTION))
-
 // private function prototypes
 static void execute_opcode(void);
 static void unsupported_src_ea(void);
@@ -294,14 +292,8 @@ static void execute_opcode(void)
 
   // 0xexxx: LSR.W/LSL.W
   if (op_hi == 0xe0) {
-    parse_ea_src();
-    parse_ea_dst();
-    // Opcode is only valid if src_mode == 1 and dst_mode is either 0x20 or 0xa0 (in case of LSL)
-    if (vm68k_state.ea.src_mode != 1 || (vm68k_state.ea.dst_mode != 0x20 && vm68k_state.ea.dst_mode != 0xa0)) {
-      fatal_error(ERR_UNSUPPORTED_68K_OPCODE_VARIANT);
-    }
-    uint8_t cnt = (vm68k_state.ea.dst_reg - 1) & 7;
-    uint8_t d_id = vm68k_state.ea.src_reg;
+    uint8_t cnt = ((MSB(vm68k_state.opcode) >> 1) - 1) & 7;
+    uint8_t d_id = LSB(vm68k_state.opcode) & 7;
     uint8_t carry = 0;
     vm68k_state.cpu_flags = 0;
 
@@ -1135,16 +1127,24 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
         }
         else {
           val <<= 1; // convert length from words to samples
-          dma_ch->top_addr = dma_ch->base_addr.addr16 + val;
-          // setting AUDLEN > 2 on Amiga will actually retrigger the sample due to the automatic looping
-          // do the same on the MEGA65 variant by manually restarting the sample
-          dma_ch->ctrl = 0;
-          dma_ch->current_addr = dma_ch->base_addr;
-          dma_ch->ctrl = ADMA_CHEN_MASK | ADMA_SBITS_8 | ADMA_CHLOOP_MASK;
+          uint16_t new_top_addr = dma_ch->base_addr.addr16 + val;
+          if (!(dma_ch->ctrl & ADMA_CHLOOP_MASK) || dma_ch->top_addr != new_top_addr) {
+            // setting AUDLEN > 2 on Amiga will actually retrigger the sample due to the automatic looping
+            // do the same on the MEGA65 variant by manually restarting the sample if looping is off or top address
+            // is changing -> we don't do that if looping is already on and top address is kept the same
+            dma_ch->top_addr = new_top_addr;
+            dma_ch->ctrl = 0;
+            dma_ch->current_addr = dma_ch->base_addr;
+            dma_ch->ctrl = ADMA_CHEN_MASK | ADMA_SBITS_8 | ADMA_CHLOOP_MASK;
+          }
         }
         break;
 
       case AUDPER:
+        if (val < 113) {
+          // clamping to the minimum that also would be playable by Paula on Amiga
+          val = 113;
+        }
         dma_ch->freq.lsb16 = sound_freq_to_timer(val);
         dma_ch->freq.msb   = 0;
         break;

@@ -39,6 +39,8 @@
 
 //-----------------------------------------------------------------------------------------------
 
+#define SMALL_RES_THRESHOLD 6
+
 enum heap_strategy_t {
   HEAP_STRATEGY_FREE_ONLY,
   HEAP_STRATEGY_ALLOW_UNLOCKED,
@@ -107,7 +109,12 @@ void res_init(void)
   * is not already in memory, it will be loaded from disk. The function returns
   * the page of the resource in the resource memory. Use map_ds_resource() to
   * map the resource memory to the data segment.
-  * 
+  *
+  * There is an exception for larger MOD sound resources which will not be loaded into 
+  * heap to avoid out of memory issues after heap fragmentation (the mod sounds are large).
+  * Therefore, we only do a dummy load into NULL, which will make sure the file blocks are 
+  * at least in attic ram disk cache and can be quickly loaded via res_load_sound() later.
+  *
   * The resource is identified by a type and an id. The type is a combination of
   * the resource type and flags. The resource type is the lower 3 bits of the type
   * (see res_type_flags_t) and the flags are the upper 5 bits (see res_type_flags_t). 
@@ -131,16 +138,16 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
       }
     }
     else {
-      if (!id) {
-        return 0;
+      // large mod sounds never live in the resource heap, but will get loaded directly into an sfx buffer
+      // by play() using res_load_sound()
+      // we only do the dummy load here to make sure the actual load later won't produce a physical
+      // disk access
+      // (remember that res_provide for music/sounds is only used to pre-load them, avoiding slow disk access
+      // at the moment they get triggered)
+      if (id) {
+        res_load_sound(id, NULL);
       }
-      // special case: music 95 needs preloading into disk cache only, as it is too large for the heap
-      if (id == 95) {
-        MAP_CS_DISKIO
-        diskio_start_resource_loading(RES_TYPE_SOUND, 95);
-        diskio_continue_resource_loading(NULL);
-        return 0;
-      }
+      return 0;
     }
 
     //debug_out("res_prov sound %d", id);
@@ -179,13 +186,52 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
   return allocated_page;
 }
 
-void res_provide_music95(void)
+/**
+ * @brief Special case implementation for mod sounds, loading it directly to a target address
+ *
+ * Bypassing resource memory in case of large sfx (> SMALL_RES_THRESHOLD pages)!
+ * Pass NULL if file blocks shall be cached but no data actually get loaded to the target addesss
+ * (just doing disk cache warmup).
+ *
+ * Small sounds will still get loaded into heap first to make access faster later, and then copied to dest.
+ */
+void res_load_sound(uint8_t id, uint8_t __huge *dest)
 {
   SAVE_CS_AUTO_RESTORE
-  MAP_CS_DISKIO
-  
-  diskio_start_resource_loading(RES_TYPE_SOUND, 95);
-  diskio_continue_resource_loading(HUGE_U8_PTR(MUSIC_DATA));
+  MAP_CS_MAIN_PRIV
+
+  uint16_t page = find_resource(RES_TYPE_SOUND, id, 0);
+
+  uint8_t __huge *src;
+  uint16_t chunk_size;
+  if (page != 0xffff) {
+    // sfx is already available in the heap
+    src = res_get_huge_ptr(LSB(page));
+    chunk_size = *HUGE_U16_PTR(src); // size of the resource is in the first two bytes
+  }
+  else {
+    MAP_CS_DISKIO
+    chunk_size = diskio_start_resource_loading(RES_TYPE_SOUND, id);
+    if (chunk_size > (SMALL_RES_THRESHOLD - 1) * 256) {
+      // large resource, load directly to dest, bypassing heap
+      diskio_continue_resource_loading(dest);
+      return;
+    }
+    else {
+      // small resource
+      uint8_t num_pages = MSB(chunk_size + 255);
+      MAP_CS_MAIN_PRIV // needed for allocation function
+      uint8_t allocated_page = allocate_optimized(RES_TYPE_SOUND, id, num_pages);
+      MAP_CS_DISKIO // switch back for diskio function
+      src = HUGE_U8_PTR(RESOURCE_BASE + (uint16_t)allocated_page * 256);
+      diskio_continue_resource_loading(src);
+    }
+  }
+
+  if (dest) {
+    // if we reach this point, the sfx was loaded to the heap only, make sure it also is available at dest
+    memcpy_far(FAR_U8_PTR(dest), FAR_U8_PTR(src), chunk_size);
+  }
 }
 
 /**
@@ -588,7 +634,7 @@ static uint8_t allocate_optimized(uint8_t type, uint8_t id, uint8_t num_pages)
   uint16_t allocated_page;
   uint8_t  start_page, end_page;
 
-  if (num_pages < 6) {
+  if (num_pages < SMALL_RES_THRESHOLD) {
     // try to allocate small resources in the first 32 pages
     // to avoid fragmentation
     start_page = 0;

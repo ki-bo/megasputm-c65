@@ -171,7 +171,12 @@ void sound_play(uint8_t sound_id)
 
   sound_triggers[active_sound_triggers] = sound_id;
   ++active_sound_triggers;
-  res_provide(RES_TYPE_SOUND, sound_id, 0);
+  // pre-load the sound into disk cache, but skip this step if we see it already cached in 
+  // one of the sfx slots (which indicates that the sound was already loaded before and is 
+  // available in disk cache)
+  if (sfx_slot_id[0] != sound_id && sfx_slot_id[1] != sound_id && sfx_slot_id[2] != sound_id) {
+    res_provide(RES_TYPE_SOUND, sound_id, 0);
+  }
 }
 
 void sound_stop(uint8_t sound_id)
@@ -349,7 +354,7 @@ static void play(uint8_t sound_id)
     sfx_slot_id[0] = 95;
     sfx_slot_id[1] = 0xff;
     sfx_slot_id[2] = 0xff;
-    res_provide_music95();
+    res_load_sound(95, HUGE_U8_PTR(MOD_SFX0));
   }
   else {
     // stop all already running instances of this sound
@@ -366,15 +371,17 @@ static void play(uint8_t sound_id)
     }
   }
 
-  uint8_t res_slot;
   if (sfx_buffer != 0xff) {
     // sound already available
     map_ds_sfx(sfx_buffer);
   }
   else {
     // sound not yet available, load its sound resource, but don't activate it as we will copy it to an SFX buffer
-    res_slot = res_provide(RES_TYPE_SOUND, sound_id, 0);
-    map_ds_resource(res_slot);
+    sfx_buffer = sound_slots[2].sfx_slot;
+    sfx_slot_id[sfx_buffer] = sound_id;
+    // will cache small sounds (max 5 pages) into heap for faster access later on
+    res_load_sound(sound_id, HUGE_U8_PTR(get_sfx_slot_addr(sfx_buffer)));
+    map_ds_sfx(sfx_buffer);
   }
 
   // Determine sound slot to use
@@ -439,29 +446,20 @@ static void play(uint8_t sound_id)
 
   // check if sfx_buffer needs to be swapped to make it available in our selected slot
   slot_id = slot->slot_id;
-  if (sfx_buffer != 0xff) {
-    if (slot->sfx_slot != sfx_buffer) {
-      uint8_t i;
-      // if neither slot 0 or 1 hold sfx_buffer then slot 2 must, loop will fall through with i=2
-      for (i = 0; i < 2; ++i) {
-        if (i == slot_id) {
-          continue;
-        }
-        if (sound_slots[i].sfx_slot == sfx_buffer) {
-          break;
-        }
+  if (slot->sfx_slot != sfx_buffer) {
+    uint8_t i;
+    // if neither slot 0 or 1 hold sfx_buffer then slot 2 must, loop will fall through with i=2
+    for (i = 0; i < 2; ++i) {
+      if (i == slot_id) {
+        continue;
       }
-      // swap buffer indices
-      sound_slots[i].sfx_slot = slot->sfx_slot;
-      slot->sfx_slot = sfx_buffer;
+      if (sound_slots[i].sfx_slot == sfx_buffer) {
+        break;
+      }
     }
-  }
-  else {
-    sfx_buffer = slot->sfx_slot;
-    sfx_slot_id[sfx_buffer] = sound_id;
-
-    __auto_type sfx_slot_addr = get_sfx_slot_addr(sfx_buffer);
-    memcpy_far(sfx_slot_addr, FAR_U8_PTR(res_get_huge_ptr(res_slot)), MAPPED_SOUND->chunk_size);
+    // swap buffer indices
+    sound_slots[i].sfx_slot = slot->sfx_slot;
+    slot->sfx_slot = sfx_buffer;
   }
 
   slot->priority = MAPPED_SOUND->priority;

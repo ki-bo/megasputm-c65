@@ -25,11 +25,11 @@
 #include "room54.h"
 #include <stdint.h>
 
-#define NUM_ROOMS 55
-#define NUM_SOUNDS 70
-#define NUM_GLOBOBJS 256
-#define NUM_COSTUMES 25
-#define NUM_SCRIPTS 160
+#define NUM_ROOMS 59
+#define NUM_SOUNDS 127
+#define NUM_GLOBOBJS 775
+#define NUM_COSTUMES 38
+#define NUM_SCRIPTS 155
 
 struct {
   uint8_t diskno[NUM_ROOMS];
@@ -50,6 +50,131 @@ uint16_t sectorOffsets[] = {
   490, 508, 526, 544, 562, 580,
   598, 615, 632, 649, 666
 };
+
+uint8_t mapAmigaSnds[] = {
+       0,       //Reserved
+       102,     //0
+       2,
+       0,   //>> 3 to 82 was 118
+       0,   //>> 4 to 104 was 117
+       0,   //>> 5 to 51 was 120 (duplicate)
+       6,
+       7,
+       8,       //7
+       9,
+       10,      //68,47,119
+       11,      //47
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,      //18
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,      //2
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,      //122
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,     
+       50,
+       120,    //<< 51 from 5 (is duplicate)
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62,
+       63,
+       64,
+       65,
+       66,
+       67,
+       19,      //68
+       69,
+       70,
+       71,
+       72,
+       73,
+       74,
+       75,
+       76,
+       77,
+       78,    //116,11,10
+       79,
+       80,
+       81,
+       118,     //<<82 from 3
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,    //124
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,    //104,103,102,95
+       96,    //The database says 97 but its wrong
+       97,
+       98,
+       99,
+       100,
+       101,
+       122,
+       123,
+       117,     //<<104 from 4
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       103,     //
+       112,
+       113,
+       114,
+       16,
+       17,
+       115,   //111
+       121,
+       104      //0
+};
+
+
 
 void readIndexFile(uint8_t __huge *image) {
   uint8_t __huge *f = image;
@@ -121,7 +246,12 @@ uint8_t __huge *pushSound(uint8_t __huge *data, uint16_t *offs, uint8_t __huge *
     *((uint16_t __huge *)(*index)) = 0;
   } else {
     size = *((uint16_t __huge *)data);
-    *((uint16_t __huge *)(*index)) = *offs;
+
+    if (size) {
+      *((uint16_t __huge *)(*index)) = *offs;
+    } else {
+      *((uint16_t __huge *)(*index)) = 0;
+    }
   }
 
   *index += 2;
@@ -136,17 +266,21 @@ uint8_t __huge *pushSound(uint8_t __huge *data, uint16_t *offs, uint8_t __huge *
 }
 
 uint16_t makeRoom54(uint8_t __huge *image1, uint8_t __huge *image2, uint8_t __huge *dest) {
+  uint16_t sndcnt = sizeof(mapAmigaSnds);  //NUM_SOUNDS
+  
   //space for size and index
-  uint16_t offs = 4 + NUM_SOUNDS * 2;
+  uint16_t offs = 4 + sndcnt * 2;
   uint8_t __huge *m = dest + offs;
   uint8_t __huge *p = dest + 4;
 
-  //The first 6 in mm are free
-  for (uint8_t i = 0; i < 6; i++) {
-    m = pushSound(0, &offs, &p, m);
-  }
+  for (uint8_t j = 0; j < sndcnt; j++) {
+    uint8_t i = mapAmigaSnds[j];
 
-  for (uint8_t i = 6; i < NUM_SOUNDS; i++) {
+    if (!i) {
+      m = pushSound(0, &offs, &p, m);
+      continue;
+    }
+
     uint8_t __huge *data;
     
     uint8_t room = sounds.roomno[i];

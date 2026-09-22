@@ -281,6 +281,7 @@ void sound_stop_channel(uint8_t ch)
   DMA.aud_ch[ch].ctrl &= ~ADMA_CHEN_MASK;
 }
 
+#pragma clang section text="code_main"
 void sound_process(void)
 {
   __auto_type slot = sound_slots;
@@ -300,6 +301,7 @@ void sound_process(void)
   }
 }
 
+#pragma clang section text="code_sound_mod"
 uint16_t sound_freq_to_timer(uint16_t freq)
 {
   static const uint32_t base = (uint32_t)(3579545ULL * 16777215ULL / 40500000ULL);
@@ -535,11 +537,10 @@ static void play_music(uint8_t music_id, struct sound_slot *slot)
 {
   //debug_out("music play %d", music_id);
 
-  struct music_params *params;
+  struct music_params *params = music;
   uint8_t i;
-  for (i = 0; i < NUM_MUSIC; ++i) {
-    if (music[i].music_id == music_id) {
-      params = &music[i];
+  for (i = 0; i < NUM_MUSIC; ++i, ++params) {
+    if (params->music_id == music_id) {
       break;
     }
   }

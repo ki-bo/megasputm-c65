@@ -96,6 +96,9 @@ struct vm68k_state __attribute__((zpage)) vm68k_state;
 
 #pragma clang section bss="bss_sound_mod"
 
+static uint16_t audlen_latch[4]; // needed to emulate Paula 2-byte silence hack of SCUMM/Amiga
+static uint8_t  chan_programmed;
+static const uint8_t ch_bit[4] = { 1, 2, 4, 8 };
 static struct vm68k_state vm68k_saved_state;
 static volatile uint8_t vm_running;
 static dmalist_t dmalist_save_vm68k_state;
@@ -107,7 +110,11 @@ static dmalist_t dmalist_restore_vm68k_state;
 
 void vm68k_init(void)
 {
-   dmalist_save_vm68k_state = (dmalist_t) {
+  for (uint8_t i = 0; i < 4; ++i) {
+    audlen_latch[i] = 2;
+  }
+
+  dmalist_save_vm68k_state = (dmalist_t) {
     .command  = DMA_CMD_COPY,
     .count    = sizeof(vm68k_state),
     .src_addr = LSB16(&vm68k_state),
@@ -160,6 +167,9 @@ uint8_t vm68k_run(struct sound_slot *slot)
 
   // parameter passing to emulated sub-routine
   vm68k_state.d[0] = slot->flags & 0x1f;
+  if (slot->flags & SOUND_FLAGS_INIT) {
+    chan_programmed &= ~(slot->flags & 0x0f);
+  }
   vm68k_state.a[0] = HUGE_U8_PTR(slot->priv_data);
   vm68k_state.a[1] = HUGE_U8_PTR(slot->sample_data);
 
@@ -839,7 +849,7 @@ static void execute_opcode(void)
     return;
   }
 
-  debug_out("unknown opcode %x", vm68k_state.opcode);
+  //debug_out("unknown opcode %x", vm68k_state.opcode);
   //dump_regs();
   fatal_error(ERR_UNKNOWN_68K_OPCODE);
 }
@@ -1079,9 +1089,18 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
       uint8_t chan_mask = LSB(val16);
       for (uint8_t i = 0; i < 4; ++i, chan_mask >>= 1) {
         if (chan_mask & 1) {
+          if (!(chan_programmed & (1 << i))) {
+            continue;
+          }
           // we re-enable audio again each time a channel is enabled, because the user could enter the FREEZER at any time which will always
           // disable audio DMA again...
           DMA.aud_ctrl |= 0x90;
+          __auto_type dma_ch = &DMA.aud_ch[i];
+          if (!(dma_ch->ctrl & ADMA_CHEN_MASK)) {
+            // channel was disabled before, reset size with latched length
+            dma_ch->current_addr = dma_ch->base_addr;
+            dma_ch->top_addr     = dma_ch->base_addr.addr16 + audlen_latch[i];
+          }
           sound_enable_channel(i,  ADMA_CHLOOP_MASK);
         }
       }
@@ -1109,6 +1128,7 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
     
     switch (reg) {
       case AUDLC:
+        chan_programmed |= ch_bit[ch];
         if (!(dma_ch->ctrl & ADMA_CHEN_MASK)) {
           // Only set current address if we haven't started playback of the channel, yet
           dma_ch->current_addr.addr16 = LSB16(val);
@@ -1119,6 +1139,9 @@ static void write_to_address(uint8_t size, uint32_t addr, uint32_t val)
         break;
 
       case AUDLEN:
+        chan_programmed |= ch_bit[ch];
+        audlen_latch[ch] = LSB16(val) << 1; // remember the length in latch variable and convert words to bytes
+
         if (val <= 2) {
           // Setting a very short smaple length is effectively used to disable loop.
           // The Amiga did not support non-looping, but MEGA65 does.

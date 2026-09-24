@@ -202,7 +202,7 @@ void vm_init(void)
   if (!diskio_load_index()) {
     MAP_CS_GFX
     VICII.ctrl1 = 0x1b;
-    gfx_print_dialog(0x0e, "Loading 00.lfl (Amiga/EN) failed", 32);
+    gfx_print_dialog(0x0e, "Loading 00.lfl (Amiga) failed", 32);
     fatal_error(ERR_INDEX_LOAD_FAILED);
   }
 

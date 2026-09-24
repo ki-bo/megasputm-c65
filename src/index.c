@@ -30,7 +30,7 @@ char disk_header[29] = { 0x28, 0x03, 0x44, 0x00,
 
 uint16_t index_lang_chks[LANG_COUNT] = {
   [LANG_EN] = 0x8213,
-  [LANG_DE] = 0xcfe5 // change this to the correct checksum for ZAK DE
+  [LANG_DE] = 0x4220
 };
 
 char disk_image[] = "zak0.d81";

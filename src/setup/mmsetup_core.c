@@ -211,7 +211,7 @@ roomdata_t disk2_de[] = {
   {44,  41901, 0x98DD},
   {45,   7373, 0x9E6A},
   {48,   5591, 0xA979},
-  {52,   6951, 0xFE1B},
+  {52,   6951, 0xBB0F},
   {53,  18559, 0xDD86},
   {54,   5097, 0x2A29},
   {59,  18875, 0xF576},
@@ -288,14 +288,14 @@ roomdata_t disk2_fr[] = {
 
 roomdata_t *langs_disk1[] = {
   disk1_en,
-//  disk1_de,
+  disk1_de,
 //  disk1_fr,
   0
 };
 
 roomdata_t *langs_disk2[] = {
   disk2_en,
-//  disk2_de,
+  disk2_de,
 //  disk2_fr,
   0
 };
@@ -1340,9 +1340,9 @@ void behaviourExtractInit(void) {
     if (file_size == disk1_en[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_en[0].check)) {
       writeToProcOutput("ENGLISH LANGUAGE DETECTED");
       langidx = 0;
-    // } else if (file_size == disk1_de[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_de[0].check)) {
-    //   writeToProcOutput("GERMAN  LANGUAGE DETECTED");
-    //   langidx = 1;
+    } else if (file_size == disk1_de[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_de[0].check)) {
+      writeToProcOutput("GERMAN  LANGUAGE DETECTED");
+      langidx = 1;
     // } else if (file_size == disk1_fr[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_fr[0].check)) {
     //   writeToProcOutput("FRENCH LANGUAGE DETECTED");
     //   langidx = 2;

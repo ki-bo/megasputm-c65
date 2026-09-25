@@ -311,12 +311,13 @@ __task void vm_mainloop(void)
   
     script_watchdog = 0;
 
-    uint8_t elapsed_jiffies = 0;
+    uint8_t elapsed_jiffies;
     uint8_t jiffy_threshold = VAR_DIRECT(VAR_TIMER_NEXT);
     do {
-      elapsed_jiffies += wait_for_jiffy();
+      elapsed_jiffies = jiffy_quarters >> 2;
     }
-    while (jiffy_threshold && elapsed_jiffies < jiffy_threshold);
+    while (elapsed_jiffies < jiffy_threshold);
+    jiffy_quarters = 0;
 
     if (elapsed_jiffies > 15) {
       elapsed_jiffies = 15;
@@ -1677,6 +1678,7 @@ static void stop_all_dialog(void)
 static uint8_t wait_for_jiffy(void)
 {
   uint8_t num_jiffies_elapsed = irq_wait_for_jiffy_timer();
+  jiffy_quarters = 0;
   return num_jiffies_elapsed;
 }
 
@@ -1990,18 +1992,13 @@ static uint8_t match_parent_object_state(uint8_t parent, uint8_t expected_state)
 
 static void update_script_timers(uint8_t elapsed_jiffies)
 {
-  if (!ntsc) {
-    ++elapsed_jiffies;
-  }
   for (uint8_t slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot)
   {
     // checking for equality will also make sure we won't update slots that are frozen
     if (vm_state.proc_state[slot] == PROC_STATE_WAITING_FOR_TIMER)
     {
       vm_state.proc_wait_timer[slot] += elapsed_jiffies;
-      //uint8_t timer_msb = (uint8_t)((uintptr_t)(vm_state.proc_wait_timer[slot]) >> 24);
-      //if (timer_msb == 0)
-      if (vm_state.proc_wait_timer[slot] > 0)
+      if (vm_state.proc_wait_timer[slot] >= 0)
       {
         set_proc_state(slot, PROC_STATE_RUNNING);
       }

@@ -59,6 +59,7 @@ void irq_setup_handlers(void)
 
 /// Counter increased every frame by a raster interrupt
 volatile uint8_t raster_irq_counter;
+volatile uint8_t jiffy_quarters;
 
 /**
   * @brief Waits for the next jiffy timer increase.
@@ -114,6 +115,9 @@ void irq_main_handler(void)
   util_flags |= UTIL_FLAGS_IS_IRQ;
 
   ++raster_irq_counter;
+  if (jiffy_quarters < 0xf0) {
+    jiffy_quarters += ntsc ? 4 : 5;
+  }
 
   input_update();
 

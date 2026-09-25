@@ -21,6 +21,8 @@
 
 #include <stdint.h>
 
+extern volatile uint8_t jiffy_quarters;
+
 // code_init functions
 void irq_setup_handlers(void);
 

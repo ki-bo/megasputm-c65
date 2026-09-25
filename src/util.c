@@ -23,6 +23,7 @@
 #include "dma.h"
 #include "diskio.h"
 #include "map.h"
+#include "memory.h"
 #include <stdint.h>
 #include <stdio.h>
 
@@ -40,7 +41,17 @@ static void save_math_registers(void);
 
 void fatal_error_int(uint8_t error)
 {
-  debug_out("Fatal error: %d", error);
+  uint8_t len = sprintf(msg, "Fatal error: %u", error);
+  debug_msg(msg);
+
+  // also report error on screen, otherwise users won't be able to report them easily
+  __auto_type screen_ptr = FAR_U16_PTR(SCREEN_RAM);
+  __auto_type colram_ptr = FAR_U16_PTR(COLRAM);
+  for (uint8_t i = 0; i < 40; ++i) {
+    screen_ptr[i] = i < len ? msg[i] : ' ';
+    colram_ptr[i] = 0x0100;
+  }
+
   MAP_CS_DISKIO
   while (1) {
     diskio_check_motor_off(1);

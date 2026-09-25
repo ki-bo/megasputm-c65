@@ -1898,7 +1898,7 @@ static uint16_t allocate_sector(uint8_t start_track)
   while (track != start_track);
 
   // no free sector found
-  return 0xff;
+  return 0;
 }
 
 static uint8_t find_free_block_on_track(uint8_t track)

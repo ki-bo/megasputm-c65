@@ -485,12 +485,21 @@ void c64_stop_music(void)
   }
 }
 
-void c64_stop_all_sounds(void) 
+void c64_stop_all_sounds(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
-  
+
   reset_player_state();
+
+  // Make sure all slots are deactivated and marked unused. Otherwise, a savegame load might clear the heap,
+  // load some other stuff here and we might later on accidently deactivate that other resource.
+  for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
+    if (res_data.id[i]) {
+      res_deactivate_slot(res_data.page[i]);
+      res_data.id[i] = 0;
+    }
+  }
 }
 
 uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags) 

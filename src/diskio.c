@@ -1069,13 +1069,16 @@ void diskio_close_for_writing(const char *filename, uint8_t file_type)
     free_blocks(old_file_track, old_file_block);
   }
 
+  // write back directory block to disk
+  // (note that this should be done _before_ writing the BAM, as we might overwrite BAM block 2
+  // when writing the very first block of the directory, which would lead to potential BAM
+  // corruption)
+  write_sector(40, dir_block / 2, sector_buf_far);
+
   // write back BAM to disk
   __auto_type bam_block_far = FAR_U8_PTR(sector_buf_far) - 0x200;
   write_block(40, 1, bam_block_far);
   write_block(40, 2, bam_block_far + 0x100);
-
-  // write back directory block to disk
-  write_sector(40, dir_block / 2, sector_buf_far);
 
   res_free_heap(writebuf_res_slot);
 

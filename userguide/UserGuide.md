@@ -67,7 +67,7 @@ physical disks in order to play Zak McKracken with MegaSPUTM. You can
 download the images from the MEGA65 FileHost or compile them for
 yourself. A game saves disk image is also included.
 
-Source Files: https://github.com/ki-bo/megasputm
+Source Files: https://codeberg.org/kibo/megasputm
 
 FileHost:
 https://files.MEGA65.org/?id=744279a9-7ee4-40c7-b34d-26d4c06d4685
@@ -78,7 +78,7 @@ files -- C64 1581 disk image files -- should be placed in the root of
 your SD card if you are not using physical disks or can be used to
 create the physical disks.
 
-## Required 3^rd^ Party Files
+## Required 3rd Party Files
 
 Additionally, you will need images of your original Zak McKracken disks.
 These images will be in the form of "ADF" and "D64" files. An "ADF" file

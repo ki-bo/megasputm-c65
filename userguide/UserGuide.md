@@ -185,7 +185,7 @@ default. Pressing Return will also continue from this dialogue.
 
 ## Welcome Page
 
-![](./Pictures/10000000000002D0000001E0E2A556AD.webp)
+![](./pictures/10000000000002D0000001E0E2A556AD.webp)
 
 The first task is to select the operations you wish to perform with the
 utility. The utility is capable of three different processes plus a
@@ -200,7 +200,7 @@ first run. On subsequent runs, the configuration may optionally be
 selected for new details or unselected and the existing details will be
 reused.
 
-![](./Pictures/10000000000002D0000001E048D1BE04.webp)
+![](./pictures/10000000000002D0000001E048D1BE04.webp)
 
 The current theme (colour settings) can be changed by
 clicking the "Theme" button.
@@ -229,7 +229,7 @@ in fact correct.
 
 ## Configuration Page
 
-![](./Pictures/10000000000002D0000001E06F16904E.webp)
+![](./pictures/10000000000002D0000001E06F16904E.webp)
 
 Here the information for the various files are provided to the utility.
 You will need to supply at least one D81 file and optionally the ADF
@@ -260,7 +260,7 @@ Currently unimplemented.
 
 ## Browser Page
 
-![](./Pictures/10000000000002D0000001E0E2F666E5.webp)
+![](./pictures/10000000000002D0000001E0E2F666E5.webp)
 
 This page allows you to select the options to configure the disk or
 image used for each step of the processing. For D81 destinations you may
@@ -286,7 +286,7 @@ Not implemented.
 
 ## Processing Page
 
-![](./Pictures/10000000000002D0000001E0191A6A86.webp)
+![](./pictures/10000000000002D0000001E0191A6A86.webp)
 
 The processing options are performed here and information about them is
 displayed on this page. For real disks, you will be prompted to insert
@@ -314,7 +314,7 @@ Messages about the errors that occurred.
 
 # ZAKCONFIG
 
-![](./Pictures/10000000000002D0000001E0F2809B5E.webp)
+![](./pictures/10000000000002D0000001E0F2809B5E.webp)
 
 ## Usage
 
@@ -356,4 +356,4 @@ any disk you want to use for this purpose.
 There is an in-game help reference available by pressing the Help key at
 any time during play.
 
-![](./Pictures/1000000000000320000002582B287034.webp)
+![](./pictures/1000000000000320000002582B287034.webp)

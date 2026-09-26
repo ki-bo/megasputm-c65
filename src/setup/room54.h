@@ -26,5 +26,5 @@
 
 #include <stdint.h>
 
-void readIndexFile(uint8_t __huge *image);
+uint8_t readIndexFile(uint8_t __huge *image);
 uint16_t makeRoom54(uint8_t __huge *image1, uint8_t __huge *image2, uint8_t __huge *dest);

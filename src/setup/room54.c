@@ -176,11 +176,15 @@ uint8_t mapAmigaSnds[] = {
 
 
 
-void readIndexFile(uint8_t __huge *image) {
+uint8_t readIndexFile(uint8_t __huge *image) {
   uint8_t __huge *f = image;
 
   //magic
-  f += 2;     
+  if ((*f++ != 0x31) || (*f++ != 0x0a)) {
+    return 1;
+  }
+
+  //f += 2;     
 
   //object state
   f += NUM_GLOBOBJS;  
@@ -234,6 +238,8 @@ void readIndexFile(uint8_t __huge *image) {
     f += 2;
     sounds.offset[i] = offs;
   }
+
+  return 0;
 }
 
 

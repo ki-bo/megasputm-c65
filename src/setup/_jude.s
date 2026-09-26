@@ -4181,9 +4181,18 @@ _mouseMoveSprY:
 		ror a
 		sta	mouseYCell
 
+		lda 0xd06f
+		bmi ntsc$
+
+		lda	#SPRITE_OFYP
+		bra calc$
+
+ntsc$:
+		lda #SPRITE_OFYN
+
+calc$:
 		clc
-		lda	mouseYPos
-		adc	#SPRITE_OFFY
+		adc	mouseYPos
 		sta	mouseTemp1
 		lda	mouseYPos + 1
 		adc	#0x00

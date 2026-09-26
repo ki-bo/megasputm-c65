@@ -194,7 +194,8 @@
 	SID_ADCONV2: .equ 	0xD41A
 
 	SPRITE_OFFX: .equ 	24
-	SPRITE_OFFY: .equ 	50
+	SPRITE_OFYP: .equ 	50
+  SPRITE_OFYN: .equ 	26
 
 	MOUSE_LBTN: .equ 	0x10
 	MOUSE_RBTN: .equ 	0x01

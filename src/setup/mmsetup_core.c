@@ -1082,7 +1082,10 @@ void behaviourBuildRead(void) {
   };
   hdos_load_file_attic(0x32000);
   
-  readIndexFile((uint8_t __huge *)(0x08000000));
+  if (readIndexFile((uint8_t __huge *)(0x08000000))) {
+    processError("INDX INVALID");
+    return;
+  }
   
   uint8_t __huge *image1 = (uint8_t __huge *)(0x08000000);
   uint8_t __huge *image2 = (uint8_t __huge *)(0x08032000);

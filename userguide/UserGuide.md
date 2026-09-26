@@ -67,7 +67,7 @@ physical disks in order to play Zak McKracken with MegaSPUTM. You can
 download the images from the MEGA65 FileHost or compile them for
 yourself. A game saves disk image is also included.
 
-Source Files: https://codeberg.org/kibo/megasputm
+Source Files: https://codeberg.org/kibo/megasputm/src/branch/main-zak
 
 FileHost:
 https://files.MEGA65.org/?id=744279a9-7ee4-40c7-b34d-26d4c06d4685

@@ -187,6 +187,29 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
 }
 
 /**
+ * @brief Pre-caches a resource by doing a dummy load on it
+ *
+ * The dummy load will make sure it is available in disk cache (attic ram).
+ * Future accesses of that resource will not result in physical disk accesses
+ * anymore which is typically the intention when pre-loading resources.
+ */
+void res_precache(uint8_t type, uint8_t id)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_MAIN_PRIV
+
+  if (find_resource(type, id, 0) != 0xffff) {
+    // resource is already available in heap, no need to pre-cache anymore
+    return;
+  }
+
+  MAP_CS_DISKIO
+  if (diskio_start_resource_loading(type, id)) {
+    diskio_continue_resource_loading(NULL);
+  }
+}
+
+/**
  * @brief Special case implementation for mod sounds, loading it directly to a target address
  *
  * Bypassing resource memory in case of large sfx (> SMALL_RES_THRESHOLD pages)!

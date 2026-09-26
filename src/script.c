@@ -1252,6 +1252,9 @@ static void state_of(void)
   * still available, an unnecessary reload is avoided. Locking a resource makes
   * sure that it is not unloaded from memory as long as it stays locked. 
   *
+  * Note that there is an exception for room resources which will only get pre-cached
+  * in disk cache (attic ram). They won't actually land in the heap, yet.
+  *
   * Variant opcodes: 0x8c
   *
   * Code section: code_script
@@ -1277,7 +1280,10 @@ static void resource_cmd(void)
       break;
     case 0x31:
       //debug_scr("load-room %d", resource_id);
-      res_provide(RES_TYPE_ROOM, resource_id, 0);
+      // rooms we will not really load into heap (just one room shall be present there, as our heap is very limited)
+      // we will just do a pre-cache operation which will make sure it is in attic ram disk cache in case we are
+      // running from real physical floppy disks.
+      res_precache(RES_TYPE_ROOM, resource_id);
       break;
     case 0x32:
       //debug_scr("unlock-room %d", resource_id);

@@ -1,0 +1,48 @@
+# Shared clangd config for Calypsi/cc6503 projects
+# This applies even when compile_commands.json exists
+
+CompileFlags:
+  # As clangd does not know cc6502, we use clang instead as query-driver
+  Compiler: clang
+
+  # Strip Calypsi-specific flags clangd cannot interpret
+  Remove:
+    - --target=mega65
+    - --list-file=*
+    - --no-cross-call
+    - --strong-inline
+    - --inline-on-matching-custom-text-section
+    - --no-interprocedural-cross-jump
+    - -MMD
+    - -MP
+    - -MF*
+
+  # Dummy params to silence warnings/errors due to clangd not knowing about Calypsi specific things
+  Add:
+    - --target=x86_64-unknown-linux-gnu
+    - -std=c11
+    - -Wno-int-to-pointer-cast
+    - -Wno-pointer-to-int-cast
+    - -Wno-tautological-constant-out-of-range-compare
+    - -Wno-unknown-attributes
+    - -Wno-unknown-warning-option
+    - -Wno-implicit-function-declaration
+    - -Wno-unknown-pragmas
+    - -Wno-ignored-pragmas
+    - -I/usr/local/lib/calypsi-6502/include
+    - -I/usr/local/lib/calypsi-6502/contrib/MEGA65-SDK/include
+    - -D__huge=
+    - -D__far=
+    - -D__zpage=
+    - -D__task=
+    - -D__NATURAL_INT_SIZE__=8
+    - -D__asm(...)=do{}while(0)
+    - -Dasm(...)=do{}while(0)
+    - -D__enable_interrupts()=do{}while(0)
+    - -D__disable_interrupts()=do{}while(0)
+
+Diagnostics:
+  # Calypsi-specific pragma params can still leak through in headers
+  Suppress:
+    - unknown-attributes
+

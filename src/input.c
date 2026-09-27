@@ -152,7 +152,7 @@ static void handle_joystick(void)
   
   if ((old_joy1 & 1) && !(joy1 & 1)) {
     // edge triggered right mouse button is handled as override key
-    input_key_pressed = vm_read_var8(VAR_OVERRIDE_KEY);
+    input_key_pressed = VAR_DIRECT8(VAR_OVERRIDE_KEY);
   }
   old_joy1 = joy1;
 }
@@ -206,10 +206,10 @@ static int8_t apply_acceleration(int8_t value)
         : "Ka"(value)
         : "a", "x");
 
-  if (abs_diff > 15) {
+  if (abs_diff > 8) {
     return value << 2;
   }
-  if (abs_diff > 10) {
+  if (abs_diff > 3) {
     return value << 1;
   }
   return value;
@@ -221,7 +221,7 @@ static void handle_keyboard(void)
     uint8_t key_pressed_ascii = ASCIIKEY;
     if (key_pressed_ascii != 0) {
       if (key_pressed_ascii == INPUT_ASCII_ESCAPE || key_pressed_ascii == INPUT_ASCII_RUNSTOP || key_pressed_ascii == 0xf4) {
-        input_key_pressed = vm_read_var8(VAR_OVERRIDE_KEY);
+        input_key_pressed = VAR_DIRECT8(VAR_OVERRIDE_KEY);
       }
       else if (key_pressed_ascii >= 0xf1 && key_pressed_ascii <= 0xfe) {
         // handling function keys
@@ -236,11 +236,22 @@ static void handle_keyboard(void)
           case 0xf5:
             input_key_pressed = 3;
             break;
+          case 0xf7:
+            input_key_pressed = 4;
+            break;
           case 0xf8:
             input_key_pressed = 8;
             break;
           case 0xf9:
             input_key_pressed = 5;
+            break;
+          case 0xfd:
+            if (vm_flags & VM_FLAGS_DEBUG_SCRIPTS) {
+              vm_flags &= ~VM_FLAGS_DEBUG_SCRIPTS;
+            }
+            else {
+              vm_flags |= VM_FLAGS_DEBUG_SCRIPTS;
+            }
             break;
         }
       }

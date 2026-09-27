@@ -52,8 +52,8 @@ uint8_t outputDisk;
 uint8_t newDisk = 0;
 uint8_t roomidx = 0xff;
 uint8_t roompreprep = 0xff;
-uint8_t haveRoom54 = 0;
-uint16_t room54size = 0;
+uint8_t haveRoom60 = 0;
+uint16_t room60size = 0;
 uint8_t langidx = 0xff;
 uint8_t configProcFlags = 0;
 uint8_t doneProcFlags = 0;
@@ -82,209 +82,221 @@ typedef struct ROOMDATA {
 
 
 roomdata_t disk1_en[] = {
-  {0,  1988, 0xdd69},
-  {30, 24926, 0x5eab},
-  {33, 21257, 0x1ff8},
-  {40,  5177, 0xe4b1},
-  {44, 33250, 0x53c8},
-  {45, 16284, 0x7da1},
-  {49,  4710, 0xf024},
-  {50,  6248, 0x978a},
-  {51, 23349, 0x79f1},
-  {53, 71634, 0x3dec},
+  {0,   1916, 0x8213},
+  {15,  39185, 0x4931},
+  {20,  17350, 0x554D},
+  {21,   6988, 0x9902},
+  {22,  12442, 0x5F65},
+  {23,  36626, 0xD479},
+  {24,  12845, 0x3A20},
+  {25,  38932, 0x442D},
+  {26,  30920, 0xA495},
+  {27,  40773, 0x7D6E},
+  {28,  57392, 0x4E32},
+  {30,  31893, 0x3A2B},
+  {32,  29825, 0x0BA3},
+  {33,  40413, 0xBC6B},
+  {34,   3265, 0xE7A2},
+  {35,  37441, 0xE56A},
+  {36,  16901, 0x3EE4},
+  {38,  40110, 0x3686},
+  {46,  17743, 0x4B86},
+  {47,  51542, 0x5F85},
+  {49,  18839, 0xD2EA},
+  {50,   6609, 0x6576},
+  {51,  14260, 0xADFB},
+  {55,   9814, 0x6C53},
+  {56,   6651, 0x9068},
+  {57,   2255, 0xCDA9},
+  {58,   5405, 0x03CB},
   {0xFF, 0, 0}
 };
 
 roomdata_t disk2_en[] = {
-  { 1, 30581, 0x4b34},
-  { 2,  5103, 0x973a},
-  { 3, 11334, 0x3d4d},
-  { 4, 40861, 0x2b19},
-  { 5, 18561, 0xd0e0},
-  { 6, 13210, 0x253e},
-  { 7, 23597, 0x1bd9},
-  { 8, 12815, 0x1b1f},
-  { 9,  6871, 0xda29},
-  {10, 10289, 0xe716},
-  {11, 12199, 0xc3c3},
-  {12, 23914, 0x06d1},
-  {13, 16369, 0x330f},
-  {14,  4966, 0xfe87},
-  {15, 11551, 0x9ca0},
-  {16, 21756, 0x505c},
-  {17, 31241, 0x82c9},
-  {18, 11756, 0xca59},
-  {19, 11990, 0xdf3c},
-  {20,  9461, 0xde87},
-  {21, 20473, 0x9234},
-  {22,  7355, 0xa9fe},
-  {23, 16858, 0x35cb},
-  {24, 36731, 0x88e6},
-  {25, 14062, 0x07b7},
-  {26, 17456, 0x0302},
-  {27, 14657, 0x9cbb},
-  {28,  4672, 0xf5ad},
-  {29, 22821, 0x4bd0},
-  {31, 15006, 0xa243},
-  {32,  7656, 0x1b6a},
-  {34,  4994, 0xcf9f},
-  {35, 10849, 0xdb19},
-  {36,  9360, 0xf492},
-  {37, 17128, 0xab2b},
-  {38, 19278, 0xe06f},
-  {39,  2518, 0x3947},
-  {41,  5564, 0x5858},
-  {42,  6625, 0xd889},
-  {43,  3138, 0xc19b},
-  {44, 33250, 0x53c8},
-  {46,  6651, 0x6954},
-  {47, 20175, 0x8f94},
-  {48,  4050, 0x9067},
-  {52,  4014, 0x503e},
-  {53, 71634, 0x3dec},
+  {1,  57303, 0x11C0},
+  {2,  34650, 0xA8C1},
+  {3,  37526, 0xC199},
+  {4,  11566, 0x5F5C},
+  {5,  13338, 0xF945},
+  {6,  17567, 0x32A0},
+  {7,  24242, 0xFFF8},
+  {8,  25134, 0x03F2},
+  {9,  14310, 0xD0F8},
+  {10,  31280, 0xD8EC},
+  {11,  59788, 0xAD49},
+  {12,  18903, 0x0DB9},
+  {13,  36323, 0x435B},
+  {14,  16662, 0x94CA},
+  {16,  24615, 0xBDA4},
+  {17,  22552, 0xA5D7},
+  {18,  23101, 0x3911},
+  {19,  13946, 0xD315},
+  {29,   8012, 0x683F},
+  {31,  23427, 0x48BF},
+  {37,  42013, 0xD041},
+  {39,  28217, 0xBAF6},
+  {40,  16176, 0xC372},
+  {41,  16451, 0x36E2},
+  {42,  37740, 0xA1D4},
+  {43,  16347, 0xD9B7},
+  {44,  41846, 0x364D},
+  {45,   7257, 0x62D7},
+  {48,   5584, 0xB163},
+  {52,   6933, 0x4385},
+  {53,  18545, 0xFA0E},
+  {54,   5097, 0x2A29},
+  {59,  18875, 0xF576},
   {0xff, 0, 0}
 };
 
 
 roomdata_t disk1_de[] = {
-  { 0,  1988, 0xcfe5},
-  {30, 25087, 0x5d0b},
-  {33, 21315, 0xfa4d},
-  {40,  5255, 0xdd8b},
-  {44, 33261, 0x678c},
-  {45, 16376, 0x987a},
-  {49,  4710, 0xf024},
-  {50,  6703, 0x61d4},
-  {51, 23342, 0x7a93},
-  {53, 71641, 0x222f},
+  {0,   1916, 0x4220},
+  {15,  39246, 0x8C60},
+  {20,  17353, 0x1173},
+  {21,   7017, 0x62DE},
+  {22,  12439, 0xE4D9},
+  {23,  36666, 0xB08F},
+  {24,  12864, 0x300A},
+  {25,  39015, 0xC668},
+  {26,  30977, 0x9D7B},
+  {27,  40849, 0x8A7C},
+  {28,  57553, 0x0B60},
+  {30,  31977, 0x8437},
+  {32,  29830, 0xB6C9},
+  {33,  40401, 0x5E76},
+  {34,   3283, 0x4462},
+  {35,  37536, 0x3CFF},
+  {36,  16956, 0x1E9D},
+  {38,  40316, 0x83E2},
+  {46,  17743, 0x2B66},
+  {47,  51542, 0x5F85},
+  {49,  18901, 0xA43C},
+  {50,   6405, 0xCC46},
+  {51,  14260, 0xADFB},
+  {55,   9814, 0x6C53},
+  {56,   6669, 0x3BB7},
+  {57,   2255, 0xCDA9},
+  {58,   5405, 0x03CB},
   {0xff, 0, 0}
 };
 
 roomdata_t disk2_de[] = {
-  { 1, 30685, 0x7b2a},
-  { 2,  5107, 0x4df9},
-  { 3, 11366, 0x0bb4},
-  { 4, 41223, 0x0329},
-  { 5, 18602, 0xe067},
-  { 6, 13235, 0xed04},
-  { 7, 23680, 0x9288},
-  { 8, 12910, 0x36a1},
-  { 9,  6885, 0xecd0},
-  {10, 10270, 0x8f17},
-  {11, 12216, 0x9d90},
-  {12, 23956, 0x2782},
-  {13, 16374, 0x3edf},
-  {14,  4989, 0xb382},
-  {15, 11572, 0x2ab7},
-  {16, 21829, 0x7a65},
-  {17, 31300, 0x0991},
-  {18, 11899, 0xed3a},
-  {19, 12042, 0x6308},
-  {20,  9548, 0x476f},
-  {21, 20565, 0x8152},
-  {22,  7443, 0x84a8},
-  {23, 16939, 0xa7d3},
-  {24, 36748, 0xb6cb},
-  {25, 14082, 0x7790},
-  {26, 17687, 0x26b8},
-  {27, 14709, 0xf7bb},
-  {28,  4709, 0x6a08},
-  {29, 22830, 0xbada},
-  {31, 15054, 0x5529},
-  {32,  7656, 0x1b6a},
-  {34,  4994, 0xcf9f},
-  {35, 10849, 0xdb19},
-  {36,  9383, 0x7a22},
-  {37, 17132, 0x8102},
-  {38, 19297, 0x6873},
-  {39,  2518, 0x3947},
-  {41,  5632, 0xd734},
-  {42,  6670, 0x415d},
-  {43,  3151, 0xd240},
-  {44, 33261, 0x678c},
-  {46,  6653, 0xfdc8},
-  {47, 20186, 0xf8c1},
-  {48,  4050, 0x9067},
-  {52,  4022, 0x4bd2},
-  {53, 71641, 0x222f},
+  {1,  57470, 0x6758},
+  {2,  34778, 0xD77F},
+  {3,  37674, 0x76C2},
+  {4,  11734, 0xC076},
+  {5,  13533, 0x1728},
+  {6,  17691, 0xC3BD},
+  {7,  24532, 0xFF42},
+  {8,  25267, 0x3240},
+  {9,  14367, 0x65B4},
+  {10,  31412, 0x28E5},
+  {11,  60090, 0x7E39},
+  {12,  19042, 0x53B3},
+  {13,  36410, 0xE257},
+  {14,  16737, 0x2BCF},
+  {16,  24834, 0x0883},
+  {17,  22649, 0x34C0},
+  {18,  23302, 0x0CE8},
+  {19,  14022, 0xA8FF},
+  {29,   8021, 0xB185},
+  {31,  23505, 0xD7A3},
+  {37,  42025, 0xED3A},
+  {39,  28220, 0x690F},
+  {40,  16328, 0xDCC6},
+  {41,  16464, 0xFEFF},
+  {42,  37786, 0x6D8D},
+  {43,  16369, 0xFDED},
+  {44,  41901, 0x98DD},
+  {45,   7373, 0x9E6A},
+  {48,   5591, 0xA979},
+  {52,   6951, 0xBB0F},
+  {53,  18559, 0xDD86},
+  {54,   5097, 0x2A29},
+  {59,  18875, 0xF576},
   {0xff, 0, 0}
 };
 
-roomdata_t disk1_es[] = {
-  {0,  1988, 0x1132},  
-  {30,  25008, 0x967b},
-  {33,  21253, 0xd463},
-  {40,  5170, 0x606e}, 
-  {44,  33253, 0x8ed0},
-  {45,  16276, 0xb98d},
-  {49,  4710, 0xf024}, 
-  {50,  6236, 0xd8c3}, 
-  {51,  23366, 0x1848},
-  {53,  71724, 0x2d9e},
+roomdata_t disk1_fr[] = {
+  {0,   1916, 0x1366},
+  {15,  39269, 0x778E},
+  {20,  17363, 0x9ADD},
+  {21,   7071, 0x287C},
+  {22,  12435, 0x213C},
+  {23,  36643, 0x77F5},
+  {24,  12914, 0x2C91},
+  {25,  39080, 0x3A59},
+  {26,  30911, 0x3E2B},
+  {27,  40926, 0xE12B},
+  {28,  57644, 0x1A41},
+  {30,  31999, 0x82F2},
+  {32,  29839, 0xB86B},
+  {33,  40469, 0x9599},
+  {34,   3274, 0x3BAD},
+  {35,  37608, 0x999B},
+  {36,  16971, 0x1295},
+  {38,  40339, 0xAC67},
+  {46,  17743, 0x437E},
+  {47,  51542, 0x5F85},
+  {49,  18958, 0xB11F},
+  {50,   6439, 0xDE86},
+  {51,  14260, 0xADFB},
+  {55,   9814, 0x6C53},
+  {56,   6687, 0xCD0E},
+  {57,   2255, 0xCDA9},
+  {58,   5405, 0x03CB},
   {0xff, 0, 0}
 };
 
-roomdata_t disk2_es[] = {
-  {1,  30556, 0xa4e1}, 
-  {2,  5094, 0x5ce7},  
-  {3,  11334, 0x330b}, 
-  {4,  40893, 0x64fb}, 
-  {5,  18562, 0xbc6e}, 
-  {6,  13206, 0x410a}, 
-  {7,  23622, 0x1484}, 
-  {8,  12895, 0x85ee}, 
-  {9,  6905, 0x892b},  
-  {10,  10296, 0x616a},
-  {11,  12230, 0xc2ed},
-  {12,  23941, 0xfc07},
-  {13,  16387, 0xe7af},
-  {14,  4957, 0x85e3}, 
-  {15,  11603, 0xd9ca},
-  {16,  21807, 0xf8e7},
-  {17,  31221, 0x6454},
-  {18,  11985, 0xc38b},
-  {19,  12023, 0x649c},
-  {20,  9500, 0xecef}, 
-  {21,  20532, 0x3355},
-  {22,  7362, 0x7a03}, 
-  {23,  16932, 0xa1cf},
-  {24,  36750, 0xb4a1},
-  {25,  14068, 0x493f},
-  {26,  17555, 0xb954},
-  {27,  14676, 0xd91c},
-  {28,  4690, 0x1108}, 
-  {29,  22829, 0x446f},
-  {31,  15025, 0xa16e},
-  {32,  7656, 0x1b6a}, 
-  {34,  4994, 0xcf9f}, 
-  {35,  10849, 0xdb19},
-  {36,  9372, 0x1c34}, 
-  {37,  17125, 0x5b55},
-  {38,  19253, 0xa6af},
-  {39,  2518, 0x3947}, 
-  {41,  5602, 0x5929}, 
-  {42,  6660, 0x3213}, 
-  {43,  3145, 0x6190}, 
-  {44,  33253, 0x8ed0},
-  {46,  6649, 0x29db}, 
-  {47,  20193, 0x28ac},
-  {48,  4050, 0x9067}, 
-  {52,  4026, 0xdcd1}, 
-  {53,  71724, 0x2d9e},
+roomdata_t disk2_fr[] = {
+  {1,  57617, 0x06D2},
+  {2,  34964, 0x27E8},
+  {3,  37690, 0x18A8},
+  {4,  11894, 0xE709},
+  {5,  13567, 0x5807},
+  {6,  17660, 0xB85F},
+  {7,  24633, 0xC0D3},
+  {8,  25267, 0x7753},
+  {9,  14383, 0x34BD},
+  {10,  31480, 0x1BDE},
+  {11,  60094, 0xAA36},
+  {12,  19008, 0xA712},
+  {13,  36468, 0x344A},
+  {14,  16760, 0x5E90},
+  {16,  24893, 0xB401},
+  {17,  22721, 0xA260},
+  {18,  23321, 0x76CC},
+  {19,  14063, 0x8CCF},
+  {29,   8080, 0xB0AE},
+  {31,  23539, 0xACF1},
+  {37,  42041, 0x729A},
+  {39,  28220, 0x3BF8},
+  {40,  16305, 0xA756},
+  {41,  16429, 0xBD95},
+  {42,  37820, 0x30B7},
+  {43,  16385, 0x191C},
+  {44,  41995, 0x8E1A},
+  {45,   7502, 0xE45B},
+  {48,   5593, 0x7EE2},
+  {52,   6953, 0x87EA},
+  {53,  18553, 0x56A0},
+  {54,   5097, 0x2A29},
+  {59,  18875, 0xF576},
   {0xff, 0, 0}
 };
 
 roomdata_t *langs_disk1[] = {
   disk1_en,
   disk1_de,
-  disk1_es,
+//  disk1_fr,
   0
 };
 
 roomdata_t *langs_disk2[] = {
   disk2_en,
   disk2_de,
-  disk2_es,
+//  disk2_fr,
   0
 };
 
@@ -709,7 +721,7 @@ void initiateProcess(void) {
   newDisk = 1;
   roomidx = 0;
   roompreprep = 0;
-  haveRoom54 = 0;
+  haveRoom60 = 0;
   langidx = 0xff;
 
   procOutput = (uint8_t __huge *)LISTBOXLINESMEM;
@@ -1024,7 +1036,7 @@ void behaviourBuildIdle(void) {
 }
 
 void behaviourBuildInit(void) {
-  if (!haveRoom54) {
+  if (!haveRoom60) {
     writeToProcOutput("BUILD   READ  D64 IMAGES");
     judeSetPointer(MPTR_WAIT);
 
@@ -1033,7 +1045,7 @@ void behaviourBuildInit(void) {
   } else {
     judeSetPointer(MPTR_WAIT);
 
-    file_size = room54size;
+    file_size = room60size;
     file_pos = (uint8_t __huge *)(0x0001B000);
 
     writesixdecimalstr(str_filesize, 14, file_size);
@@ -1041,12 +1053,12 @@ void behaviourBuildInit(void) {
     zptrself = (uint32_t)((karlFarPtr_t)&ctl_mmsetup_proc_0_6);
     karlObjIncludeState(STATE_DIRTY);
   
-    writeToProcOutput("BUILD   WRITE 54.LFL");
+    writeToProcOutput("BUILD   WRITE 60.LFL");
 
     zptrself = (uint32_t)((karlObject_t __huge *)&pgb_mmsetup_proc_0_8);
     progressResetMax(file_size);
   
-    prepareLFLFileName(54);
+    prepareLFLFileName(60);
     prepareKernalWrite(lflfilename, 10);
 
     procstate = PROCST_WRITE;
@@ -1070,15 +1082,18 @@ void behaviourBuildRead(void) {
   };
   hdos_load_file_attic(0x32000);
   
-  readIndexFile((uint8_t __huge *)(0x08000000));
+  if (readIndexFile((uint8_t __huge *)(0x08000000))) {
+    processError("INDX INVALID");
+    return;
+  }
   
   uint8_t __huge *image1 = (uint8_t __huge *)(0x08000000);
   uint8_t __huge *image2 = (uint8_t __huge *)(0x08032000);
   uint8_t __huge *dest = (uint8_t __huge *)(0x0001B000);
   
-  room54size = makeRoom54(image1,image2, dest);
+  room60size = makeRoom54(image1, image2, dest);
 
-  haveRoom54 = 1;
+  haveRoom60 = 1;
   judeSetPointer(MPTR_NORMAL);
   procstate = PROCST_INIT;
 }
@@ -1230,19 +1245,25 @@ void behaviourValidRead(void) {
     } else {
       uint8_t nextlang = 0;
 
-      for (nextlang = 0; nextlang < 3; nextlang++) {
+      while (1) {
         if (outputDisk == 0) {
           rooms = langs_disk1[nextlang];
         } else {
           rooms = langs_disk2[nextlang];
         }
 
+        if (!rooms) {
+          break;
+        }
+
         if (file_size == rooms[roomidx].size && verifyMemory(FILE_MEMORY, file_size, rooms[roomidx].check)) {
           break;
         }
+
+        nextlang++;
       }
       
-      if (nextlang == 3) {
+      if (!rooms) {
         processError("VERIFY  FAIL");
         return;
       } else if (nextlang == 0) {
@@ -1250,7 +1271,7 @@ void behaviourValidRead(void) {
       } else if (nextlang == 1) {
         writeToProcOutput("VERIFY  PASS GERMAN");
       } else {
-        writeToProcOutput("VERIFY  PASS SPANISH");
+        writeToProcOutput("VERIFY  PASS FRENCH");
       }
     }
 
@@ -1317,15 +1338,17 @@ void behaviourExtractInit(void) {
       return;
     }
 
-    if (file_size == disk1_de[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_de[0].check)) {
-      writeToProcOutput("GERMAN  LANGUAGE DETECTED");
-      langidx = 1;
-    } else if (file_size == disk1_en[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_en[0].check)) {
+    //fixme dengland use langs_disk1 and loop
+
+    if (file_size == disk1_en[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_en[0].check)) {
       writeToProcOutput("ENGLISH LANGUAGE DETECTED");
       langidx = 0;
-    } else if (file_size == disk1_es[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_es[0].check)) {
-      writeToProcOutput("SPANISH LANGUAGE DETECTED");
-      langidx = 2;
+    } else if (file_size == disk1_de[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_de[0].check)) {
+      writeToProcOutput("GERMAN  LANGUAGE DETECTED");
+      langidx = 1;
+    // } else if (file_size == disk1_fr[0].size && verifyMemory(FILE_MEMORY, file_size, disk1_fr[0].check)) {
+    //   writeToProcOutput("FRENCH LANGUAGE DETECTED");
+    //   langidx = 2;
     } else {
       writesixdecimalstr(str_filesize, 14, chks);
       ctl_mmsetup_proc_0_6.text_p = (karlFarPtr_t)((char __huge *)str_filesize);

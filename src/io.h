@@ -31,16 +31,16 @@ struct __cpu_vectors {
 };
 
 struct __f011 {
-  uint8_t fdc_control;
-  uint8_t command;
-  uint16_t status;
-  uint8_t track;
-  uint8_t sector;
-  uint8_t side;
-  uint8_t data;
-  uint8_t clock;
-  uint8_t step;
-  uint8_t pcode;
+  volatile uint8_t fdc_control;
+  volatile uint8_t command;
+           uint16_t status;
+  volatile uint8_t track;
+  volatile uint8_t sector;
+  volatile uint8_t side;
+  volatile uint8_t data;
+  volatile uint8_t clock;
+  volatile uint8_t step;
+  volatile uint8_t pcode;
 };
 
 enum fdc_status_mask_t
@@ -172,7 +172,7 @@ struct __sid_raw {
 };
 
 #define CPU_VECTORS (*(volatile struct __cpu_vectors *) 0xfffa)
-#define FDC         (*(volatile struct __f011 *)        0xd080)
+#define FDC         (*(         struct __f011 *)        0xd080)
 #define SID1_RAW    (*(volatile struct __sid_raw *)     0xd400)
 #define SID2_RAW    (*(volatile struct __sid_raw *)     0xd420)
 #define SID3_RAW    (*(volatile struct __sid_raw *)     0xd440)

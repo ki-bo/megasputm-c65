@@ -23,6 +23,7 @@
 #include "map.h"
 #include "util.h"
 #include "vm.h"
+#include <stdint.h>
 #include <stdlib.h>
 
 //----------------------------------------------------------------------------------------------
@@ -32,12 +33,14 @@
 uint8_t          num_walk_boxes;
 struct walk_box *walk_boxes;
 uint8_t         *walk_box_matrix;
+uint8_t          walk_box_classes[16];
 
 //----------------------------------------------------------------------------------------------
 
 // private functions
 static uint8_t binary_search_xy(uint8_t x1, uint8_t x2, uint8_t y1, uint8_t y2, uint8_t yc);
 static void find_closest_point_on_line(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2, uint8_t *x, uint8_t *y);
+static uint16_t dist(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2);
 
 
 //----------------------------------------------------------------------------------------------
@@ -69,14 +72,10 @@ uint8_t walkbox_get_box_masking(uint8_t box_id)
 
 uint8_t walkbox_get_box_classes(uint8_t box_id)
 {
-  SAVE_DS_AUTO_RESTORE
-  map_ds_resource(room_res_slot);
-  __auto_type box = walk_boxes[box_id];
-  uint8_t classes = box.classes;
-  return classes;
+  return walk_box_classes[box_id];
 }
 
-uint8_t walkbox_correct_position_to_closest_box(uint8_t *x, uint8_t *y)
+uint8_t walkbox_correct_position_to_closest_box(uint8_t actor_id, uint8_t *x, uint8_t *y)
 {
   SAVE_DS_AUTO_RESTORE
   map_ds_resource(room_res_slot);
@@ -91,8 +90,11 @@ uint8_t walkbox_correct_position_to_closest_box(uint8_t *x, uint8_t *y)
   //debug_out("Correct pos %d, %d", *x, *y);
   for (box_idx = num_walk_boxes - 1, walk_box = &walk_boxes[num_walk_boxes - 1]; box_idx >= 0; --box_idx, --walk_box) {
     // skip invisible walk boxes when determining a point within one of the available walk boxes
-    if (walk_box->classes & WALKBOX_CLASS_BOX_INVISIBLE) {
-      continue;
+    uint8_t class = walk_box_classes[box_idx];
+    if (class & WALKBOX_CLASS_BOX_INVISIBLE) {
+      if (vm_is_player(actor_id) || !(class & WALKBOX_CLASS_BOX_PLAYER_ONLY)) {
+        continue;
+      }
     }
     uint8_t walk_box_x = *x;
     uint8_t walk_box_y = *y;
@@ -113,7 +115,7 @@ uint8_t walkbox_correct_position_to_closest_box(uint8_t *x, uint8_t *y)
     }
   }
 
-  //debug_out("Final %d, %d wb %d", corr_pos_x, corr_pos_y, dest_walk_box);
+  //debug_out("wb crrct final %d, %d wb %d", corr_pos_x, corr_pos_y, dest_walk_box);
 
   *x = corr_pos_x;
   *y = corr_pos_y;
@@ -148,14 +150,14 @@ uint16_t walkbox_get_corrected_box_position(struct walk_box *box, uint8_t *x, ui
     SAVE_CS
     MAP_CS_MAIN_PRIV
     x_left = binary_search_xy(box->topleft_x, box->bottomleft_x, box->top_y, box->bottom_y, yc);
-    x_right = xc;
+    x_right = binary_search_xy(box->topright_x, box->bottomright_x, box->top_y, box->bottom_y, yc);
     RESTORE_CS
   }
   else if (xc > box->topright_x || xc > box->bottomright_x) {
     //debug_out("  right of box");
     SAVE_CS
     MAP_CS_MAIN_PRIV
-    x_left = xc;
+    x_left = binary_search_xy(box->topleft_x, box->bottomleft_x, box->top_y, box->bottom_y, yc);
     x_right = binary_search_xy(box->topright_x, box->bottomright_x, box->top_y, box->bottom_y, yc);
     RESTORE_CS
   }
@@ -209,35 +211,70 @@ void walkbox_find_closest_box_point(uint8_t box_id, uint8_t *px, uint8_t *py)
   SAVE_CS_AUTO_RESTORE
   MAP_CS_MAIN_PRIV
 
+  //debug_out("check box %u", box_id);
   struct walk_box *box = &walk_boxes[box_id];
 
+  uint16_t cur_dist;
+  uint16_t min_dist = 0xffff;
+  uint8_t tmp_x;
+  uint8_t tmp_y;
+  uint8_t closest_x;
+  uint8_t closest_y;
+
   //debug_out("Finding closest point on box %d to %d, %d", box_id, *px, *py);
-  if (*py <= box->top_y) {
-    // above box
-    //debug_out("  above box");
-    find_closest_point_on_line(box->topleft_x, box->top_y, box->topright_x, box->top_y, px, py);
+
+  // top edge
+  closest_x = *px;
+  closest_y = *py;
+  find_closest_point_on_line(box->topleft_x, box->top_y, box->topright_x, box->top_y, &closest_x, &closest_y);
+  min_dist = dist(*px, *py, closest_x, closest_y);
+  if (min_dist == 0) {
+    goto return_closest;
   }
-  else if (*py >= box->bottom_y) {
-    // below box
-    //debug_out("  below box");
-    find_closest_point_on_line(box->bottomleft_x, box->bottom_y, box->bottomright_x, box->bottom_y, px, py);
-  }
-  else {
-    // left of box
-    if (*px < box->topright_x && *px < box->bottomright_x) {
-      //debug_out("  left of box");
-      uint8_t x1 = min(box->topleft_x, box->bottomleft_x);
-      uint8_t x2 = max(box->topleft_x, box->bottomleft_x);
-      find_closest_point_on_line(x1, box->top_y, x2, box->bottom_y, px, py);
-    }
-    // right of box
-    else {
-      //debug_out("  right of box");
-      uint8_t x1 = min(box->topright_x, box->bottomright_x);
-      uint8_t x2 = max(box->topright_x, box->bottomright_x);
-      find_closest_point_on_line(x1, box->top_y, x2, box->bottom_y, px, py);
+
+  // bottom edge
+  tmp_x = *px;
+  tmp_y = *py;
+  find_closest_point_on_line(box->bottomleft_x, box->bottom_y, box->bottomright_x, box->bottom_y, &tmp_x, &tmp_y);
+  cur_dist = dist(*px, *py, tmp_x, tmp_y);
+  if (cur_dist < min_dist) {
+    min_dist = cur_dist;
+    closest_x = tmp_x;
+    closest_y = tmp_y;
+    if (min_dist == 0) {
+      goto return_closest;
     }
   }
+
+
+  // left edge
+  tmp_x = *px;
+  tmp_y = *py;
+  find_closest_point_on_line(box->topleft_x, box->top_y, box->bottomleft_x, box->bottom_y, &tmp_x, &tmp_y);
+  cur_dist = dist(*px, *py, tmp_x, tmp_y);
+  if (cur_dist < min_dist) {
+    min_dist = cur_dist;
+    closest_x = tmp_x;
+    closest_y = tmp_y;
+    if (min_dist == 0) {
+      goto return_closest;
+    }
+  }
+
+  // right edge
+  tmp_x = *px;
+  tmp_y = *py;
+  find_closest_point_on_line(box->topright_x, box->top_y, box->bottomright_x, box->bottom_y, &tmp_x, &tmp_y);
+  cur_dist = dist(*px, *py, tmp_x, tmp_y);
+  if (cur_dist < min_dist) {
+    min_dist = cur_dist;
+    closest_x = tmp_x;
+    closest_y = tmp_y;
+  }
+
+return_closest:
+  *px = closest_x;
+  *py = closest_y;
 }
 
 /** @} */ // walkbox_public
@@ -279,6 +316,7 @@ static uint8_t binary_search_xy(uint8_t x1, uint8_t x2, uint8_t y1, uint8_t y2, 
   * line segment is calculated and stored in (px, py).
   *
   * If the line is horizontal you need to make sure that x1<=x2. In any case, make sure that y1<=y2.
+  * For the fixed-point path below, all input parameters are expected to be < 128.
   * 
   * @param x1 The x-coordinate of the first point on the line segment.
   * @param y1 The y-coordinate of the first point on the line segment.
@@ -315,38 +353,61 @@ static void find_closest_point_on_line(uint8_t x1, uint8_t y1, uint8_t x2, uint8
 
   // General case: non-vertical, non-horizontal line
   int16_t dx = x2 - x1;
-  int16_t dy = y2 - y1;
+  int16_t dy = y2 - y1;  // always >= 0 per contract (y1 <= y2)
   int16_t x_diff = *px - x1;
   int16_t y_diff = *py - y1;
 
-  // Compute the dot product and length squared
-  int16_t dot = dx * x_diff + dy * y_diff;
-  int16_t len_sq = dx * dx + dy * dy;
+  // Use two's-complement products from hw_mul16 directly. With the <128 contract
+  // all deltas are in [-127,127], so signed 16-bit interpretation is safe
+  int16_t dx_xdiff = hw_mul16(U16(dx), U16(x_diff));
+  int16_t dy_ydiff = hw_mul16(U16(dy), U16(y_diff));
+  int32_t dot      = I32(dx_xdiff) + I32(dy_ydiff);
 
-  // Avoid division by zero
+  // Sum of squares remains non-negative and fits in 32 bits
+  uint32_t len_sq = U32(hw_mul16(U16(dx), U16(dx)))
+                  + U32(hw_mul16(U16(dy), U16(dy)));
+
   if (len_sq == 0) {
       *px = x1;
       *py = y1;
       return;
   }
 
-  // Calculate the projection factor t
-  int32_t scaled_dot = (int32_t)dot << 8;
-  int16_t t = scaled_dot / len_sq;
-
-  // Clamp t to be within the range [0, 1] in fixed-point format
+  // Calculate the projection factor t in 8-bit fixed point (0x00 means 0.0, 0xff means close to 1.0)
+  int16_t t = (dot << 8) / I32(len_sq);
   if (t < 0) t = 0;
   else if (t > 0xff) t = 0xff;
 
-  // Calculate the closest point using the projection factor
-  *px = x1 + ((dx * t) >> 8);
-  *py = y1 + ((dy * t) >> 8);
+  // Calculate the closest point using HW multiplier for dx*t and dy*t
+  // Shift right by 8 to undo the fixed-point scaling
+  // Use i16_div_by_256 (not >>8) to truncate toward zero rather than toward -infinity for negative dx
+  int16_t dxt = hw_mul16(U16(dx), U8(t));
+  int16_t dyt = hw_mul16(U16(dy), U8(t));
+  *px = x1 + i16_div_by_256(dxt);
+  *py = y1 + i16_div_by_256(dyt);
 
   // Ensure the point is clamped within the segment
-  if (*px < (x1 < x2 ? x1 : x2)) *px = (x1 < x2 ? x1 : x2);
-  if (*px > (x1 > x2 ? x2 : x1)) *px = (x1 > x2 ? x2 : x1);
+  uint8_t x_min = x1 < x2 ? x1 : x2;
+  uint8_t x_max = x1 > x2 ? x1 : x2;
+  if (*px < x_min) *px = x_min;
+  if (*px > x_max) *px = x_max;
   if (*py < y1) *py = y1; // y1 is always the smaller y-coordinate
   if (*py > y2) *py = y2; // y2 is always the larger y-coordinate
+}
+
+/**
+  * @brief Calculate the squared distance between two points (x1, y1) and (x2, y2)
+  *
+  * All input parameters are expected to be < 128, so that the differences and their 
+  * squares fit in 16 bits without overflow.
+  */
+static uint16_t dist(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2)
+{
+  uint8_t dx = abs8(I8(x2) - I8(x1));
+  uint8_t dy = abs8(I8(y2) - I8(y1));
+  uint16_t xsqr = hw_mul16(dx, dx);
+  uint16_t ysqr = hw_mul16(dy, dy);
+  return xsqr + ysqr;
 }
 
 /** @} */ // walkbox_private

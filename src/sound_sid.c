@@ -21,10 +21,12 @@
 
 #include "sound_sid.h"
 #include "io.h"
+#include "irq.h"
 #include "map.h"
 #include "memory.h"
 #include "resource.h"
 #include "util.h"
+#include "vm.h"
 #include <calypsi/intrinsics6502.h>
 
 
@@ -62,20 +64,25 @@ static const uint8_t SID_REG_OFFSET[7] = {
 
 // NTSC frequency table (also used for PAL versions).
 // FREQ_TBL[i] = tone_freq[i] * 2^24 / clockFreq
+
+//dengland I have recalculated the frequency table to match the M65's 
+//NTSC 1.02 MHz The initial values are for a clockFreq of 1.022727 MHz 
+//(the NTSC C64) and sound totally wrong on the M65, of course.
+
 static const uint16_t FREQ_TBL[97] = {
-  0x0000, 0x010C, 0x011C, 0x012D, 0x013E, 0x0151, 0x0166, 0x017B,
-  0x0191, 0x01A9, 0x01C3, 0x01DD, 0x01FA, 0x0218, 0x0238, 0x025A,
-  0x027D, 0x02A3, 0x02CC, 0x02F6, 0x0323, 0x0353, 0x0386, 0x03BB,
-  0x03F4, 0x0430, 0x0470, 0x04B4, 0x04FB, 0x0547, 0x0598, 0x05ED,
-  0x0647, 0x06A7, 0x070C, 0x0777, 0x07E9, 0x0861, 0x08E1, 0x0968,
-  0x09F7, 0x0A8F, 0x0B30, 0x0BDA, 0x0C8F, 0x0D4E, 0x0E18, 0x0EEF,
-  0x0FD2, 0x10C3, 0x11C3, 0x12D1, 0x13EF, 0x151F, 0x1660, 0x17B5,
-  0x191E, 0x1A9C, 0x1C31, 0x1DDF, 0x1FA5, 0x2187, 0x2386, 0x25A2,
-  0x27DF, 0x2A3E, 0x2CC1, 0x2F6B, 0x323C, 0x3539, 0x3863, 0x3BBE,
-  0x3F4B, 0x430F, 0x470C, 0x4B45, 0x4FBF, 0x547D, 0x5983, 0x5ED6,
-  0x6479, 0x6A73, 0x70C7, 0x777C, 0x7E97, 0x861E, 0x8E18, 0x968B,
-  0x9F7E, 0xA8FA, 0xB306, 0xBDAC, 0xC8F3, 0xD4E6, 0xE18F, 0xEEF8,
-  0xFD2E
+0x0000, 0x0107, 0x0118, 0x0128, 0x0139, 0x0159, 0x016A, 0x017A, 
+0x018B, 0x01AC, 0x01BC, 0x01DD, 0x01FE, 0x021F, 0x0240, 0x0261, 
+0x0281, 0x02A2, 0x02D4, 0x02F5, 0x0326, 0x0357, 0x0389, 0x03BA, 
+0x03FC, 0x042D, 0x046F, 0x04B1, 0x0503, 0x0545, 0x0597, 0x05E9, 
+0x064C, 0x06AF, 0x0711, 0x0774, 0x07E7, 0x086B, 0x08EE, 0x0972, 
+0x0A06, 0x0A9A, 0x0B3E, 0x0BE3, 0x0C98, 0x0D5D, 0x0E23, 0x0EF8, 
+0x0FDF, 0x10D5, 0x11CC, 0x12E4, 0x13FB, 0x1534, 0x166C, 0x17C6, 
+0x1930, 0x1AAA, 0x1C45, 0x1DF1, 0x1FBD, 0x219A, 0x2398, 0x25B7, 
+0x27F7, 0x2A57, 0x2CD9, 0x2F8C, 0x325F, 0x3564, 0x388A, 0x3BE2, 
+0x3F7B, 0x4335, 0x4741, 0x4B7F, 0x4FEE, 0x54AF, 0x59C2, 0x5F17, 
+0x64BF, 0x6AB9, 0x7115, 0x77D4, 0x7EF6, 0x867A, 0x8E72, 0x96ED, 
+0x9FEC, 0xA96E, 0xB384, 0xBE2F, 0xC97E, 0xD571, 0xE22A, 0xEF98, 
+0xFDDB
 };
 
 static const uint8_t SONG_CHANNEL_OFFSET[3] = { 6, 8, 10 };
@@ -113,8 +120,6 @@ uint8_t chanBuffer[3][45] = {
       0x00,0x00,0x00,0x00,0x00
     }
   };
-
-uint8_t is_irq;
 
 int8_t resID_song;
 uint8_t res_page_music;
@@ -246,7 +251,7 @@ uint8_t chansWithLowerPrioCount;
 uint8_t minChanPrio;
 uint8_t minChanPrioIndex;
 
-
+uint8_t music_timer;
 
 void sid_write(uint8_t reg, uint8_t data);
 void init_sid();
@@ -256,6 +261,8 @@ void start_sound(int8_t nr);
 void stop_sound(int8_t nr);
 int8_t get_sound_status(int8_t nr);
 void map_sound_res(uint8_t page);
+
+uint8_t map_sound_id(uint8_t sound_id, uint8_t flags);
 
 
 void init_music(int8_t songResIndex, uint8_t res_page); // $7de6
@@ -321,7 +328,7 @@ void c64_sound_init(void)
     _soundQueue[i] = -1;
   };
 
-  //_music_timer = 0;
+  music_timer = 0;
 
   //_mixer = mixer;
   //_sampleRate = _mixer->getOutputRate();
@@ -371,8 +378,29 @@ void init_sid()
 #pragma clang section text="code_main" data="data_main" rodata="cdata_main" bss="zdata"
 
 
-void c64_start_sound(uint8_t sound_id) 
+uint8_t c64_is_music_playing(void)
 {
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  return isMusicPlaying;
+};
+
+
+void c64_mute_sounds(uint8_t mute)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  if (mute) {
+    sid_write(24, 0);
+  } 
+  else {
+    sid_write(24, SIDReg24);
+  }
+}
+
+void c64_start_sound_direct(uint8_t sound_id) {
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
     if (!sound_triggers[i]) {
       sound_triggers[i] = sound_id;
@@ -381,6 +409,31 @@ void c64_start_sound(uint8_t sound_id)
       return;
     }
   }
+}
+
+void c64_start_sound(uint8_t sound_id, uint8_t flags) 
+{
+  // The humble beginnings of the sound recovery mapping...
+  // These ifs should be changed to tables once I figure out
+  // what I need to do!
+
+  //debug_out("ssnd %d", sound_id);
+
+  SAVE_CS
+  MAP_CS_SOUND
+
+  uint8_t replace_id = map_sound_id(sound_id, flags);
+
+  RESTORE_CS
+
+  if (replace_id == 0xff) {
+    return;
+  }
+  else {
+    sound_id = replace_id;
+  }
+
+  c64_start_sound_direct(sound_id);
 }
 
 void c64_sound_handle_play_triggers(void)
@@ -407,10 +460,12 @@ void c64_sound_handle_play_triggers(void)
   }
 }
 
-void c64_stop_sound(uint8_t sound_id) 
+void c64_stop_sound(uint8_t sound_id, uint8_t flags) 
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
+
+  sound_id = map_sound_id(sound_id, flags | C64SOUND_FLAG_STPSND);
 
   for (uint8_t i = 0; i < NUM_SOUND_SLOTS; ++i) {
     if (sound_triggers[i] == sound_id) {
@@ -430,22 +485,52 @@ void c64_stop_music(void)
   }
 }
 
-void c64_stop_all_sounds(void) 
+void c64_stop_all_sounds(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
-  
+
   reset_player_state();
+
+  // Make sure all slots are deactivated and marked unused. Otherwise, a savegame load might clear the heap,
+  // load some other stuff here and we might later on accidently deactivate that other resource.
+  for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
+    if (res_data.id[i]) {
+      res_deactivate_slot(res_data.page[i]);
+      res_data.id[i] = 0;
+    }
+  }
 }
 
-uint8_t c64_sound_is_playing(uint8_t sound_id) 
+uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags) 
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
+
+  sound_id = map_sound_id(sound_id, flags | C64SOUND_FLAG_ISPLYG);
 
   return (uint8_t)get_sound_status((int8_t)sound_id);
 }
 
+uint8_t c64_get_music_timer(void)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SOUND
+
+  uint8_t result = music_timer;
+
+//dengland In SCUMMVM, this is just set to 0 but I'm not going to...
+//The scripts don't seem to be using this var in the Amiga version
+//so we'll try to reimagine the changes...  I'll have this operate
+//over several game ticks.
+  if (music_timer) {
+    music_timer--;
+  }
+
+  //debug_out("got music timer %d", result);
+
+  return result;
+}
 
 
 #pragma clang section text="code_sound_sid" data="data_sound_sid" rodata="cdata_sound_sid" bss="bss_sound_sid"
@@ -456,8 +541,6 @@ void c64_sound_update() // $481B
 {
   if (initializing)
     return;
-
-  is_irq = 1;
 
   if (_soundInQueue) {
     for (int8_t i = 6; i >= 0; --i) {
@@ -470,7 +553,6 @@ void c64_sound_update() // $481B
 
   // no sound
   if (busyChannelBits == 0) {
-    is_irq = 0;
     return;
   }
 
@@ -506,8 +588,6 @@ void c64_sound_update() // $481B
   if (isMusicPlaying) {
     handle_music_buffer();
   }
-
-  is_irq = 0;
 
   return;
 }
@@ -592,7 +672,12 @@ void handle_music_buffer() // $33cd
       if (curByte & 0x40) {
         
         // note: bit used in zak theme (95) only (not used/handled in MM)
-        //_music_timer = curByte & 0x3f;
+
+        //dengland I'm going to increase the operation duration of the 
+        //speed adjustment here...  I'll correct the value to the vm
+        //later.
+        music_timer = (curByte & 0x3f);
+        //debug_out("set mtimer %d", music_timer);
 
       } else {
         local1 = curByte & 0x3f;
@@ -685,6 +770,11 @@ void func_3674(uint8_t channel) // $3674
   phaseBit[channel] = 0;
 
   func_4F45(channel);
+  //for (uint8_t i = 0; i < 3; i++) {
+  //  if (channelMap[i] == channelMap[channel]) {
+  //    func_4F45(i);
+  //  }
+  //}
 }
 
 void reset_player_state() // $48f7
@@ -926,18 +1016,19 @@ void read_song_chunk(uint8_t channel) // $4a6b
     // song position
     if (GETBIT(l_cmdByte, 7)) {
       //debug_out("srsc 7.1 %d", channel);
+      
+      chanloop[channel] = 1;
 
       if (songPosUpdateCounter[channel] == 1) {
         y += 2;
         --songPosUpdateCounter[channel];
         save_song_pos(y, channel);
       } else {
-        chanloop[channel] = 1;
-
         // looping / skipping / ...
         ++y;
-        songPosPtr[channel] -= (int8_t)ptr1[y];
-        songFileOrChanBufOffset[channel] -= (int8_t)ptr1[y];
+        uint8_t val = ptr1[y];
+        songPosPtr[channel] -= val;
+        songFileOrChanBufOffset[channel] -= val;
 
         ++y;
         if (songPosUpdateCounter[channel] == 0) {
@@ -1010,7 +1101,7 @@ int8_t setup_song_ptr(uint8_t channel) // $4C1C
 // chanResIndex: 3,4,5 or 58
 void unlock_resource(int8_t chanResIndex) // $4CDA
 {
-  if (chanResIndex > 5) {
+  if (chanResIndex > 5 || chanResIndex == 2) {
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
       if (res_data.id[i] == (uint8_t)chanResIndex && res_data.count[i] != 0) {
         res_data.count[i]--;
@@ -1076,7 +1167,7 @@ void func_4F45(uint8_t channel) // $4F45
 // chanResIndex: 3,4,5 or 58
 void safe_unlock_resource(int8_t resIndex) // $4FEA
 {
-  if (!isMusicPlaying && resIndex > 5) {
+  if (!isMusicPlaying && (resIndex > 5 || resIndex == 2)) {
     unlock_resource(resIndex);
   }
 }
@@ -1214,11 +1305,11 @@ void swap_vars(uint8_t channel, int8_t swapIndex) // $51a5
 
 void reset_swap_vars() // $52d0
 {
-  for (int i = 0; i < 2; ++i) {
+  for (uint8_t i = 0; i < 2; ++i) {
     swapAttack[i] = 0;
     swapSustain[i] = 0;
   }
-  for (int i = 0; i < 3; ++i) {
+  for (uint8_t i = 0; i < 3; ++i) {
     swapVec5[i] = NULL;
     swapSongPrio[i] = 0;
     swapVec479C[i] = 0;
@@ -1298,7 +1389,7 @@ void use_swap_vars(uint8_t channel) // $5342
 // ignore: no effect
 // resIndex: 3,4,5 or 58
 void lock_resource(int8_t resIndex) { // $4ff4
-  if (!isMusicPlaying && resIndex > 5) {
+  if (!isMusicPlaying && (resIndex > 5 || resIndex == 2)) {
     //++resStatus[resIndex];
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
       if (res_data.id[i] == resIndex) {
@@ -1468,7 +1559,7 @@ void release_resource_by_sound(int8_t resID) // $5088
 void read_vec6_data(int8_t x, int8_t *offset, int8_t chanResID) // $4E99
 {
   //vec5[x] = songFilePtr;
-  vec6[x] = NEAR_U8_PTR(RES_MAPPED)[*offset];
+  vec6[x] = *NEAR_U16_PTR(RES_MAPPED + *offset);
   *offset += 2;
   _soundQueue[x] = chanResID;
 }
@@ -1580,20 +1671,26 @@ int8_t init_sound(int8_t soundResID, uint8_t res_page) // $4D0A
 
 uint8_t *get_resource(int8_t resID) 
 {
-  if (resID > 0 && resID < 3) {
-    fatal_error(ERR_INVALID_SID_RES_ID);
+  if (resID == 0) {
+    return NULL;
   }
   else if (resID > 2 && resID < 6) {
-    return   (uint8_t *)chanBuffer[resID-3];
+    //debug_out("sid getres %d returning chanbuf", resID);
+    return (uint8_t *)chanBuffer[resID-3];
   }
   else {
     for (uint8_t i = 0; i < NUM_RES_SLOTS; ++i) {
       if (res_data.id[i] == (uint8_t)resID) {
         map_sound_res(res_data.page[i]);
+
+        //debug_out("sid getres %d returning data", resID);
+
         return NEAR_U8_PTR(RES_MAPPED);
       }
     }
   }
+
+  //debug_out("sid getres %d returning NULL!", resID);
   return NULL;
 }
 
@@ -1631,7 +1728,7 @@ void start_sound(int8_t nr)
     }
   }
 
-  //debug_out("sss start %d %d %d", nr, i, res_data.count[i]);
+  //debug_out("sss start %d %d %d %d", nr, i, res_data.count[i], res_page);
 
   map_sound_res(res_page);
 
@@ -1670,6 +1767,100 @@ void stop_sound(int8_t nr)
   //releaseResource(nr, 1);
 }
 
+uint8_t map_sound_id(uint8_t sound_id, uint8_t flags) {
+  // Mandatory changes, we _can't_ play these
+  switch (sound_id) {
+    case 3:
+      sound_id = 82;
+      break;
+    case 4:
+      sound_id = 104;
+      break;
+    case 5:
+      sound_id = 51;
+    default:
+      ;
+  }
+
+  uint8_t replaceId = sound_id;
+  uint8_t waitFrames = 0;
+  uint8_t waitId = 0;
+
+  // We need to get a default for the room
+  // We'll need to check both in or out of room conditions
+  uint8_t room = VAR_DIRECT8(VAR_REAL_SELECTED_ROOM);
+  if (sound_id == 47 && room != 3) {
+    // Fix cashcards... (and bus pt 1)
+    waitFrames = 0x10;
+    waitId = 84;
+
+    replaceId = 0xff;
+  }
+
+  // For the script
+  if (flags & C64SOUND_FLAG_SCRIPT) {
+    if (sound_id == 95) {
+      if (vm_state.proc_type[active_script_slot] & PROC_TYPE_GLOBAL) {
+        switch (vm_state.proc_script_or_object_id[active_script_slot]) {
+          case 78:
+          case 135:
+            replaceId = 111;
+            break;
+          case 128:
+            replaceId = 119;
+            break;
+          case 149:
+            replaceId = 1;
+          default:
+            ;
+        }
+      }
+      else {
+        if (make16(vm_state.proc_script_or_object_id[active_script_slot],
+            vm_state.proc_object_id_msb[active_script_slot]) == 432) {
+          replaceId = 119;
+        }
+      }
+    }
+  }
+
+  if (flags & (C64SOUND_FLAG_ISPLYG | C64SOUND_FLAG_STPSND)) {
+    if (replaceId == 0xff) {
+      replaceId = 0;
+    }
+    //debug_out("map ply %d %d", sound_id, replaceId);
+    return replaceId;
+  }
+
+
+  // Then we need to check current sounds
+  if (sound_id == 81 && get_sound_status(81)) {
+    // Fix snoring
+    waitFrames = 0x40;
+    waitId = 81;
+
+    replaceId = 0xff;
+  }
+  else if (sound_id == 11 && get_sound_status(47)) {
+    // Fix bus pt 2
+    replaceId = 0xff;
+  }
+  else if (sound_id == 65 && get_sound_status(47)) {
+    // Fix bus pt 3
+    waitFrames = 0x80;
+    waitId = 47;
+  } 
+
+  //debug_out("map snd %d %d %d", sound_id, replaceId, waitFrames);
+
+  while (waitFrames-- && get_sound_status(waitId)) {
+    irq_wait_vsync();
+  }
+  
+  return replaceId;
+}
+
+
 int8_t get_sound_status(int8_t nr) 
 {
   uint8_t result = 0;
@@ -1683,12 +1874,15 @@ int8_t get_sound_status(int8_t nr)
     if (nr == _soundQueue[i] || nr == channelMap[i]) {
       //debug_out("scl %d %d", i, chanloop[i]);
 
-      result |= 1;
-
-      if (chanloop[i]) {
-        result = 0;
-        break;
-      }
+      //dengland I seem to remember having to do this because in MM, sounds would get stuck.
+      //I think its preventing Zak from knowing when sounds are playing properly.
+      // result |= 1;
+      // if (chanloop[i]) {
+      //   result = 0;
+      //   break;
+      // }
+      result = 1;
+      break;
     }
   }
 
@@ -1699,7 +1893,7 @@ int8_t get_sound_status(int8_t nr)
 
 void map_sound_res(uint8_t page)
 {
-  if (is_irq) {
+  if (util_flags & UTIL_FLAGS_IS_IRQ) {
     __asm(" lda #0x40\n"
           " ldx #0x21\n"
           " ldz #0x31\n"
@@ -1713,13 +1907,3 @@ void map_sound_res(uint8_t page)
     map_ds_resource(page);
   }
 }
-
-
-//int8_t getMusicTimer() {
-  /*int8_t result = _music_timer;
-  _music_timer = 0;
-  
-  return result;*/
-  
-  //return 0;
-//}

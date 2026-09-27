@@ -22,6 +22,7 @@
 #pragma once
 
 #include "error.h"
+#include "io.h"
 #include <calypsi/intrinsics6502.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -58,6 +59,8 @@
 #define FAR_I8_PTR(X) ((int8_t __far *)(X))
 #define FAR_U16_PTR(X) ((uint16_t __far *)(X))
 #define FAR_I16_PTR(X) ((int16_t __far *)(X))
+#define FAR_U32_PTR(X) ((uint32_t __far *)(X))
+#define FAR_I32_PTR(X) ((int32_t __far *)(X))
 
 #define FAR_VU8_PTR(X) ((volatile uint8_t __far *)(X))
 #define FAR_VI8_PTR(X) ((volatile int8_t __far *)(X))
@@ -66,6 +69,8 @@
 #define HUGE_I8_PTR(X) ((int8_t __huge *)(X))
 #define HUGE_U16_PTR(X) ((uint16_t __huge *)(X))
 #define HUGE_I16_PTR(X) ((int16_t __huge *)(X))
+#define HUGE_U32_PTR(X) ((uint32_t __huge *)(X))
+#define HUGE_I32_PTR(X) ((int32_t __huge *)(X))
 
 #define HUGE_VU8_PTR(X) ((volatile uint8_t __huge *)(X))
 #define HUGE_VI8_PTR(X) ((volatile int8_t __huge *)(X))
@@ -76,7 +81,12 @@
 #define BANK(X)  ((uint8_t)(((uint8_t)((uintptr_t)(X) >> 16)) & 0x0f))
 #define MB_LO(X) ((uint8_t)(((uint8_t)((uintptr_t)(X) >> 16)) >> 4));
 
-#define U8(x) ((uint8_t)(x))
+#define U8(x)  ((uint8_t)(x))
+#define U16(x) ((uint16_t)(x))
+#define U32(x) ((uint32_t)(x))
+#define I8(x)  ((int8_t)(x))
+#define I16(x) ((int16_t)(x))
+#define I32(x) ((int32_t)(x))
 
 #define max(a,b)             \
 ({                           \
@@ -99,14 +109,26 @@
         : "Ka"((uint8_t)err) \
         : "a");
 
-uint8_t abs8(int8_t x);
+inline uint8_t abs8(int8_t x)
+{
+  __asm(" tax\n"
+        " bpl done\n"
+        " neg a\n"
+        "done:"
+        : "=Ka"(x)
+        : "Ka"(x)
+        : "a", "x");
+  return x;
+}
+
+#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 #ifdef DEBUG
 extern char msg[80];
-#define debug_out(...) sprintf(msg, __VA_ARGS__); \
-                       debug_msg(msg);
-#define debug_out2(...) sprintf(msg, __VA_ARGS__); \
-                        debug_msg2(msg);
+#define debug_out(...) { sprintf(msg, __VA_ARGS__); \
+                         debug_msg(msg); }
+#define debug_out2(...) { sprintf(msg, __VA_ARGS__); \
+                          debug_msg2(msg); }
 #else
 #define debug_out(...)
 #define debug_out2(...)
@@ -122,17 +144,31 @@ void __far *memcpy_far(void __far *dest, const void __far *src, size_t n);
 void __far *memset20(void __far *s, int c, size_t n);
 void __far *memset32(void __far *s, uint32_t c, size_t n);
 
-inline uint16_t make16(uint8_t low, uint8_t high) 
-{
-  uint16_t result;
-  __asm(" sta %0\n"
-        " stx %0+1\n"
-        : "=Kzp16"(result)
-        : "Ka"(low),
-          "Kx"(high)
-        :);
-  return result;
-}
+#define make16(low, high)                  \
+        ({                                 \
+          uint16_t _result;                \
+          __asm(" stx %0\n"                \
+                " sta %0+1\n"              \
+                : "=Kzp16"(_result)        \
+                : "Ka"(U8(high)),          \
+                  "Kx"(U8(low))            \
+                :);                        \
+          _result;                         \
+        })
+
+enum {
+  UTIL_FLAGS_MULT_IN_PROGRESS     = 0x01,
+  UTIL_FLAGS_DIV_IN_PROGRESS      = 0x02,
+  UTIL_FLAGS_MATH_REGISTERS_SAVED = 0x04,
+  UTIL_FLAGS_IS_IRQ               = 0x80
+};
+
+extern uint8_t __attribute__((zpage)) util_flags;
+
+uint16_t hw_mul16(uint16_t a, uint16_t b);
+uint32_t hw_32mul16(uint16_t a, uint16_t b);
+uint32_t hw_16div32(uint32_t a, uint32_t b);
+void restore_math_registers(void);
 
 /**
  * @brief Optimized signed division by 8 for int16_t numbers (arithmetic shift incl. rounding toward zero)
@@ -144,3 +180,15 @@ inline int16_t i16_div_by_8(int16_t x)
   }
   return x >> 3;
 }
+
+/**
+ * @brief Optimized signed division by 256 for int16_t numbers (arithmetic shift incl. rounding toward zero)
+ */
+inline int16_t i16_div_by_256(int16_t x)
+{
+  if (x < 0) {
+    x += 255;
+  }
+  return x >> 8;
+}
+

@@ -21,8 +21,13 @@
 
 #pragma once
 
+#include "index.h"
 #include "util.h"
 #include <stdint.h>
+
+#define BOOT_FLAG_VALID     0x8000
+#define BOOT_FLAG_USE_SID   0x0001
+#define BOOT_FLAG_USE_COPY  0x0100
 
 #define NUM_SCRIPT_SLOTS     20
 #define MAX_OBJECTS          55
@@ -32,19 +37,12 @@
 #define WATCHDOG_TIMEOUT     30
 
 enum {
-  LANG_EN,
-  LANG_DE,
-  LANG_ES,
-  LANG_COUNT
-};
-
-enum {
   // bits 0-2 reserved for process state
   PROC_STATE_FREE              = 0,
   PROC_STATE_RUNNING           = 1,
   PROC_STATE_WAITING_FOR_TIMER = 2,
-  PROC_STATE_WAITING_FOR_CHILD = 3,
   // flags (bits 3-7)
+  PROC_FLAGS_REUSED_LAST_CYCLE = 0x40,
   PROC_FLAGS_FROZEN            = 0x80
 };
 
@@ -76,10 +74,13 @@ enum {
   VAR_CURRENT_NOUN2 = 10,
   VAR_NUMBER_OF_ACTORS = 11,
   VAR_CURRENT_LIGHTS = 12,
+  VAR_MUSIC_TIMER = 17,
   VAR_VALID_VERB = 18,
   VAR_ACTOR_RANGE_MIN = 19,
   VAR_ACTOR_RANGE_MAX = 20,
   VAR_CURSOR_STATE = 21,
+  VAR_CAMERA_MIN = 23,
+  VAR_CAMERA_MAX = 24,
   VAR_TIMER_NEXT = 25,
   VAR_SENTENCE_VERB = 26,
   VAR_SENTENCE_NOUN1 = 27,
@@ -90,9 +91,12 @@ enum {
   VAR_INPUT_EVENT = 32,
   VAR_SELECTED_VERB = 33,
   VAR_CLICKED_NOUN = 35,
+  VAR_REAL_SELECTED_ROOM = 36,
+  VAR_LAST_SOUND = 37,
   VAR_DEFAULT_VERB = 38,
   VAR_CURRENT_KEY = 39,
   VAR_OVERRIDE_KEY = 40,
+  VAR_ACTOR_TALKING = 41
 };
 
 enum {
@@ -142,8 +146,9 @@ enum {
 };
 
 enum {
-  RESET_RESTART     = 0x01,
-  RESET_LOADED_GAME = 0x02
+  VM_FLAGS_RESET_RESTART     = 0x01,
+  VM_FLAGS_RESET_LOADED_GAME = 0x02,
+  VM_FLAGS_DEBUG_SCRIPTS     = 0x04
 };
 
 struct verb {
@@ -160,7 +165,7 @@ struct object_code {
   uint8_t  unused1;
   uint8_t  unused2;
   uint16_t id;
-  uint8_t  unused3;
+  uint8_t  classes;
   uint8_t  pos_x;
   uint8_t  pos_y_and_parent_state;
   uint8_t  width;
@@ -173,7 +178,7 @@ struct object_code {
 
 struct vm
 {
-  uint8_t global_game_objects[780];
+  uint8_t global_game_objects[NUM_GAME_OBJECTS];
   uint8_t variables_lo[256];
   uint8_t variables_hi[256];
 
@@ -181,18 +186,15 @@ struct vm
 
   uint8_t num_actor_palettes;
 
-  uint8_t  num_active_proc_slots;
-  uint8_t  proc_slot_table[NUM_SCRIPT_SLOTS];
   uint8_t  proc_script_or_object_id[NUM_SCRIPT_SLOTS];
   uint8_t  proc_object_id_msb[NUM_SCRIPT_SLOTS];
   uint8_t  proc_state[NUM_SCRIPT_SLOTS];
-  uint8_t  proc_parent[NUM_SCRIPT_SLOTS];
   uint8_t  proc_type[NUM_SCRIPT_SLOTS];
   uint16_t proc_pc[NUM_SCRIPT_SLOTS];
   int32_t  proc_wait_timer[NUM_SCRIPT_SLOTS];
 
   // cutscene backup data
-  uint8_t cs_room;
+  uint8_t reserved1;
   int8_t cs_cursor_state;
   uint8_t cs_ui_state;
   uint8_t cs_camera_state;
@@ -201,20 +203,25 @@ struct vm
 
   // verb data
   struct verb verbs;
-  
+
+  // mapping of pseudo rooms
+  uint8_t pseudo_room_map[128];
+
   uint8_t             inv_num_objects;
   struct object_code *inv_objects[MAX_INVENTORY];
-  uint8_t             reserved1;
   uint8_t             reserved2;
+  uint8_t             reserved3;
 
   uint8_t             flashlight_width;
   uint8_t             flashlight_height;
 };
 
 extern struct vm        vm_state;
-extern uint8_t          reset_game;
+extern uint8_t          vm_flags;
 extern uint8_t          proc_slot_table_exec;
 extern char             message_buffer[256];
+extern char            *print_message_ptr;
+extern uint8_t          room_width_chars;
 extern volatile uint8_t script_watchdog;
 extern uint8_t          ui_state;
 extern uint16_t         camera_x;
@@ -222,7 +229,6 @@ extern int8_t           proc_slot_table_idx;
 extern uint8_t          proc_table_cleanup_needed;
 extern uint8_t          active_script_slot;
 extern uint8_t          proc_res_slot[NUM_SCRIPT_SLOTS];
-extern uint8_t          proc_exec_count[NUM_SCRIPT_SLOTS];
 extern uint8_t          lang;
 extern uint8_t          restart_key_yes;
 extern uint8_t          room_res_slot;
@@ -234,6 +240,11 @@ extern uint8_t          inventory_pos;
 extern uint8_t          last_selected_actor;
 extern uint8_t          use_sid_sounds;
 
+extern uint8_t          debug_scripts;
+
+extern uint8_t          game_paused;
+extern uint16_t         bootflags;
+
 struct sentence_stack_t {
   uint8_t  num_entries;
   uint8_t  verb[CMD_STACK_SIZE];
@@ -243,7 +254,8 @@ struct sentence_stack_t {
 extern struct sentence_stack_t sentence_stack;
 
 void vm_init(void);
-__task void vm_mainloop(void);
+void vm_mainloop(void);
+void vm_print_slots(void);
 uint8_t vm_get_proc_state(uint8_t slot);
 uint8_t vm_get_active_proc_state_and_flags(void);
 void vm_change_ui_flags(uint8_t flags);
@@ -253,7 +265,7 @@ void vm_set_script_wait_timer(int32_t negative_ticks);
 void vm_cut_scene_begin(void);
 void vm_cut_scene_end(void);
 void vm_begin_override(void);
-void vm_costume_init();
+uint8_t vm_is_player(uint8_t actor_id);
 void vm_say_line(uint8_t actor_id);
 uint8_t vm_get_first_script_slot_by_script_id(uint8_t script_id);
 uint8_t vm_is_script_running(uint8_t script_id);
@@ -262,10 +274,12 @@ void vm_update_flashlight(void);
 void vm_update_actors(void);
 void vm_update_sentence(void);
 void vm_update_inventory(void);
+struct object_code *vm_get_object_hdr(uint16_t global_object_id);
 struct object_code *vm_get_room_object_hdr(uint16_t global_object_id);
 uint16_t vm_get_object_at(uint8_t x, uint8_t y);
 uint8_t vm_get_object_position(uint16_t global_object_id, uint8_t *x, uint8_t *y);
 void vm_set_object_name(uint16_t global_object_id, const char *name);
+char *vm_append_object_name(uint16_t global_object_id, char *str);
 uint8_t vm_get_local_object_id(uint16_t global_object_id);
 uint8_t vm_get_actor_or_object_room(uint16_t actor_or_object_id);
 uint8_t vm_calc_proximity(uint16_t actor_or_object_id1, uint16_t actor_or_object_id2);
@@ -280,32 +294,37 @@ void vm_verb_new(uint8_t slot, uint8_t verb_id, uint8_t x, uint8_t y, const char
 void vm_verb_delete(uint8_t slot);
 void vm_verb_set_state(uint8_t slot, uint8_t state);
 char *vm_verb_get_name(uint8_t slot);
+void vm_insert_savegames_image(void);
 uint8_t vm_savegame_exists(uint8_t slot);
 uint8_t vm_save_game(uint8_t slot);
 uint8_t vm_load_game(uint8_t slot);
 void vm_handle_error_wrong_disk(uint8_t expected_disk);
 
+/// Direct read of variable value (only lower 8 bits of variable are read)
+#define VAR_DIRECT8(var) (vm_state.variables_lo[var])
+/// Direct read of variable value (full 16 bits of variable are read)
+#define VAR_DIRECT(var) (make16(vm_state.variables_lo[var], vm_state.variables_hi[var]))
+
+/// Reading of 16 bits variable including indirection for special vars 14-16
 static inline uint16_t vm_read_var(uint8_t var)
 {
-  volatile uint16_t value;
-  value = make16(vm_state.variables_lo[var], vm_state.variables_hi[var]);
-  return value;
+  if (var >= 14 && var <= 16) { // vars 14-16 are special and do automatic indirection
+    var = VAR_DIRECT8(var);
+  }
+  return VAR_DIRECT(var);
 }
 
+/// Reading of 8 bits variable value (LSB only) including indirection for special vars 14-16
 static inline uint8_t vm_read_var8(uint8_t var)
 {
-  return vm_state.variables_lo[var];
+  if (var >= 14 && var <= 16) { // vars 14-16 are special and do automatic indirection
+    var = VAR_DIRECT8(var);
+  }
+  return VAR_DIRECT8(var);
 }
 
 static inline void vm_write_var(uint8_t var, uint16_t value)
 {
   vm_state.variables_lo[var] = LSB(value);
   vm_state.variables_hi[var] = MSB(value);
-  /*__asm volatile(" lda %[val]\n"
-                 " sta variables_lo, x\n"
-                 " lda %[val]+1\n"
-                 " sta variables_hi, x"
-                 :
-                 : "Kx" (var), [val]"Kzp16" (value)
-                 : "a");*/
 }

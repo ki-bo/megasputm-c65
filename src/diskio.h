@@ -36,6 +36,7 @@ uint8_t diskio_load_index(void);
 uint8_t diskio_is_real_drive(void);
 void diskio_switch_to_real_drive(void);
 void diskio_check_motor_off(uint8_t elapsed_jiffies);
+void diskio_insert_savegames_image(void);
 uint8_t diskio_file_exists(const char *filename);
 void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *address);
 void diskio_load_game_objects(void);

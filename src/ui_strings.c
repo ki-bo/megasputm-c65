@@ -72,6 +72,9 @@ void init_strings_es(void)
 static char *add_string(const char *str)
 {
   char *ptr = malloc(strlen(str) + 1);
+  if (!ptr) {
+    fatal_error(ERR_OUT_OF_HEAP_MEMORY);
+  }
   strcpy(ptr, str);
   return ptr;
 }

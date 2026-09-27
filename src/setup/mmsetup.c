@@ -1026,7 +1026,7 @@ judeControl_t ctl_mmsetup_welc_0_0 = {
 
 char str_mmsetup_welc_3[] = "  Extract rooms";
 
-char str_mmsetup_welc_0[] = "Maniac Mansion setup utility...";
+char str_mmsetup_welc_0[] = "Zak McKracken setup utility...";
 
 char str_mmsetup_config_0[] = "Setup configuration";
 
@@ -1845,7 +1845,7 @@ judeControl_t ctl_mmsetup_select_1_0 = {
 		1,
 		NEARTOFARPTRREC(str_mmsetup_buttons_2),
 		0,
-		0x0,
+		0x01,
 		0};
 
 
@@ -2362,13 +2362,13 @@ karlFarPtr_t pnl_mmsetup_proc_1_controls[] = {
   NEARTOFARPTRREC(&ctl_mmsetup_proc_1_2)};
 
 
-char str_mmsetup_start_0[] = "MANIAC MANSION could NOT run";
+char str_mmsetup_start_0[] = "Zak McKracken could NOT run";
 char str_mmsetup_start_1[] = "You have entered the setup utility.";
 
 char str_mmsetup_start_2[] = "The data files from the original games are required in order to play the game on";
 char str_mmsetup_start_3[] = "your MEGA65.  You will need the image files from the Amiga disks and optionally";
 char str_mmsetup_start_4[] = "the C64 disks in order to create the disks or images you need for your MEGA65.";
-char str_mmsetup_start_5[] = "You may do this by using this utility.  To begin, click the Start button below.";
+char str_mmsetup_start_5[] = "You may do this with this utility by clicking Start or pressing Return now.";
 
 char str_mmsetup_start_6[] = "If you do not wish to continue, you may unmount any disk and exit the utility by";
 char str_mmsetup_start_7[] = "clicking the Exit button or by pressing ESC.";

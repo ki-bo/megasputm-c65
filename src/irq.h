@@ -1,8 +1,6 @@
 /* MEGASPUTM - Graphic Adventure Engine for the MEGA65
  *
- * MEGASPUTM is the legal property of its developers, whose names
- * are too numerous to list here. Please refer to the COPYRIGHT
- * file distributed with this source distribution.
+ * Copyright (C) 2023-2024 Robert Steffens
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,17 +17,19 @@
  *
  */
 
-		.rtmodel cpu, "*"
+#pragma once
 
-;;; Hyppo mount function
-		.section code
-		.public hyppo_mount
-hyppo_mount:
-		ldy #2
-		lda #0x2e
-		sta 0xd640
-		clv
-		lda #0x40
-		sta 0xd640
-		clv
-		rts
+#include <stdint.h>
+
+extern volatile uint8_t jiffy_quarters;
+
+// code_init functions
+void irq_setup_handlers(void);
+
+// code_main functions
+uint8_t irq_wait_for_jiffy_timer(void);
+void irq_wait_vsync(void);
+
+// code_main interrupt handlers
+void irq_main_handler(void);
+void irq_nmi_handler(void);

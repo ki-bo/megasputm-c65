@@ -22,4 +22,4 @@
 #pragma once
 
 // code functions
-void hyppo_mount(void);
+void hyppo_mount(char *filename);

@@ -25,13 +25,14 @@
 #include "costume.h"
 #include "dma.h"
 #include "error.h"
+#include "gfxmem.h"
 #include "input.h"
 #include "io.h"
+#include "irq.h"
 #include "map.h"
 #include "memory.h"
 #include "resource.h"
-#include "sound_mod.h"
-#include "sound_sid.h"
+#include "util.h"
 #include "vm.h"
 #include <string.h>
 #include <stdint.h>
@@ -40,6 +41,8 @@
 
 #define GFX_HEIGHT 128
 #define CHRCOUNT 120
+#define MAX_DRAW_OBJECTS 40
+#define NUM_RRB_OBJS MAX_LOCAL_ACTORS
 #define SCREEN_RAM_SENTENCE (SCREEN_RAM + CHRCOUNT * 2 * 18)
 #define SCREEN_RAM_VERBS (SCREEN_RAM + CHRCOUNT * 2 * 19)
 #define SCREEN_RAM_INVENTORY (SCREEN_RAM + CHRCOUNT * 2 * 22)
@@ -63,15 +66,20 @@ union screenram {
   struct screen_rows rows[25];
 } screenram;
 
+struct rrb_obj {
+  uint16_t char_num[NUM_RRB_OBJS];
+  uint16_t prev_char_num[NUM_RRB_OBJS];
+};
+
 #pragma clang section rodata="cdata_init"
 const char palette_red[16] = {
-  0x0, 0x0, 0x0, 0x0,  0xb, 0xb, 0xb, 0xb,  0x7, 0x7, 0x0, 0x0,  0xf, 0xf, 0xf, 0xf
+  0x0, 0x0, 0x0,  0x0,   0x0bb, 0x0bb, 0xbb, 0xbb,  0x77, 0x77, 0x0,  0x0,   0xef, 0xef, 0xef, 0xef
 };
 const char palette_green[16] = {
-  0x0, 0x0, 0xb, 0xb,  0x0, 0x0, 0x7, 0xb,  0x7, 0x7, 0xf, 0xf,  0x8, 0x0, 0xf, 0xf
+  0x0, 0x0, 0xbb, 0xbb,  0x0,   0x0,   0x77, 0xbb,  0x77, 0x77, 0xff, 0xff,  0x88, 0x0,  0x7f, 0xff
 };
 const char palette_blue[16] = {
-  0x0, 0xb, 0x0, 0xb,  0x0, 0xb, 0x0, 0xb,  0x7, 0xf, 0x0, 0xf,  0x8, 0xf, 0x0, 0xf
+  0x0, 0xbb, 0x0, 0xbb,  0x0,   0xbb,  0x0,  0xbb,  0x77, 0xff, 0x0,  0xff,  0x88, 0xff, 0x0,  0xff
 };
 
 static const uint8_t cursor_snail_init[] = {
@@ -136,7 +144,18 @@ static const uint8_t flashlight_corner_tr_init[] = {
 
 //-----------------------------------------------------------------------------------------------
 
+#pragma clang section bss="zzpage"
+// ZP variables used for fade in and out
+uint32_t singularity;
+uint8_t __far *screenptr1;
+uint8_t __far *screenptr2;
+uint8_t *bufferptr1;
+uint8_t *bufferptr2;
+
+//-----------------------------------------------------------------------------------------------
+
 #pragma clang section data="data_gfx" rodata="cdata_gfx" bss="bss_gfx"
+
 __attribute__((aligned(64))) static uint8_t cursor_snail[sizeof(cursor_snail_init)];
 __attribute__((aligned(64))) static uint8_t cursor_cross[sizeof(cursor_cross_init)];
 __attribute__((aligned(64))) static uint8_t blank_sprite[53];
@@ -145,16 +164,18 @@ __attribute__((aligned(64))) static uint8_t blank_sprite[53];
 
 __attribute__((aligned(16))) static uint8_t *sprite_pointers[8];
 static uint8_t color_strip[GFX_HEIGHT];
-static uint8_t __huge *next_char_data;
-static uint8_t __huge *char_data_start_actors;
+static int8_t obj_draw_list_first;
+static int8_t obj_draw_list_last;
+static uint8_t obj_draw_list[MAX_DRAW_OBJECTS];
+static int8_t obj_draw_list_next[MAX_DRAW_OBJECTS];
+static uint8_t obj_x[MAX_DRAW_OBJECTS];
+static uint8_t obj_y[MAX_DRAW_OBJECTS];
+static uint8_t __huge *obj_src_data[MAX_OBJECTS];
+static uint8_t __huge *obj_mask_data[MAX_OBJECTS];
 static uint16_t obj_first_char[MAX_OBJECTS];
-static uint8_t obj_x[MAX_OBJECTS];
-static uint8_t obj_y[MAX_OBJECTS];
 static uint8_t obj_width[MAX_OBJECTS];
 static uint8_t obj_height[MAX_OBJECTS];
-static uint8_t __huge *obj_mask_data[MAX_OBJECTS];
-static uint8_t obj_draw_list[MAX_OBJECTS];
-static uint8_t num_objects_drawn;
+static uint8_t obj_draw_refcount[MAX_OBJECTS];
 static uint8_t next_obj_slot = 0;
 static uint8_t flashlight_irq_update;
 static uint8_t bg_chars_per_row;
@@ -166,8 +187,7 @@ static uint8_t masking_column[GFX_HEIGHT];
 static uint16_t masking_data_room_offset;
 static uint32_t masking_char_data;
 static uint16_t screen_pixel_offset_x;
-static int16_t actor_x;
-static int8_t actor_y;
+static struct rrb_obj rrb_objs;
 static uint8_t actor_width;
 static uint8_t actor_height;
 static uint8_t actor_palette;
@@ -184,7 +204,10 @@ static dmalist_t dmalist_clear_verbs;
 static dmalist_t dmalist_clear_inventory;
 static dmalist_two_options_t dmalist_clear_dialog_colram;
 
+#pragma clang section bss="zdata"
+// Putting this into zdata to make it visible both to code_gfx and code_gfx2 functions
 static uint16_t times_chrcount[25];
+uint8_t num_objects_drawn;
 
 //-----------------------------------------------------------------------------------------------
 
@@ -192,18 +215,22 @@ static uint16_t times_chrcount[25];
 static void setup_irq(void);
 static void init_dma_lists(void);
 static void decode_flashlight_char(uint8_t *char_data, uint8_t __far *dst, uint8_t flip_y);
-// Private interrupt function
-static void raster_irq(void);
 // Private gfx functions
-static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, uint8_t height);
+static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint8_t __huge *dst, uint16_t width, uint8_t height);
 static void reset_objects(void);
+static void reset_gfxmem(uint16_t char_start);
 static void update_cursor(uint8_t snail_override);
 static void set_dialog_color(uint8_t color);
-static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height);
 static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width_chars, uint8_t height_chars);
 static void apply_actor_masking(void);
 static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_lines);
-static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst);
+static void decode_object_mask_column(uint8_t local_id, int16_t col, int8_t y_start, uint8_t num_lines, uint8_t idx_dst);
+// Private gfx2 functions
+static void draw_fade_line(uint8_t copy, uint8_t count);
+static uint32_t fade_get_screen(uint8_t line);
+static uint16_t fade_get_backbuf(uint8_t line);
+static void draw_fade_box(uint8_t top, uint8_t left, uint8_t bottom, uint8_t right, uint8_t copy);
+static void prepare_fade(void);
 // private gfx helpscreen functions
 static void draw_helpscreen_border(void);
 static void print_helpscreen_text(uint8_t x, uint8_t y, const char *text, uint8_t color);
@@ -251,13 +278,15 @@ void gfx_init()
 
   __auto_type screen_ptr    = FAR_U16_PTR(SCREEN_RAM);
   __auto_type colram_ptr    = FAR_U16_PTR(COLRAM);
-  __auto_type screen_bb_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
-  __auto_type colram_bb_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
-
   for (uint16_t i = 0; i < CHRCOUNT * 25; ++i) {
     *screen_ptr++    = 0x0000;
-    *screen_bb_ptr++ = 0x0000;
     *colram_ptr++    = 0xff00;
+  }
+
+  __auto_type screen_bb_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
+  __auto_type colram_bb_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
+  for (uint16_t i = 0; i < CHRCOUNT * 16; ++i) {
+    *screen_bb_ptr++ = 0x0000;
     *colram_bb_ptr++ = 0xff00;
   }
 
@@ -274,10 +303,13 @@ void gfx_init()
   VICIV.linestep  = CHRCOUNT * 2; // 240 bytes per row (2 bytes per char)
 
   // setup EGA palette
-  for (uint8_t i = 0; i < sizeof(palette_red); ++i) {
-    PALETTE.red[i]   = palette_red[i];
-    PALETTE.green[i] = palette_green[i];
-    PALETTE.blue[i]  = palette_blue[i];
+  for (uint8_t j = 0; j < 16; ++j) {
+    for (uint8_t i = 0; i < sizeof(palette_red); ++i) {
+      uint8_t idx = (j << 4) | i;
+      PALETTE.red[idx]   = palette_red[i];
+      PALETTE.green[idx] = palette_green[i];
+      PALETTE.blue[idx]  = palette_blue[i];
+    }
   }
 
   // actor-in-the-dark palette
@@ -350,32 +382,10 @@ void gfx_init()
   decode_flashlight_char((uint8_t *)flashlight_corner_tl_init, (uint8_t __far *)(FLASHLIGHT_CHARS + 128), 1);
   decode_flashlight_char((uint8_t *)flashlight_corner_tr_init, (uint8_t __far *)(FLASHLIGHT_CHARS + 192), 1);
 
-  setup_irq();
-
   UNMAP_CS
 }
 
 //-----------------------------------------------------------------------------------------------
-
-/**
-  * @brief Setup interrupt routine for the raster interrupt.
-  * 
-  * Code section: code_init
-  */
-void setup_irq(void)
-{
-  CPU_VECTORS.irq = &raster_irq;
-
-  VICIV.rasterline = 252;
-  VICIV.ctrl1 &= 0x7f;
-  VICIV.imr = 0x01;  // enable raster interrupt
-  VICIV.irr = VICIV.irr; // clear pending interrupts
-
-  CIA1.icr = 0x7f; // disable CIA1 interrupts
-  CIA2.icr = 0x7f; // disable CIA2 interrupts
-  CIA1.icr; // volatile reads will ack pending irqs
-  CIA2.icr;
-}
 
 /**
   * @brief Initialises the DMA lists.
@@ -389,7 +399,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0x00,
     .command    = DMA_CMD_COPY | DMA_CMD_CHAIN,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_SCREEN + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_SCREEN,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(SCREEN_RAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(SCREEN_RAM)
@@ -399,7 +409,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0xff,
     .command    = DMA_CMD_COPY,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_COLRAM + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_COLRAM,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(COLRAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(COLRAM)
@@ -420,7 +430,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0x00,
     .command    = DMA_CMD_COPY | DMA_CMD_CHAIN,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_SCREEN + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_SCREEN,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(SCREEN_RAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(SCREEN_RAM)
@@ -430,7 +440,7 @@ static void init_dma_lists(void)
     .opt_arg    = 0xff,
     .command    = DMA_CMD_COPY,
     .count      = CHRCOUNT * 2 * 16,
-    .src_addr   = BACKBUFFER_COLRAM + CHRCOUNT * 2 * 2,
+    .src_addr   = BACKBUFFER_COLRAM,
     .src_bank   = 0x00,
     .dst_addr   = LSB16(COLRAM + CHRCOUNT * 2 * 2),
     .dst_bank   = BANK(COLRAM)
@@ -565,94 +575,11 @@ static void decode_flashlight_char(uint8_t *char_data, uint8_t __far *dst, uint8
   */
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="zdata"
 
-/// Counter increased every frame by a raster interrupt
-volatile uint8_t raster_irq_counter = 0;
-
-/**
-  * @brief Raster interrupt routine.
-  * 
-  * This function is called every frame. It updates the cursor position and
-  * appearance. A raster_irq counter is updated which will drive the timing 
-  * of the non-interrupt main loop and scripts. It is also used as vsync
-  * trigger to control the timing of the screen updates.
-  *
-  * This irq function is placed in the code section to make sure it is always
-  * visible and never overlayed by other banked code or data.
-  *
-  * Code section: code_main
-  */
-__attribute__((interrupt()))
-static void raster_irq ()
+void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
-  if (!(VICIV.irr & 0x01)) {
-    // not a raster interrupt, ignore
-    return;
-  }
-
-  ++raster_irq_counter;
-
-  input_update();
-
-  if (script_watchdog < WATCHDOG_TIMEOUT) {
-    ++script_watchdog;
-  }
-
-  // set gfx MAP
-  __asm(" lda #0x20\n"
-        " ldx #0x21\n"
-        " ldy #0\n"
-        " ldz #0\n"
-        " map\n"
-        " eom\n"
-        :
-        :
-        : "a", "x", "y", "z");
-  update_cursor(script_watchdog == WATCHDOG_TIMEOUT);
-
-  /*
-  if (flashlight_irq_update) {
-    // set gfx2 MAP
-    __asm(" lda #0xe0\n"
-          " ldx #0x20\n"
-          " ldy #0x00\n"
-          " ldz #0x00\n"
-          " map\n"
-          " eom\n"
-          :
-          :
-          : "a", "x", "y", "z");
-
-    gfx_update_flashlight();
-  }
-  */
-
-  // set sound MAP
-  __asm(" lda #0x40\n"
-        " ldx #0x21\n"
-        " ldy #0\n"
-        " ldz #0\n"
-        " map\n"
-        " eom\n"
-        :
-        :
-        : "a", "x", "y", "z");
-
-  if (use_sid_sounds) {
-    c64_sound_update();
-  }
-  else {
-    sound_process();
-  }
-
-  VICIV.irr = VICIV.irr; // ack interrupt
-
-  // restore MAP
-  __asm(" ldq map_regs\n"
-        " map\n"
-        " eom\n"
-        :
-        :
-        : "a", "x", "y", "z");
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_GFX
+  gfx_copy_palette(dst_palette, src_idx, dst_idx);
 }
 
 /** @} */ // gfx_runtime
@@ -660,6 +587,57 @@ static void raster_irq ()
 //-----------------------------------------------------------------------------------------------
 
 #pragma clang section text="code_gfx2" rodata="cdata_gfx2" data="data_gfx2" bss="zdata"
+
+void gfx2_fade_in(void) 
+{
+  //debug_out("fade in")
+  SAVE_DS_AUTO_RESTORE
+  UNMAP_DS
+
+  prepare_fade();
+
+  uint8_t col = 19;
+  uint8_t row = 7;
+  while (col) {
+    draw_fade_box(row, col, 15 - row, 39 - col, 1);
+
+    if (row && (col & 0x01))
+      --row;
+
+    if (col) {
+      --col;
+    }
+
+    irq_wait_vsync();
+  }
+}
+
+/**
+  * @brief Fades out the graphics area of the screen.
+  *
+  * Code section: code_gfx
+  */
+void gfx2_fade_out(void)
+{
+  SAVE_DS_AUTO_RESTORE
+  UNMAP_DS
+
+  prepare_fade();
+
+  uint8_t row = 0;
+  uint8_t col = 0;
+  while ((col < 20)) {
+    draw_fade_box(row, col, 15 - row, 39 - col, 0);
+
+    if (row < 7) 
+      ++row;
+
+    if (col < 20)
+      ++col;
+
+    irq_wait_vsync();
+  }
+}
 
 /**
   * @brief Draws the flashlight overlay in a dark room.
@@ -672,7 +650,7 @@ static void raster_irq ()
   * The rrb layers are put before any actor rrb layers in the screen rows so the
   * actors will appear in front of them.
   */
-void gfx_update_flashlight(void)
+void gfx2_update_flashlight(void)
 {
   SAVE_DS_AUTO_RESTORE
 
@@ -843,53 +821,6 @@ void gfx_start(void)
 }
 
 /**
-  * @brief Fades out the graphics area of the screen.
-  *
-  * Code section: code_gfx
-  */
-void gfx_fade_out(void)
-{
-  __auto_type screen_ptr = FAR_U8_PTR(SCREEN_RAM) + CHRCOUNT * 2 * 2;
-
-  uint16_t num_chars = 16 * CHRCOUNT * 2;
-  do {
-    *screen_ptr = 0;
-    ++screen_ptr;
-  }
-  while (--num_chars != 0);
-}
-
-/**
-  * @brief Waits for the next jiffy timer increase.
-  *
-  * The jiffy counter is updated every raster irq. This function will block until the jiffy
-  * counter is updated the next time.
-  * 
-  * @return The number of jiffies that have passed since the last call to this function.
-  *
-  * Code section: code_gfx
-  */
-uint8_t gfx_wait_for_jiffy_timer(void)
-{
-  static uint8_t last_raster_irq_counter = 0;
-  while (last_raster_irq_counter == raster_irq_counter);
-  uint8_t elapsed_jiffies = raster_irq_counter - last_raster_irq_counter;
-  last_raster_irq_counter = raster_irq_counter;
-  return elapsed_jiffies;
-}
-
-/**
-  * @brief Waits for the next frame.
-  *
-  * Code section: code_gfx
-  */
-void gfx_wait_vsync(void)
-{
-  uint8_t counter = raster_irq_counter;
-  while (counter == raster_irq_counter);
-}
-
-/**
   * @brief Resets the actor palettes to the default EGA colors.
   *
   * The first palette is the default palette, the remaining palettes are used for actors
@@ -903,41 +834,58 @@ void gfx_wait_vsync(void)
   */
 void gfx_reset_palettes(void)
 {
-  uint8_t c = 16;
-  for (uint8_t p = 1; p < 15; ++p) {
-    for (uint8_t i = 0; i < 16; ++i) {
-      if (i == 1) {
-        // actor palettes always have black as color 1
-        PALETTE.red[c]   = 0;
-        PALETTE.green[c] = 0;
-        PALETTE.blue[c]  = 0;
-      }
-      else {
-        PALETTE.red[c]   = PALETTE.red[i];
-        PALETTE.green[c] = PALETTE.green[i];
-        PALETTE.blue[c]  = PALETTE.blue[i];
-      }
-      ++c;
-    }
+  // We use 13 actor palettes
+  for (uint8_t p = 1; p < 14; ++p) {
+    gfx_reset_actor_palette(p);
   }
 }
 
-void gfx_get_palette(uint8_t palette, uint8_t col_idx, uint8_t *r, uint8_t *g, uint8_t *b)
+void gfx_reset_room_palette(void)
 {
-  palette <<= 4;
-  col_idx |= palette;
-  *r = PALETTE.red[col_idx];
-  *g = PALETTE.green[col_idx];
-  *b = PALETTE.blue[col_idx];
+  // copy the color data back from the text palette 0 (which is never modified)
+  for (uint8_t i = 0; i < 16; ++i) {
+    uint8_t r = PALETTE.red[i];
+    uint8_t g = PALETTE.green[i];
+    uint8_t b = PALETTE.blue[i];
+    uint8_t dest = (14 << 4) | i;
+    PALETTE.red[dest]   = r;
+    PALETTE.green[dest] = g;
+    PALETTE.blue[dest]  = b;
+  }
 }
 
-void gfx_set_palette(uint8_t palette, uint8_t col_idx, uint8_t r, uint8_t g, uint8_t b)
+void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
-  palette <<= 4;
-  col_idx |= palette;
-  PALETTE.red[col_idx]   = r;
-  PALETTE.green[col_idx] = g;
-  PALETTE.blue[col_idx]  = b;
+  // Copying a color from the text palette 0 to the destination palette
+  uint8_t r = PALETTE.red[src_idx];
+  uint8_t g = PALETTE.green[src_idx];
+  uint8_t b = PALETTE.blue[src_idx];
+
+  dst_idx |= dst_palette << 4;
+  PALETTE.red[dst_idx]   = r;
+  PALETTE.green[dst_idx] = g;
+  PALETTE.blue[dst_idx]  = b;
+}
+
+void gfx_reset_actor_palette(uint8_t palette_idx)
+{
+  uint8_t target_idx = palette_idx * 16;
+  for (uint8_t src_idx = 0; src_idx < 16; ++src_idx, ++target_idx) {
+    if (src_idx == 1) {
+      PALETTE.red[target_idx]   = 0;
+      PALETTE.green[target_idx] = 0;
+      PALETTE.blue[target_idx]  = 0;
+    }
+    else {
+      // copy the color data back from the text palette 0 (which is the default EGA palette still)
+      uint8_t r = PALETTE.red[src_idx];
+      uint8_t g = PALETTE.green[src_idx];
+      uint8_t b = PALETTE.blue[src_idx];
+      PALETTE.red[target_idx]   = r;
+      PALETTE.green[target_idx] = g;
+      PALETTE.blue[target_idx]  = b;      
+    }
+  }
 }
 
 /**
@@ -950,13 +898,17 @@ void gfx_set_palette(uint8_t palette, uint8_t col_idx, uint8_t r, uint8_t g, uin
   */
 void gfx_clear_bg_image(void)
 {
-  uint16_t num_bytes = 16U * 40U * 64U;
+  uint32_t num_quad_pixels = 16UL * 120UL * 64UL / 4;
+  __auto_type ptr = HUGE_U32_PTR(BG_BITMAP);
+  do {
+    *ptr = 0;
+    ++ptr;
+    --num_quad_pixels;
+  }
+  while (num_quad_pixels);
 
-  // clear one screen worth of char data
-  memset20(FAR_U8_PTR(BG_BITMAP), 0, num_bytes);
-
-  // reset next_char_data pointer
-  next_char_data = HUGE_U8_PTR(BG_BITMAP) + num_bytes;
+  uint16_t gfxmem_start_char = (BG_BITMAP / 64) + (120 * 16);
+  reset_gfxmem(gfxmem_start_char);
 
   // reset object pointers
   reset_objects();
@@ -971,7 +923,7 @@ void gfx_clear_bg_image(void)
   * (starting at next_char_data).
   * 
   * @param src The encoded bitmap data in the room resource.
-  * @param width The width of the bitmap in characters.
+  * @param width The width of the bitmap in pixels.
   *
   * Code section: code_gfx
   */
@@ -979,12 +931,11 @@ void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width)
 {
   //debug_out("Decoding bg image, width: %d\n", width)
   // when decoding a room background image, we always start over at the
-  // beginning of the char data memory
-  next_char_data = HUGE_U8_PTR(BG_BITMAP);
+  // beginning of the char data memory (BG_BITMAP)
+  decode_rle_bitmap(src, HUGE_U8_PTR(BG_BITMAP), width, GFX_HEIGHT);
 
-  decode_rle_bitmap(src, width, GFX_HEIGHT);
-  
-  char_data_start_actors = next_char_data;
+  uint16_t gfxmem_start_char = (BG_BITMAP / 64) + (width / 8 * 16);
+  reset_gfxmem(gfxmem_start_char);
   
   reset_objects();
 }
@@ -1067,36 +1018,28 @@ void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width)
 }
 
 /**
-  * @brief Decodes an object image and stores it in the char data memory.
+  * @brief Registers an object image for decode-on-first-use.
   *
-  * The static pointer next_char_data will point to the next byte following the last byte
-  * written to the char data memory. That way, object char data will be stored sequentially
-  * in memory. We will keep track of object IDs and their corresponding char numbers in
-  * the obj_first_char array.
+  * Reserves space in char data memory for the object and records its encoded data
+  * pointer in obj_mask_data. The MSB of obj_first_char is set to indicate that the
+  * object image has not yet been decoded. Actual decoding is deferred until the
+  * object is first drawn by gfx_draw_object.
   *
-  * This function will map DS but won't restore it. It is assumed that the caller will
-  * restore the DS register after calling this function.
-  * 
   * @param src Pointer to the encoded object image data.
-  * @param x X scene position of the object image in pixels.
-  * @param y Y scene position of the object image in characters.
   * @param width Width of the object image in characters.
   * @param height Height of the object image in characters.
   *
   * Code section: code_gfx
   */
-void gfx_set_object_image(uint8_t __huge *src, uint8_t x, uint8_t y, uint8_t width, uint8_t height)
+void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
 {
-  obj_first_char[next_obj_slot] = (uint32_t)next_char_data / 64;
-  obj_x[next_obj_slot]          = x;
-  obj_y[next_obj_slot]          = y;
   obj_width[next_obj_slot]      = width;
   obj_height[next_obj_slot]     = height;
-
-  obj_mask_data[next_obj_slot] = decode_rle_bitmap(src, width * 8, height * 8);
+  obj_src_data[next_obj_slot]   = src;
+  obj_mask_data[next_obj_slot]  = NULL;
+  obj_first_char[next_obj_slot] = 0;
 
   ++next_obj_slot;
-  char_data_start_actors = next_char_data;
 }
 
 /**
@@ -1168,8 +1111,8 @@ void gfx_draw_bg(uint8_t lights)
   uint16_t left_char_offset = camera_x - 20;
   screen_pixel_offset_x = left_char_offset * 8;
 
-  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2;
-  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + CHRCOUNT * 2;
+  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
+  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
   uint16_t char_data = BG_BITMAP / 64 + left_char_offset * 16;
 
   for (uint8_t x = 0; x < 41; ++x) {
@@ -1199,18 +1142,21 @@ void gfx_draw_bg(uint8_t lights)
   * the position relative to the visible screen area (top/left being 0,0). The object
   * is drawn with the given width and height in characters.
   *
+  * If the object image has not yet been decoded (indicated by MSB of obj_first_char),
+  * the RLE bitmap is decoded into char data memory on first draw. DS will be mapped
+  * during decoding and unmapped afterwards.
+  *
   * @note This function needs DS to be unmapped before calling it so it can access
   *       backbuffer memory!
   * 
   * @param local_id The local object ID (0-based position in the room's objects list)
   * @param x The x position of the object in characters.
   * @param y The y position of the object in characters.
-  * @param width The width of the object in characters.
-  * @param height The height of the object in characters.
+  * @param screen_x The screen x position of the object in characters.
   *
   * Code section: code_gfx
   */
-void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
+void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
 {
   //debug_out("Obj %d at %d, %d", local_id, x, y);
   uint16_t *screen_ptr;
@@ -1224,13 +1170,105 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
   int8_t   col;
   uint8_t  first;
 
-  obj_draw_list[num_objects_drawn++] = local_id;
+  if (!width || !height) {
+    fatal_error(ERR_DRAW_EMPTY_OBJ);
+  }
+
+  // Do we have that object already available in gfx memory from drawing in the current or previous frame?
+  if (!char_num_row) {
+    // not yet available, allocate memory for it
+    //debug_out("Allocate for local obj %u", local_id);
+    char_num_row = fwd_gfxmem_alloc(hw_mul16(width, height));
+    if (!char_num_row) {
+      fatal_error(ERR_GFXMEM_ALLOC_FAILED);
+    }
+    obj_first_char[local_id] = char_num_row;
+    __auto_type dst = HUGE_U8_PTR(U32(char_num_row) * 64);
+    obj_mask_data[local_id] = decode_rle_bitmap(obj_src_data[local_id], dst, width * 8, height * 8);
+    UNMAP_DS
+  }
+
+  //debug_out("draw obj %u at %u, %u", local_id, x, y);
+
+  int8_t list_pos = obj_draw_list_first;
+  
+  if (num_objects_drawn > 0) {
+    // reuse draw list entry if duplicate exists (ie. objects with same position and size)
+    int8_t prev_list_pos = -1;
+    int8_t next_list_pos = obj_draw_list_next[list_pos];
+
+    do {
+      uint8_t id_compare = obj_draw_list[list_pos];
+      if (obj_x[list_pos] == x &&
+          obj_y[list_pos] == y &&
+          obj_width[id_compare] == width &&
+          obj_height[id_compare] == height)
+      {
+        if (list_pos != obj_draw_list_last) {
+          if (list_pos == obj_draw_list_first) {
+            obj_draw_list_first = next_list_pos;
+          }
+          else {
+            obj_draw_list_next[prev_list_pos] = next_list_pos;
+          }
+          // put our node at end of list
+          obj_draw_list_next[obj_draw_list_last] = list_pos; // adapt current last node's next pointer
+          obj_draw_list_last = list_pos; // remember we are now the new last node in the list
+          obj_draw_list_next[list_pos] = -1; // set our new last node's next pointer to -1
+        }
+        
+        if (!obj_draw_refcount[id_compare]) {
+          fatal_error(ERR_REFCOUNT_ERROR);
+        }
+        //debug_out("replacing %u(%u) with %u(%u)", id_compare, obj_draw_refcount[id_compare]-1, local_id, obj_draw_refcount[local_id]+1);
+        --obj_draw_refcount[id_compare]; // decrement refcount of object we replace
+        obj_draw_list[list_pos] = local_id;
+        ++obj_draw_refcount[local_id]; // increment out own refcount
+        break;
+      }
+
+      prev_list_pos = list_pos;
+      list_pos = obj_draw_list_next[list_pos];
+      next_list_pos = (list_pos >= 0) ? obj_draw_list_next[list_pos] : -1;
+    }
+    while (list_pos >= 0);
+  }
+
+  if (list_pos < 0) {
+    // no existing node found to be reused, put a new one in the list
+    if (num_objects_drawn == MAX_DRAW_OBJECTS) {
+      fatal_error(ERR_MAX_OBJECTS_DRAWN)
+    }
+    ++obj_draw_refcount[local_id];
+    //debug_out("add new %u(%u)", local_id, obj_draw_refcount[local_id]);
+    obj_draw_list[num_objects_drawn] = local_id;
+    obj_x[num_objects_drawn] = x;
+    obj_y[num_objects_drawn] = y;
+    if (num_objects_drawn) {
+      obj_draw_list_next[obj_draw_list_last] = num_objects_drawn;
+    }
+    else {
+      obj_draw_list_first = 0;
+    }
+    obj_draw_list_next[num_objects_drawn] = -1;
+    obj_draw_list_last = num_objects_drawn;
+    ++num_objects_drawn;
+  }
+
+  // print out list:
+  /*list_pos = obj_draw_list_first;
+  debug_out("list (size %u):", num_objects_drawn)
+  while (list_pos >= 0) {
+    uint8_t id = obj_draw_list[list_pos];
+    debug_out(" [%u]: li %u, x %u, y %u, w %u, h %u", list_pos, obj_draw_list[list_pos], obj_x[list_pos], obj_y[list_pos], obj_width[id], obj_height[id]);
+    list_pos = obj_draw_list_next[list_pos];
+  }*/
 
   do {
     if (row >= 0 && row < 16) {
-      screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2 + times_chrcount[row] + 1;
+      screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + times_chrcount[row] + 1;
       width = initial_width;
-      col = x;
+      col = screen_x;
       char_num_col = char_num_row;
       first = 1;
       do {
@@ -1251,6 +1289,27 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
     ++char_num_row;
   }
   while (--height);
+}
+
+void gfx_free_unused_objects(void)
+{
+  uint8_t i;
+
+  for (i = 0; i < MAX_OBJECTS; ++i) {
+    if (!obj_draw_refcount[i] && obj_first_char[i]) {
+      fwd_gfxmem_free(obj_first_char[i]);
+      obj_draw_refcount[i] = 0;
+      obj_first_char[i] = 0;
+    }
+  }
+
+  for (i = 0; i < NUM_RRB_OBJS; ++i) {
+    __auto_type char_num = rrb_objs.prev_char_num[i];
+    if (char_num) {
+      fwd_gfxmem_free(char_num);
+      rrb_objs.prev_char_num[i] = 0;
+    }
+  }
 }
 
 /**
@@ -1274,8 +1333,8 @@ void gfx_draw_object(uint8_t local_id, int8_t x, int8_t y)
 void gfx_enable_flashlight(void)
 {
   UNMAP_DS
-  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2 + 41;
-  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + CHRCOUNT * 2 + 41;
+  __auto_type screen_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + 41;
+  __auto_type colram_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + 41;
 
   // 1x gotox for flashlight (+ flashlight_width for flashlight chars),
   // 2x gotox + 2x char for flashlight corners
@@ -1320,32 +1379,37 @@ void gfx_flashlight_irq_update(uint8_t enable)
   flashlight_irq_update = enable;
 }
 
-uint8_t gfx_prepare_actor_drawing(int16_t pos_x, int8_t pos_y, uint8_t width, uint8_t height, uint8_t palette)
+uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t pos_x, int8_t pos_y, uint8_t width, uint8_t height, uint8_t palette)
 {
   int16_t screen_pos_x = pos_x - screen_pixel_offset_x;
+  rrb_objs.prev_char_num[rrb_idx] = rrb_objs.char_num[rrb_idx];
   if (screen_pos_x >= 320 || screen_pos_x + width < 0 || pos_y + height < 0) {
+    rrb_objs.char_num[rrb_idx] = 0;
     return 0;
   }
 
-  uint8_t actor_width_chars  = (width  + 7) >> 3;
-  uint8_t actor_height_chars = (height + 7) >> 3;
+  uint8_t rrb_width_chars  = (width  + 7) >> 3;
+  uint8_t rrb_height_chars = (height + 7) >> 3;
 
-  actor_x       = pos_x;
-  actor_y       = pos_y;
-  actor_width   = actor_width_chars  * 8;
-  actor_height  = actor_height_chars * 8;
+  actor_width   = rrb_width_chars  * 8;
+  actor_height  = rrb_height_chars * 8;
   actor_palette = palette << 4;
 
-  uint16_t num_bytes = check_next_char_data_wrap_around(actor_width, actor_height);
-  actor_char_data  = (uint32_t)next_char_data;
-  next_char_data  += num_bytes;
+  uint16_t num_chars = hw_mul16(rrb_width_chars, rrb_height_chars);
 
-  dmalist_clear_actor_chars.count    = num_bytes;
+  uint16_t char_num = fwd_gfxmem_alloc(num_chars);
+  if (!char_num) {
+    fatal_error(ERR_GFXMEM_ALLOC_FAILED);
+  }
+  rrb_objs.char_num[rrb_idx] = char_num;
+  actor_char_data = hw_32mul16(char_num, 64);
+
+  dmalist_clear_actor_chars.count    = num_chars * 64;
   dmalist_clear_actor_chars.dst_addr = LSB16(actor_char_data);
   dmalist_clear_actor_chars.dst_bank = BANK(actor_char_data);
   dma_trigger(&dmalist_clear_actor_chars);
 
-  place_rrb_object(actor_char_data / 64, screen_pos_x, pos_y, actor_width_chars, actor_height_chars);
+  place_rrb_object(char_num, screen_pos_x, pos_y, rrb_width_chars, rrb_height_chars);
   
   return 1;
 }
@@ -1463,8 +1527,8 @@ void gfx_finalize_actor_drawing(void)
   UNMAP_DS
   //static uint8_t max_end_of_row = 0;
 
-  __auto_type screen_start_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN) + CHRCOUNT * 2;
-  __auto_type colram_start_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM) + CHRCOUNT * 2;
+  __auto_type screen_start_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
+  __auto_type colram_start_ptr = NEAR_U16_PTR(BACKBUFFER_COLRAM);
   for (uint8_t y = 0; y < 16; ++y) {
     uint8_t end_of_row = num_chars_at_row[y];
     //max_end_of_row = max(max_end_of_row, end_of_row);
@@ -1508,7 +1572,7 @@ void gfx_reset_actor_drawing(void)
 
   // start at the end of the first row of the background image
   uint8_t num_bg_bytes = bg_chars_per_row * 2;
-  uint16_t colram_addr = BACKBUFFER_COLRAM + CHRCOUNT * 4 + num_bg_bytes;
+  uint16_t colram_addr = BACKBUFFER_COLRAM + num_bg_bytes;
   dmalist_reset_rrb.count = (CHRCOUNT * 2) - num_bg_bytes;
   for (uint8_t y = 0; y < 16; ++y) {
     dmalist_reset_rrb.dst_addr = colram_addr;
@@ -1529,10 +1593,18 @@ void gfx_reset_actor_drawing(void)
 void gfx_update_main_screen(void)
 {
   dma_trigger(&dmalist_copy_gfx);
+  // Screen is now referencing all gfx drawn with new chars. We can now safely delete all
+  // gfx memory of objects that are no longer needed.
+  gfx_free_unused_objects();
 }
 
 void gfx_print_interface_text(uint8_t x, uint8_t y, const char *name, uint8_t color)
 {
+  if (y >= 25) {
+    // Don't draw outside of screen
+    return;
+  }
+
   uint16_t __far *screen_ptr = FAR_U16_PTR(SCREEN_RAM) + (times_chrcount[y] + x);
   uint8_t __far *colram_ptr = FAR_U8_PTR(COLRAM) + 2 * (times_chrcount[y] + x);
   while (*name) {
@@ -1571,114 +1643,6 @@ void gfx_clear_inventory(void)
   dma_trigger(&dmalist_clear_inventory);
 }
 
-#pragma clang section text="code_gfx_helpscreen" rodata="cdata_gfx_helpscreen" data="data_gfx_helpscreen" bss="bss_gfx_helpscreen"
-void gfx_helpscreen(void)
-{
-  memset32(FAR_U16_PTR(SCREEN_RAM), 0x00, 6000);
-  memset32(FAR_U16_PTR(COLRAM),     0x00, 6000);
-  VICIV.spr_ena  = 0; // disable sprites
-  VICIV.ctrlb   |= VIC3_H640_MASK;
-  DMA.aud_ctrl  &= 0x7f;
-
-  draw_helpscreen_border();
-
-  switch (lang) {
-    case LANG_DE:
-      print_helpscreen_de();
-      break;
-    case LANG_ES:
-      print_helpscreen_es();
-      break;
-    default:
-      print_helpscreen_en();
-      break;
-  }
-  print_helpscreen_text(72,  23, "1.3-MM", 0x0d);
-
-
-  ASCIIKEY = 0; // ack any keypress still pending
-  for (;!ASCIIKEY;); // wait for new keypress
-  ASCIIKEY = 0; // ack keypress
-
-  memset32(FAR_U16_PTR(SCREEN_RAM), 0x00, 6000);
-  memset32(FAR_U16_PTR(COLRAM), 0x00, 6000);
-  VICIV.ctrlb &= ~VIC3_H640_MASK;
-  DMA.aud_ctrl |= 0x80;
-}
-
-/** @} */ // gfx_public
-
-//-----------------------------------------------------------------------------------------------
-
-/**
-  * @defgroup gfx_private GFX Private Functions
-  * @{
-  */
-
-#pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
-static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint16_t width, uint8_t height)
-{
-  uint8_t rle_counter = 1;
-  uint8_t keep_color = 0;
-  uint8_t col_byte;
-  uint8_t y = 0;
-  uint16_t x = 0;
-  uint16_t col_addr_inc = (height - 1) * 8;
-
-  dmalist_rle_strip_copy.count = height;
-  dmalist_rle_strip_copy.opt_token3 = 0x06; // disable transparent color handling
-
-  uint8_t *data = map_ds_ptr(src);
-
-  do {
-    --rle_counter;
-    if (rle_counter == 0) {
-      col_byte = *src++;
-      keep_color = col_byte & 0x80;
-      if (keep_color) {
-        rle_counter = col_byte & 0x7f;
-      }
-      else {
-        rle_counter = col_byte >> 4;
-        col_byte &= 0x0f;
-      }
-      if (rle_counter == 0) {
-        rle_counter = *src++;
-      }
-    }
-    if (!keep_color) {
-      color_strip[y] = col_byte;
-    }
-
-    ++y;
-    if (y == height) {
-      dmalist_rle_strip_copy.dst_addr = LSB16(next_char_data);
-      dmalist_rle_strip_copy.dst_bank = BANK(next_char_data);
-      dma_trigger(&dmalist_rle_strip_copy);
-      y = 0;
-      ++x;
-      ++next_char_data;
-      if (!(LSB(x) & 0x07)) {
-        next_char_data += col_addr_inc;
-      }
-
-      if (data >= (uint8_t *)0x9e00) {
-        uint16_t data_offset = (uint16_t)data - RES_MAPPED;
-        data = map_ds_ptr(src + data_offset);
-      }
-    }
-  } 
-  while (x != width);
-
-  return src;
-}
-
-void reset_objects(void)
-{
-  next_obj_slot = 0;
-  num_objects_drawn = 0;
-}
-
 /**
   * @brief Updates the cursor.
   *
@@ -1687,7 +1651,7 @@ void reset_objects(void)
   *
   * Code section: code_gfx
   */
-void update_cursor(uint8_t snail_override)
+void gfx_update_cursor(uint8_t snail_override)
 {
   if (!(ui_state & UI_FLAGS_ENABLE_CURSOR)) {
     VICII.spr_ena = 0xf0;
@@ -1726,6 +1690,127 @@ void update_cursor(uint8_t snail_override)
   }
 }
 
+#pragma clang section text="code_gfx_helpscreen" rodata="cdata_gfx_helpscreen" data="data_gfx_helpscreen" bss="bss_gfx_helpscreen"
+
+void gfx_helpscreen(void)
+{
+  memset32(FAR_U16_PTR(SCREEN_RAM), 0x00, 6000);
+  memset32(FAR_U16_PTR(COLRAM),     0x00, 6000);
+  VICIV.spr_ena  = 0; // disable sprites
+  VICIV.ctrlb   |= VIC3_H640_MASK;
+  DMA.aud_ctrl  &= 0x7f;
+
+  draw_helpscreen_border();
+
+  switch (lang) {
+    case LANG_DE:
+      print_helpscreen_de();
+      break;
+    case LANG_ES:
+      print_helpscreen_es();
+      break;
+    default:
+      print_helpscreen_en();
+      break;
+  }
+  print_helpscreen_text(71,  23, "2.0-ZAK", 0x0d);
+
+
+  ASCIIKEY = 0; // ack any keypress still pending
+  for (;!ASCIIKEY;); // wait for new keypress
+  ASCIIKEY = 0; // ack keypress
+
+  memset32(FAR_U16_PTR(SCREEN_RAM), 0x00, 6000);
+  memset32(FAR_U16_PTR(COLRAM), 0x00, 6000);
+  VICIV.ctrlb &= ~VIC3_H640_MASK;
+  DMA.aud_ctrl |= 0x80;
+}
+
+/** @} */ // gfx_public
+
+//-----------------------------------------------------------------------------------------------
+
+/**
+  * @defgroup gfx_private GFX Private Functions
+  * @{
+  */
+
+#pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
+
+static uint8_t __huge *decode_rle_bitmap(uint8_t __huge *src, uint8_t __huge *dst, uint16_t width, uint8_t height)
+{
+  uint8_t rle_counter = 1;
+  uint8_t keep_color = 0;
+  uint8_t col_byte;
+  uint8_t y = 0;
+  uint16_t x = 0;
+  uint16_t col_addr_inc = (height - 1) * 8;
+
+  if (height > 128) {
+    fatal_error(ERR_OBJECT_TOO_LARGE);
+  }
+
+  dmalist_rle_strip_copy.count = height;
+  dmalist_rle_strip_copy.opt_token3 = 0x06; // disable transparent color handling
+
+  do {
+    --rle_counter;
+    if (rle_counter == 0) {
+      col_byte = *src++;
+      keep_color = col_byte & 0x80;
+      if (keep_color) {
+        rle_counter = col_byte & 0x7f;
+      }
+      else {
+        rle_counter = col_byte >> 4;
+        col_byte &= 0x0f;
+      }
+      if (rle_counter == 0) {
+        rle_counter = *src++;
+      }
+    }
+    if (!keep_color) {
+      color_strip[y] = col_byte | (14 << 4);
+    }
+
+    ++y;
+    if (y == height) {
+      dmalist_rle_strip_copy.dst_addr = LSB16(dst);
+      dmalist_rle_strip_copy.dst_bank = BANK(dst);
+      dma_trigger(&dmalist_rle_strip_copy);
+      y = 0;
+      ++x;
+      ++dst;
+      if (!(LSB(x) & 0x07)) {
+        dst += col_addr_inc;
+      }
+    }
+  }
+  while (x != width);
+
+  return src;
+}
+
+void reset_objects(void)
+{
+  next_obj_slot = 0;
+  num_objects_drawn = 0;
+  obj_draw_list_first = -1;
+  memset(obj_draw_refcount, 0, sizeof(obj_draw_refcount));
+}
+
+static void reset_gfxmem(uint16_t char_start)
+{
+  fwd_gfxmem_reset(char_start, MUSIC_DATA / 64);
+
+  for (uint8_t i = 0; i < NUM_RRB_OBJS; ++i) {
+    rrb_objs.prev_char_num[i] = 0;
+    rrb_objs.char_num[i] = 0;
+  }
+
+  memset(obj_first_char, 0, sizeof(obj_first_char));
+}
+
 /**
   * @brief Sets the color of the dialog text.
   * 
@@ -1741,17 +1826,6 @@ void set_dialog_color(uint8_t color)
   *ptr = 0;
   *(ptr+1) = color;
   dma_trigger(&dmalist_clear_dialog_colram);
-}
-
-static uint16_t check_next_char_data_wrap_around(uint8_t width, uint8_t height)
-{
-  uint16_t num_bytes          = width * height;
-  uint32_t next_char_data_end = num_bytes + (uint32_t)next_char_data;
-
-  if (next_char_data_end > MUSIC_DATA) { // end of gfx memory is where music data starts
-    next_char_data = char_data_start_actors;
-  }
-  return num_bytes;
 }
 
 static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width_chars, uint8_t height_chars)
@@ -1794,8 +1868,8 @@ static void place_rrb_object(uint16_t char_num, int16_t screen_pos_x, int8_t scr
   
   __auto_type screen_start_ptr = NEAR_U16_PTR(BACKBUFFER_SCREEN);
   
-  uint8_t  start_row = max(char_row, 0);
-  uint16_t offset    = times_chrcount[start_row + 2];
+  uint8_t  start_row = char_row >= 0 ? U8(char_row) : 0;
+  uint16_t offset    = times_chrcount[start_row];
   screen_start_ptr += offset;
 
   __auto_type colram_start_ptr = screen_start_ptr + (BACKBUFFER_COLRAM - BACKBUFFER_SCREEN) / 2;
@@ -1901,21 +1975,25 @@ static void decode_single_mask_column(int16_t col, int8_t y_start, uint8_t num_l
     }
   }
 
-  for (uint8_t local_obj_id = 0; local_obj_id < num_objects_drawn; ++local_obj_id) {
-    decode_object_mask_column(obj_draw_list[local_obj_id], col, y_start_save, num_lines, idx_dst_start);
+  for (int8_t id = obj_draw_list_first; id >= 0; id = obj_draw_list_next[id]) {
+    decode_object_mask_column(id, col, y_start_save, num_lines, idx_dst_start);
   }
 }
 
-static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_start, uint8_t num_lines, uint8_t idx_dst)
+static void decode_object_mask_column(uint8_t draw_list_id, int16_t col, int8_t y_start, uint8_t num_lines, uint8_t idx_dst)
 {
-  uint16_t obj_x1 = obj_x[local_id];
-  uint8_t  obj_x2 = obj_x1 + obj_width[local_id];
+  uint8_t local_id = obj_draw_list[draw_list_id];
+  if (!obj_width[local_id] || !obj_height[local_id]) {
+    fatal_error(ERR_NO_OBJECT_MASK)
+  }
+  uint8_t obj_x1 = obj_x[draw_list_id];
+  uint8_t obj_x2 = obj_x1 + obj_width[local_id];
 
   if (obj_x1 > col || obj_x2 <= col) {
     return;
   }
 
-  uint8_t obj_y1     = obj_y[local_id] * 8;
+  uint8_t obj_y1     = obj_y[draw_list_id] * 8;
   uint8_t obj_y2     = obj_y1 + obj_height[local_id] * 8;
   uint8_t iterations = 1;
   uint8_t cur_mask;
@@ -1923,6 +2001,10 @@ static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_s
 
   if (obj_y1 > y_start) {
     uint8_t diff = obj_y1 - y_start;
+    if (y_start < 0) {
+      diff += y_start;
+    }
+
     if (diff >= num_lines) {
       return;
     }
@@ -1932,6 +2014,7 @@ static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_s
   }
   
   __auto_type src = map_ds_ptr(obj_mask_data[local_id]);
+  //debug_out("obj mask %u at %lX (%X)", local_id, (uint32_t)obj_mask_data[local_id], (uint16_t)src);
 
   while (obj_x1 <= col) {
     for (uint8_t y = obj_y1; y < obj_y2; ++y) {
@@ -1957,7 +2040,203 @@ static void decode_object_mask_column(uint8_t local_id, int16_t col, uint8_t y_s
   }
 }
 
+#pragma clang section text="code_gfx2" rodata="cdata_gfx2" data="data_gfx2" bss="zdata"
+
+static void draw_fade_line(uint8_t copy, uint8_t count)
+{
+  __asm volatile (
+        "  ldx #0    \n" 
+        "`loop`:    \n"
+        "  phx       \n"
+        "  lda %0    \n"
+        "  beq `clear` \n"
+        "  ldz #0    \n"
+        "  ldy #0    \n"
+        "  lda (bufferptr1), y \n"
+        "  sta [screenptr1], z \n"
+        "  inz       \n"
+        "  iny       \n"
+        "  lda (bufferptr1), y \n"
+        "  bra `finish` \n"
+        "`clear`: \n"
+        "  ldz #0    \n"
+        "  lda #0x20 \n"
+        "  sta [screenptr1], z \n"
+        "  inz       \n"
+        "  lda #0x00 \n"
+        "`finish`: \n"
+        "  sta [screenptr1], z \n"
+        "`skip`: \n"
+        "  clc \n"
+        "  ldq screenptr1 \n"
+        "  adcq singularity \n"
+        "  stq screenptr1 \n"
+        "  clc \n"
+        "  lda bufferptr1 \n"
+        "  adc singularity \n"
+        "  sta bufferptr1 \n"
+        "  lda bufferptr1 + 1 \n"
+        "  adc singularity + 1 \n"
+        "  sta bufferptr1 + 1 \n"
+        "  plx \n"
+        "  inx \n"
+        "  cpx %1 \n"
+        "  bne `loop`"
+        : 
+        : "Kzp8" (copy), "Kzp8" (count)
+        : "a", "x", "y", "z");
+}
+
+static uint32_t fade_get_screen(uint8_t line) 
+{
+  uint32_t screenoffs = SCREEN_RAM + times_chrcount[2 + line] * 2;
+  return screenoffs;
+} 
+
+static uint16_t fade_get_backbuf(uint8_t line) 
+{
+  uint32_t bufferoffs = BACKBUFFER_SCREEN + times_chrcount[line] * 2;
+  return bufferoffs;
+} 
+
+static void draw_fade_box(uint8_t top, uint8_t left, uint8_t bottom, uint8_t right, uint8_t copy)
+{
+  //debug_out("fb %d, %d %d %d %d", copy, top, left, bottom, right);
+
+  uint8_t left2 = (left + 1) * 2;
+  uint8_t right2 = (right + 1) * 2;
+
+  singularity = CHRCOUNT * 2;
+
+  __auto_type screenoffs = fade_get_screen(top);
+  __auto_type bufferoffs = fade_get_backbuf(top);
+
+  screenptr1 = FAR_U8_PTR(screenoffs + left2);
+  bufferptr1 = NEAR_U8_PTR(bufferoffs + left2);
+  screenptr2 = screenptr1;
+  bufferptr2 = bufferptr1;
+  draw_fade_line(copy, bottom - top + 1);
+
+  screenptr1 = FAR_U8_PTR(screenoffs + right2);
+  bufferptr1 = NEAR_U8_PTR(bufferoffs + right2);
+  draw_fade_line(copy, bottom - top + 1);
+
+  singularity = 2;
+  screenptr1 = screenptr2;
+  bufferptr1 = bufferptr2;
+  draw_fade_line(copy, right - left + 1);
+
+  screenptr1 = FAR_U8_PTR(fade_get_screen(bottom) + left2);
+  bufferptr1 = NEAR_U8_PTR(fade_get_backbuf(bottom) + left2);
+  draw_fade_line(copy, right - left + 1);
+} 
+
+static void prepare_fade(void)
+{
+  uint16_t bgoffs = CHRCOUNT * 2 * 2;
+  uint16_t lineoffs = 40 * 2;
+
+  screenptr1 = FAR_U8_PTR(SCREEN_RAM + bgoffs);
+  screenptr2 = FAR_U8_PTR(COLRAM + bgoffs);
+  singularity = 2;
+  uint8_t colram_val = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 11 ? 0x10 : 0x50;
+
+  for (uint8_t j = 0; j < 16; ++j) {
+    // *(screenptr1++) = 0x00;
+    // *(screenptr1++) = 0x00;
+    // *(screenptr2++) = 0x10;
+    // *(screenptr2++) = 0x00;
+    __asm(
+        " ldz #0 \n"
+        " lda #0 \n"
+        " sta [screenptr1], z \n"
+        " lda %0 \n"
+        " sta [screenptr2], z \n"
+        " inz \n"
+        " lda #0 \n"
+        " sta [screenptr1], z \n"
+        " sta [screenptr2], z \n"
+        " clc \n"
+        " ldq screenptr1 \n"
+        " adcq singularity \n"
+        " stq screenptr1 \n"
+        " clc \n"
+        " ldq screenptr2 \n"
+        " adcq singularity \n"
+        " stq screenptr2 \n"
+        :
+        : "Kzp8" (colram_val)
+        : "a", "x", "y", "z");
+
+    // screenptr1 += lineoffs;
+    // screenptr2 += lineoffs;
+
+    singularity = lineoffs;
+    __asm(
+        " clc \n"
+        " ldq screenptr1 \n"
+        " adcq singularity \n"
+        " stq screenptr1 \n"
+        " clc \n"
+        " ldq screenptr2 \n"
+        " adcq singularity \n"
+        " stq screenptr2 \n"
+        :
+        :
+        : "a", "x", "y", "z"
+      );
+
+
+    // for (uint8_t i = 0; i < 40; i++) {
+    //   *(screenptr1++) = 0x2e;
+    //   *(screenptr1++) = 0x00;
+    //   *(screenptr2++) = 0x00;
+    //   *(screenptr2++) = 0xff;
+    // }
+
+    // bufferptr1 += times_chrcount[2];
+
+    // *(screenptr1++) = 0x40;
+    // *(screenptr1++) = 0x01;
+    // *(screenptr2++) = 0x10;
+    // *(screenptr2++) = 0x00;
+
+    singularity = 2;
+
+    for (uint16_t x = 0; x < CHRCOUNT - 41; x++) {
+      // *(screenptr1++) = 0x00;
+      // *(screenptr1++) = 0x00;
+      // *(screenptr2++) = 0x00;
+      // *(screenptr2++) = 0xff;
+
+    __asm(
+        " ldz #0 \n"
+        " lda #0 \n"
+        " sta [screenptr1], z \n"
+        " sta [screenptr2], z \n"
+        " inz \n"
+        " sta [screenptr1], z \n"
+        " sta [screenptr2], z \n"
+        " clc \n"
+        " ldq screenptr1 \n"
+        " adcq singularity \n"
+        " stq screenptr1 \n"
+        " clc \n"
+        " ldq screenptr2 \n"
+        " adcq singularity \n"
+        " stq screenptr2 \n"
+        :
+        :
+        : "a", "x", "y", "z");
+    }
+
+    // screenptr1 += (CHRCOUNT - 42) * 2;
+    // screenptr2 += (CHRCOUNT - 42) * 2;
+  } 
+}
+
 #pragma clang section text="code_gfx_helpscreen" rodata="cdata_gfx_helpscreen" data="data_gfx_helpscreen" bss="bss_gfx_helpscreen"
+
 static void draw_helpscreen_border(void)
 {
   uint16_t color = 0x0e00;
@@ -2035,8 +2314,8 @@ static void print_helpscreen_en(void)
   print_helpscreen_text(40, y++, "K,L         Lower left/right inventory", color1);
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Mouse     Port 2 - Joystick", color1);
-  print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm", color2);
-  print_helpscreen_text(64,  23, "Version", color2);
+  print_helpscreen_text( 2,  23, "codeberg.org/kibo/megasputm", color2);
+  print_helpscreen_text(63,  23, "Version", color2);
 }
 
 static void print_helpscreen_de(void)
@@ -2076,8 +2355,8 @@ static void print_helpscreen_de(void)
   print_helpscreen_text(40, y++, "K,L        Inventar unten links/rechts", color1);
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Maus     Port 2 - Joystick", color1);
-  print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm", color2);
-  print_helpscreen_text(64,  23, "Version", color2);
+  print_helpscreen_text( 2,  23, "codeberg.org/kibo/megasputm", color2);
+  print_helpscreen_text(63,  23, "Version", color2);
 }
 
 static void print_helpscreen_es(void)
@@ -2117,7 +2396,7 @@ static void print_helpscreen_es(void)
   print_helpscreen_text(40, y++, "K,L         Ir Abajo IZQ/DER del inv", color1);
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Rat\xfbn     Port 2 - Joystick", color1);
-  print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm", color2);
+  print_helpscreen_text( 2,  23, "codeberg.org/kibo/megasputm", color2);
   print_helpscreen_text(64,  23, "Version", color2);
 }
 

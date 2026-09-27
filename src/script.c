@@ -46,13 +46,11 @@
 #endif
 
 // private functions
-static uint8_t run_active_slot(void);
+static uint8_t run_active_slot();
 static uint8_t run_slot_stacked(uint8_t slot);
 static void run_script_first_time(uint8_t slot);
 static uint8_t find_free_script_slot(void);
-static void reset_script_slot(uint8_t slot, uint8_t type, uint16_t script_or_object_id, uint8_t parent, uint8_t res_slot, uint16_t offset);
-static void stop_script_from_table(uint8_t table_idx);
-static void proc_slot_table_insert(uint8_t slot);
+static void reset_script_slot(uint8_t slot, uint8_t type, uint16_t script_or_object_id, uint8_t res_slot, uint16_t offset);
 static uint8_t find_matching_running_script(uint8_t type_mask, uint8_t type_match, uint16_t script_or_object_id);
 static void debug_header();
 static void exec_opcode(uint8_t opcode);
@@ -62,6 +60,8 @@ static uint32_t read_24bits(void);
 static uint8_t resolve_next_param8(void);
 static uint16_t resolve_next_param16(void);
 static void read_null_terminated_string(char *dest);
+static char read_encoded_string_null_terminated(char *dest);
+static void jump_if_or_if_not_class_set(uint8_t class);
 
 static void stop_or_break(void);
 static void put_actor(void);
@@ -73,6 +73,7 @@ static void assign_array(void);
 static void jump_if_equal(void);
 static void face_towards(void);
 static void assign_variable_indirect(void);
+static void set_preposition(void);
 static void state_of(void);
 static void resource_cmd(void);
 static void walk_to_actor(void);
@@ -90,6 +91,7 @@ static void do_sentence(void);
 static void assign_variable(void);
 static void assign_bit_variable(void);
 static void start_sound(void);
+static void jump_if_not_class_of(void);
 static void walk_to(void);
 static void savegame_operation(void);
 static void actor_y(void);
@@ -97,11 +99,13 @@ static void come_out_door(void);
 static void jump_if_or_if_not_equal_zero(void);
 static void set_owner_of(void);
 static void sleep_for_variable(void);
+static void blank_else_draw_sentence(void);
 static void put_actor_in_room(void);
 static void subtract(void);
 static void wait_for_actor(void);
 static void stop_sound(void);
 static void actor_elevation(void);
+static void jump_if_or_if_not_untouchable(void);
 static void jump_if_or_if_not_pickupable(void);
 static void add(void);
 static void sleep_for_or_wait_for_message(void);
@@ -109,6 +113,7 @@ static void jump_if_or_if_not_locked(void);
 static void set_box(void);
 static void assign_from_bit_variable(void);
 static void camera_at(void);
+static void update_room(void);
 static void proximity(void);
 static void get_object_at_position(void);
 static void walk_to_object(void);
@@ -121,6 +126,7 @@ static void jump_if_smaller_or_equal(void);
 static void increment_or_decrement(void);
 static void jump_if_not_equal(void);
 static void chain_script(void);
+static void wait_for_sentence_else_psuedo_room(void);
 static void jump_if_object_active_or_not_active(void);
 static void pick_up_object(void);
 static void camera_follows_actor(void);
@@ -136,11 +142,14 @@ static void script_running(void);
 static void preposition(void);
 static void no_operation(void);
 static void lights(void);
+static void actor_costume(void);
 static void current_room(void);
 static void jump_if_greater_or_equal(void);
 static void verb(void);
+static void actor_box(void);
 static void sound_running(void);
 static void say_line_selected_actor(void);
+static void add_or_sub_var_indirect(void);
 static void unimplemented_opcode(void);
 
 //----------------------------------------------------------------------
@@ -180,13 +189,16 @@ static uint8_t backup_break_script;
 /**
   * @brief Initializes the script module.
   * 
-  * Initializes the opcode jump table with the corespinding function
+  * Initializes the opcode jump table with the corresponding function
   * pointers for each opcode.
   *
   * Code section: code_init
   */
 void script_init(void)
 {
+  // script module lives in bank0 at CS window, make it visible by unmapping CS
+  UNMAP_CS
+
   for (uint8_t i = 0; i < 128; i++) {
     opcode_jump_table[i] = &unimplemented_opcode;
   }
@@ -201,6 +213,7 @@ void script_init(void)
   opcode_jump_table[0x08] = &jump_if_equal;
   opcode_jump_table[0x09] = &face_towards;
   opcode_jump_table[0x0a] = &assign_variable_indirect;
+  opcode_jump_table[0x0b] = &set_preposition;
   opcode_jump_table[0x0c] = &resource_cmd;
   opcode_jump_table[0x0d] = &walk_to_actor;
   opcode_jump_table[0x0e] = &put_actor_at_object;
@@ -218,7 +231,9 @@ void script_init(void)
   opcode_jump_table[0x1a] = &assign_variable;
   opcode_jump_table[0x1b] = &assign_bit_variable;
   opcode_jump_table[0x1c] = &start_sound;
+  opcode_jump_table[0x1d] = &jump_if_not_class_of;
   opcode_jump_table[0x1e] = &walk_to;
+  opcode_jump_table[0x1f] = &jump_if_or_if_not_untouchable;
   opcode_jump_table[0x20] = &stop_or_break;
   opcode_jump_table[0x21] = &put_actor;
   opcode_jump_table[0x22] = &savegame_operation;
@@ -229,14 +244,16 @@ void script_init(void)
   opcode_jump_table[0x27] = &lock_or_unlock;
   opcode_jump_table[0x28] = &jump_if_or_if_not_equal_zero;
   opcode_jump_table[0x29] = &set_owner_of;
+  opcode_jump_table[0x2a] = &add_or_sub_var_indirect;
   opcode_jump_table[0x2b] = &sleep_for_variable;
+  opcode_jump_table[0x2c] = &blank_else_draw_sentence;
   opcode_jump_table[0x2d] = &put_actor_in_room;
   opcode_jump_table[0x2e] = &sleep_for_or_wait_for_message;
   opcode_jump_table[0x2f] = &jump_if_or_if_not_locked;
   opcode_jump_table[0x30] = &set_box;
   opcode_jump_table[0x31] = &assign_from_bit_variable;
   opcode_jump_table[0x32] = &camera_at;
-  opcode_jump_table[0x3e] = &walk_to;
+  opcode_jump_table[0x33] = &update_room;
   opcode_jump_table[0x34] = &proximity;
   opcode_jump_table[0x35] = &get_object_at_position;
   opcode_jump_table[0x36] = &walk_to_object;
@@ -247,6 +264,7 @@ void script_init(void)
   opcode_jump_table[0x3b] = &wait_for_actor;
   opcode_jump_table[0x3c] = &stop_sound;
   opcode_jump_table[0x3d] = &actor_elevation;
+  opcode_jump_table[0x3e] = &walk_to;
   opcode_jump_table[0x3f] = &jump_if_or_if_not_pickupable;
   opcode_jump_table[0x40] = &cut_scene;
   opcode_jump_table[0x41] = &put_actor;
@@ -259,6 +277,8 @@ void script_init(void)
   opcode_jump_table[0x48] = &jump_if_not_equal;
   opcode_jump_table[0x49] = &face_towards;
   opcode_jump_table[0x4a] = &chain_script;
+  opcode_jump_table[0x4b] = &set_preposition;
+  opcode_jump_table[0x4c] = &wait_for_sentence_else_psuedo_room;
   opcode_jump_table[0x4d] = &walk_to_actor;
   opcode_jump_table[0x4e] = &put_actor_at_object;
   opcode_jump_table[0x4f] = &jump_if_object_active_or_not_active;
@@ -274,7 +294,9 @@ void script_init(void)
   opcode_jump_table[0x59] = &do_sentence;
   opcode_jump_table[0x5a] = &add;
   opcode_jump_table[0x5b] = &assign_bit_variable;
+  opcode_jump_table[0x5d] = &jump_if_not_class_of;
   opcode_jump_table[0x5e] = &walk_to;
+  opcode_jump_table[0x5f] = &jump_if_or_if_not_untouchable;
   opcode_jump_table[0x60] = &cursor;
   opcode_jump_table[0x61] = &put_actor;
   opcode_jump_table[0x62] = &stop_script;
@@ -284,12 +306,15 @@ void script_init(void)
   opcode_jump_table[0x67] = &lock_or_unlock;
   opcode_jump_table[0x68] = &script_running;
   opcode_jump_table[0x69] = &set_owner_of;
+  opcode_jump_table[0x6a] = &add_or_sub_var_indirect;
   opcode_jump_table[0x6c] = &preposition;
   opcode_jump_table[0x6d] = &put_actor_in_room;
   opcode_jump_table[0x6e] = &no_operation;
   opcode_jump_table[0x6f] = &jump_if_or_if_not_locked;
   opcode_jump_table[0x70] = &lights;
+  opcode_jump_table[0x71] = &actor_costume;
   opcode_jump_table[0x72] = &current_room;
+  opcode_jump_table[0x73] = &update_room;
   opcode_jump_table[0x74] = &proximity;
   opcode_jump_table[0x75] = &get_object_at_position;
   opcode_jump_table[0x76] = &walk_to_object;
@@ -297,8 +322,9 @@ void script_init(void)
   opcode_jump_table[0x78] = &jump_if_greater_or_equal;
   opcode_jump_table[0x79] = &do_sentence;
   opcode_jump_table[0x7a] = &verb;
+  opcode_jump_table[0x7b] = &actor_box;
   opcode_jump_table[0x7c] = &sound_running;
-  opcode_jump_table[0x3d] = &actor_elevation;
+  opcode_jump_table[0x7d] = &actor_elevation;
   opcode_jump_table[0x7e] = &walk_to;
   opcode_jump_table[0x7f] = &jump_if_or_if_not_pickupable;
 }
@@ -318,9 +344,7 @@ void script_schedule_init_script(void)
   uint8_t script_id = 1;
   uint8_t script1_page = res_provide(RES_TYPE_SCRIPT, script_id, 0);
   res_activate_slot(script1_page);
-  reset_script_slot(0, PROC_TYPE_GLOBAL, script_id, 0xff, script1_page, 4 /* skipping script header directly to first opcode*/);
-  vm_state.proc_slot_table[0] = 0;
-  vm_state.num_active_proc_slots = 1;
+  reset_script_slot(0, PROC_TYPE_GLOBAL, script_id, script1_page, 4 /* skipping script header directly to first opcode*/);
 }
 
 uint8_t script_execute_slot(uint8_t slot)
@@ -340,9 +364,6 @@ uint8_t script_execute_slot(uint8_t slot)
     // need to stack the current script state
     //debug_out("  executing child script slot %d", slot);
     result = run_slot_stacked(active_script_slot);
-  }
-  if (result != PROC_STATE_FREE && vm_state.proc_parent[slot] != 0xff) {
-    vm_state.proc_parent[slot] = 0xff;
   }
 
   active_script_slot = save_active_script_slot;
@@ -385,10 +406,8 @@ uint8_t script_start(uint8_t script_id)
   res_activate_slot(new_page);
   proc_res_slot[slot] = new_page;
 
-  uint8_t parent = script_is_room_object_script(active_script_slot) ? 0xff : active_script_slot;
-
   // init script slot
-  reset_script_slot(slot, PROC_TYPE_GLOBAL, script_id, parent, new_page, 4 /* skipping script header directly to first opcode*/);
+  reset_script_slot(slot, PROC_TYPE_GLOBAL, script_id, new_page, 4 /* skipping script header directly to first opcode*/);
 
   //debug_out("Starting global script %d in slot %d", script_id, slot);
 
@@ -411,7 +430,7 @@ void script_execute_room_script(uint16_t room_script_offset)
 
   uint8_t script_slot = find_free_script_slot();
 
-  reset_script_slot(script_slot, 0 /*type*/, 0xffff /*script_id*/, 0xff /*parent*/, res_slot, offset);
+  reset_script_slot(script_slot, 0 /*type*/, 0xffff /*script_id*/, res_slot, offset);
   run_script_first_time(script_slot);
 }
 
@@ -464,16 +483,18 @@ void script_execute_object_script(uint8_t verb, uint16_t global_object_id, uint8
   script_slot = find_matching_running_script(mask, match, global_object_id);
   if (script_slot != 0xff) {
     if (script_slot == active_script_slot) {
-      debug_out("Current script tried to execute object script %d again, ignoring", global_object_id);
+      //debug_out("Current script tried to execute object script %d again, ignoring", global_object_id);
       return;
     }
-    debug_out("stopping script slot %d for object %d verb %d", script_slot, global_object_id, verb);
+    //debug_out("stopping script slot %d for object %d verb %d", script_slot, global_object_id, verb);
     script_stop_slot(script_slot);
   }
-  script_slot = find_free_script_slot();
+  else {
+    script_slot = find_free_script_slot();
+  }
 
   //debug_out("start object script %d verb %d type %d in slot %d", global_object_id, verb, type, script_slot);
-  reset_script_slot(script_slot, type, global_object_id, 0xff /*parent*/, res_slot, script_offset);
+  reset_script_slot(script_slot, type, global_object_id, res_slot, script_offset);
 
   run_script_first_time(script_slot);
 }
@@ -491,41 +512,20 @@ void script_execute_object_script(uint8_t verb, uint16_t global_object_id, uint8
 void script_stop_slot(uint8_t slot)
 {
   vm_state.proc_state[slot] = PROC_STATE_FREE;
-
+  
   if (!script_is_room_object_script(slot)) {
-    //debug_out("Script %d ended slot %d", vm_state.proc_script_or_object_id[slot], slot);
+    //debug_out("Script %d stopped slot %d", vm_state.proc_script_or_object_id[slot], slot);
     res_deactivate_slot(proc_res_slot[slot]);
-
-    for (uint8_t table_idx = 1; table_idx < vm_state.num_active_proc_slots; ++table_idx)
-    {
-      // stop children of us
-      uint8_t child_slot = vm_state.proc_slot_table[table_idx];
-      if (child_slot != 0xff && vm_state.proc_parent[child_slot] == slot) {
-        stop_script_from_table(table_idx);
-      }
-    }
-
   }
   else {
-    //debug_out("Object script %d ended slot %d", 
-    //           make16(vm_state.proc_script_or_object_id[slot]), vm_state.proc_object_id_msb[slot]), 
-    //           slot);
+    //debug_out("Object script %d stopped slot %d", 
+              // make16(vm_state.proc_script_or_object_id[slot], vm_state.proc_object_id_msb[slot]), 
+              // slot);
   }
 
-  // Mark all stopped scripts as 0xff in slot table
-  for (uint8_t table_idx = 0; table_idx < vm_state.num_active_proc_slots; ++table_idx)
-  {
-    uint8_t tmp_slot = vm_state.proc_slot_table[table_idx];
-    if (tmp_slot != 0xff && vm_state.proc_state[tmp_slot] == PROC_STATE_FREE) {
-      vm_state.proc_slot_table[table_idx] = 0xff;
-    }
-  }
-
-  // Will remove all 0xff entries from the table after all scripts have been processed
-  // in the current cycle
-  proc_table_cleanup_needed = 1;
-
-  //script_print_slot_table();
+#ifdef DEBUG_SCRIPTS
+    vm_print_slots();
+#endif
 }
 
 void script_stop(uint8_t script_id)
@@ -539,10 +539,8 @@ void script_stop(uint8_t script_id)
   }
 
   // check all scripts in slot table
-  for (uint8_t table_idx = 0; table_idx < vm_state.num_active_proc_slots; ++table_idx)
-  {
-    uint8_t slot = vm_state.proc_slot_table[table_idx];
-    if (slot != 0xff &&
+  for (uint8_t slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot) {
+    if (vm_state.proc_state[slot] != PROC_STATE_FREE &&
         vm_state.proc_type[slot] == PROC_TYPE_GLOBAL &&
         vm_state.proc_script_or_object_id[slot] == script_id)
     {
@@ -550,40 +548,6 @@ void script_stop(uint8_t script_id)
     }
   }
 }
-
-// void script_print_slot_table(void)
-// {
-//   debug_out2("Table (%d slots):", vm_state.num_active_proc_slots);
-//   for (uint8_t i = 0; i < vm_state.num_active_proc_slots; ++i) {
-//     uint8_t slot = vm_state.proc_slot_table[i];
-//     if (slot == 0xff) {
-//       debug_msg2(" X");
-//       continue;
-//     }
-//     uint16_t id = make16(vm_state.proc_script_or_object_id[slot], vm_state.proc_object_id_msb[slot]);
-//     debug_out2(" %d(%d)", slot, id);
-//     uint8_t state = vm_get_proc_state(slot);
-//     if (!(vm_state.proc_type[slot] & PROC_TYPE_GLOBAL)) {
-//       debug_msg2("o");
-//     }
-//     if (state == PROC_STATE_FREE) {
-//       debug_msg2("X");
-//     }
-//     else if (state == PROC_STATE_WAITING_FOR_TIMER) {
-//       debug_msg2("W");
-//     }
-//     else if (state == PROC_STATE_RUNNING) {
-//       debug_msg2("R");
-//     }
-//     else {
-//       debug_out2("?%d", state);
-//     }
-//     if (vm_state.proc_state[slot] & PROC_FLAGS_FROZEN) {
-//       debug_msg2("F");
-//     }
-//   }
-//   debug_out("");
-// }
 
 uint8_t script_is_room_object_script(uint8_t slot)
 {
@@ -631,7 +595,7 @@ void exec_opcode(uint8_t opcode)
   */
 static uint8_t run_active_slot(void)
 {
-  if (parallel_script_count == 6) {
+  if (parallel_script_count == 15) {
     fatal_error(ERR_SCRIPT_RECURSION);
   }
 
@@ -647,32 +611,44 @@ static uint8_t run_active_slot(void)
 
   SAVE_DS_AUTO_RESTORE
   if (vm_state.proc_type[active_script_slot] & PROC_TYPE_INVENTORY) {
+    // Object scripts in inventory are stored in unmapped address range at 0x8000, so have to 
+    // explicitly unmap DS to make them visible.
     UNMAP_DS
   }
   else {
     map_ds_resource(proc_res_slot[active_script_slot]);
   }
   pc = NEAR_U8_PTR(RES_MAPPED) + vm_state.proc_pc[active_script_slot];
-  ++proc_exec_count[active_script_slot];
-  // check for PROC_STATE_RUNNING only will also mean we won't continue executing if
-  // PROC_FLAGS_FROZEN is set.
-  while (vm_get_active_proc_state_and_flags() == PROC_STATE_RUNNING && !(break_script)) {
+  // Check for PROC_STATE_RUNNING and ignore PROC_STATE_FROZEN as that flag shall only get evaluated on top level.
+  // If PROC_FLAGS_REUSED_LAST_CYCLE is set we won't continue.
+  while ((vm_get_active_proc_state_and_flags() & ~PROC_FLAGS_FROZEN) == PROC_STATE_RUNNING && !(break_script)) {
     opcode = read_byte();
     param_mask = 0x80;
 #ifdef DEBUG_SCRIPTS
-    debug_out("[%d]%s %d (%x) %x", 
-      active_script_slot, 
-      script_type,
-      active_script_id,
-      (uint16_t)(pc - NEAR_U8_PTR(RES_MAPPED) - 5), 
-      opcode);
+    if (vm_flags & VM_FLAGS_DEBUG_SCRIPTS) {
+      debug_out("[%d]%s %d (%x) %x", 
+        active_script_slot, 
+        script_type,
+        active_script_id,
+        (uint16_t)(pc - NEAR_U8_PTR(RES_MAPPED) - 5), 
+        opcode);
+      }
 #endif
     exec_opcode(opcode);
   }
 
-  vm_state.proc_pc[active_script_slot] = (uint16_t)(pc - NEAR_U8_PTR(RES_MAPPED));
-  --parallel_script_count;
+  // Check if the PROC_FLAGS_REUSED_LAST_CYCLE flag has been set on our slot. This means that we got stopped and 
+  // the slot is now already re-used by another script. We may not update the PC in that case, as this is not
+  // our process anymore.
+  uint8_t state = vm_get_active_proc_state_and_flags();
+  if (((state & 0x07) != PROC_STATE_FREE) && !(state & PROC_FLAGS_REUSED_LAST_CYCLE)) {
+    vm_state.proc_pc[active_script_slot] = (uint16_t)(pc - NEAR_U8_PTR(RES_MAPPED));
+  }
+  else {
+    //debug_out(" - reuse detected slot %u", active_script_slot);
+  }
 
+  --parallel_script_count;
 
   return vm_get_active_proc_state_and_flags();
 }
@@ -708,13 +684,14 @@ static void run_script_first_time(uint8_t slot)
   // execute new script immediately (like subroutine)
   script_execute_slot(slot);
 
-  if (vm_state.proc_state[slot] != PROC_STATE_FREE) {
-    // script hit first break and is still running, put it into slot table for scheduling next cycle
-    // (it will be placed directly after the current script in the slot table)
-    proc_slot_table_insert(slot);
-    // increase exec counter so we don't execute it again in this cycle
-    ++proc_slot_table_exec;
-    //script_print_slot_table();
+  if ((vm_get_proc_state(slot) != PROC_STATE_FREE)) {
+    // Script is still running after its first execution cycle (eg. because it hit a break-here).
+    // As we were running for the first time in this slot we shall indicate that it potentially 
+    // got re-used so any execution waiting in the callstack will detect this when it returns.
+    vm_state.proc_state[slot] |= PROC_FLAGS_REUSED_LAST_CYCLE;
+#ifdef DEBUG_SCRIPTS
+    vm_print_slots();
+#endif
   }
 }
 
@@ -735,7 +712,7 @@ static uint8_t find_free_script_slot(void)
   uint8_t slot;
   for (slot = 0; slot < NUM_SCRIPT_SLOTS; ++slot)
   {
-    if (vm_state.proc_state[slot] == PROC_STATE_FREE && proc_exec_count[slot] == 0)
+    if (vm_get_proc_state(slot) == PROC_STATE_FREE)
     {
       return slot;
     }
@@ -745,59 +722,31 @@ static uint8_t find_free_script_slot(void)
 }
 #pragma clang diagnostic pop
 
-static void reset_script_slot(uint8_t slot, uint8_t type, uint16_t script_or_object_id, uint8_t parent, uint8_t res_slot, uint16_t offset)
+static void reset_script_slot(uint8_t slot, uint8_t type, uint16_t script_or_object_id, uint8_t res_slot, uint16_t offset)
 {
   vm_state.proc_script_or_object_id[slot] = LSB(script_or_object_id);
   vm_state.proc_object_id_msb[slot]       = MSB(script_or_object_id);
   vm_state.proc_state[slot]               = PROC_STATE_RUNNING;
-  vm_state.proc_parent[slot]              = parent;
   vm_state.proc_type[slot]                = type;
   proc_res_slot[slot]                     = res_slot;
   vm_state.proc_pc[slot]                  = offset;
 }
 
 /**
-  * @brief Stops a script from the slot table and also stops all its children
-  *
-  * Function will stop the mentioned script slot from the table and all of its children. The
-  * children are stopped recusively by setting their status to PROC_STATE_FREE and deactivating
-  * their resource slot.
-  */
-static void stop_script_from_table(uint8_t table_idx)
-{
-  uint8_t slot = vm_state.proc_slot_table[table_idx];
-  vm_state.proc_state[slot] = PROC_STATE_FREE;
-
-  //debug_out(" Child script %d ended slot %d", vm_state.proc_script_or_object_id[slot], slot);
-  if (!script_is_room_object_script(slot)) {
-    res_deactivate_slot(proc_res_slot[slot]);
-  }
-  for (++table_idx; table_idx < vm_state.num_active_proc_slots; ++table_idx)
-  {
-    // stop children of us
-    uint8_t child_slot = vm_state.proc_slot_table[table_idx];
-    if (child_slot != 0xff && vm_state.proc_parent[child_slot] == slot) {
-      stop_script_from_table(table_idx);
-    }
-  }
-}
-
-static void proc_slot_table_insert(uint8_t slot)
-{
-  int8_t new_entry = proc_slot_table_idx + 1;
-
-  for (int8_t i = vm_state.num_active_proc_slots - 1; i >= new_entry; --i) {
-    vm_state.proc_slot_table[i + 1] = vm_state.proc_slot_table[i];
-  }
-
-  vm_state.proc_slot_table[new_entry] = slot;
-  ++vm_state.num_active_proc_slots;
-}
-
+ * @brief Finds a running script matching the given criteria
+ *
+ * Iterates over all running scripts and returns the index of the first script
+ * slot that matches the given criteria.
+ *
+ * @param type_mask Mask to apply to the script type
+ * @param type_match Value to match after applying the mask
+ * @param script_or_object_id Script or object id to match
+ * @return The index of the matching script slot, or 0xff if no match is found
+ */
 static uint8_t find_matching_running_script(uint8_t type_mask, uint8_t type_match, uint16_t script_or_object_id)
 {
   for (uint8_t s = 0; s < NUM_SCRIPT_SLOTS; ++s) {
-    if (vm_state.proc_state[s] == PROC_STATE_FREE) {
+    if (vm_get_proc_state(s) == PROC_STATE_FREE) {
       continue;
     }
     if (((uint8_t)(vm_state.proc_type[s] & type_mask)) != type_match) {
@@ -968,10 +917,10 @@ static void read_null_terminated_string(char *dest)
   *
   * Code section: code_script
   */
-static void read_encoded_string_null_terminated(char *dest)
+static char read_encoded_string_null_terminated(char *dest)
 {
-  uint8_t num_chars = 0;
   char c;
+  char last_char = '\0';
   while ((c = read_byte())) {
     if (c & 0x80) {
       *dest = c & 0x7f;
@@ -980,21 +929,72 @@ static void read_encoded_string_null_terminated(char *dest)
       ++dest;
     }
     else {
-      if (c == 0x04) {
-        // special case char for printing integer variable
-        int16_t value = vm_read_var(read_byte());
-        dest += sprintf(dest, "%d", value);
-      }
-      else {
-        if (c == 0x07) {
+      switch (c) {
+        case 0x04: {
+          // special case char for printing integer variable
+          int16_t value = vm_read_var(read_byte());
+          dest += sprintf(dest, "%d", value);
+          break;
+        }
+        case 0x06: {
+          // insert name of object, identified by variable (id)
+          uint8_t obj_id = vm_read_var8(read_byte());
+          dest = vm_append_object_name(obj_id, dest);
+          break;
+        }
+        case 0x07:
           // special case char for printing ASCII character from variable
           c = vm_read_var8(read_byte());
-        }
-        *dest++ = c;
+        default:
+          *dest++ = c;
       }
     }
+    last_char = c;
   }
   *dest = 0;
+  return last_char;
+}
+
+static void jump_if_or_if_not_class_set(uint8_t class)
+{
+  uint16_t obj_id = resolve_next_param16();
+  int16_t  offset = read_word();
+  uint8_t  class_is_set = vm_state.global_game_objects[obj_id] & (class & 0xf0);
+
+  // bit 0 is unused in the classes bitfield, we use it to indicate inverted jump logic (for untouchable)
+  if (class & 1) {
+    class_is_set = !class_is_set ? class : 0;
+  }
+
+  if (opcode & 0x40) {
+    if (!class_is_set) {
+      pc += offset;
+    }
+  }
+  else {
+    if (class_is_set) {
+      pc += offset;
+    }
+  }
+}
+
+static void say_line_with_actor(uint8_t actor_id)
+{
+  // check if old message buffer ended with 0x02 (continuation of message)
+  uint8_t len = strlen(message_buffer);
+  char *msg_ptr;
+  if (len > 0 && message_buffer[len - 1] == 0x02) {
+    msg_ptr = message_buffer + len - 1;
+  }
+  else {
+    msg_ptr = message_buffer;
+  }
+  char last_char = read_encoded_string_null_terminated(msg_ptr);
+
+  if (actor_id == 0xff || actors.room[actor_id] == VAR_DIRECT8(VAR_SELECTED_ROOM)) {
+    vm_say_line(actor_id);
+    vm_write_var(VAR_MESSAGE_GOING, last_char != 0x02);
+  }
 }
 
 /**
@@ -1061,10 +1061,10 @@ static void start_music(void)
   //debug_msg("Start music");
   uint8_t music_id = resolve_next_param8();
   if (use_sid_sounds) {
-    c64_start_sound(music_id);
+    c64_start_sound(music_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
-    sound_play_music(music_id);
+    sound_play(music_id);
   }
 }
 
@@ -1109,13 +1109,7 @@ static void draw_object(void)
   uint8_t x = resolve_next_param8();
   uint8_t y = resolve_next_param8();
 
-  if (x != 255 || y != 255) {
-    //debug_scr("draw-object %d at %d, %d", obj_id, x, y);
-    fatal_error(ERR_NOT_IMPLEMENTED);
-  }
-
   //debug_scr("draw-object %d", obj_id);
-  vm_state.global_game_objects[obj_id] |= OBJ_STATE;
   uint8_t local_object_id = vm_get_local_object_id(obj_id);
   if (local_object_id != 0xff) {
     vm_draw_object(local_object_id, x, y);
@@ -1174,6 +1168,7 @@ static void face_towards(void)
 
   uint8_t x2, y2;
   if (vm_get_object_position(object_or_actor_id, &x2, &y2)) {
+    walkbox_correct_position_to_closest_box(actor_id, &x2, &y2);
     uint8_t diff_x = abs8((int8_t)x2 - (int8_t)x1);
     uint8_t diff_y = abs8((int8_t)y2 - (int8_t)y1);
     uint8_t new_dir;
@@ -1201,9 +1196,22 @@ static void face_towards(void)
 static void assign_variable_indirect(void)
 {
   uint8_t var_idx = read_byte();
-  var_idx = vm_read_var8(var_idx); // resulting variable is indirect
+  var_idx = vm_state.variables_lo[var_idx]; // direct read, avoid any automatic indirection that might happen with vm_read_var8
   uint16_t value = resolve_next_param16();
   vm_write_var(var_idx, value);
+}
+
+static void set_preposition(void)
+{
+  SAVE_DS_AUTO_RESTORE
+
+  uint16_t obj_id = resolve_next_param16();
+  uint8_t preposition = read_byte();
+
+  __auto_type obj_hdr = vm_get_object_hdr(obj_id);
+  if (obj_hdr) {
+    obj_hdr->walk_to_y_and_preposition = (obj_hdr->walk_to_y_and_preposition & 0x1f) | (preposition << 5);
+  }
 }
 
 /**
@@ -1244,6 +1252,9 @@ static void state_of(void)
   * still available, an unnecessary reload is avoided. Locking a resource makes
   * sure that it is not unloaded from memory as long as it stays locked. 
   *
+  * Note that there is an exception for room resources which will only get pre-cached
+  * in disk cache (attic ram). They won't actually land in the heap, yet.
+  *
   * Variant opcodes: 0x8c
   *
   * Code section: code_script
@@ -1269,7 +1280,10 @@ static void resource_cmd(void)
       break;
     case 0x31:
       //debug_scr("load-room %d", resource_id);
-      res_provide(RES_TYPE_ROOM, resource_id, 0);
+      // rooms we will not really load into heap (just one room shall be present there, as our heap is very limited)
+      // we will just do a pre-cache operation which will make sure it is in attic ram disk cache in case we are
+      // running from real physical floppy disks.
+      res_precache(RES_TYPE_ROOM, resource_id);
       break;
     case 0x32:
       //debug_scr("unlock-room %d", resource_id);
@@ -1304,8 +1318,8 @@ static void resource_cmd(void)
       res_lock(RES_TYPE_SOUND, resource_id, 0);
       break;
     default:
-      //debug_out("unknown sub-opcode %x", sub_opcode);
-      fatal_error(ERR_UNKNOWN_RESOURCE_OPERATION);
+      debug_out("unknown sub-opcode %x", sub_opcode);
+      //fatal_error(ERR_UNKNOWN_RESOURCE_OPERATION);
   }
 }
 
@@ -1315,8 +1329,8 @@ static void walk_to_actor(void)
   uint8_t actor_id2 = resolve_next_param8();
   uint8_t target_distance = read_byte();
 
-  if (actor_id1 >= vm_read_var8(VAR_NUMBER_OF_ACTORS) || 
-      actor_id2 >= vm_read_var8(VAR_NUMBER_OF_ACTORS) || 
+  if (actor_id1 >= VAR_DIRECT8(VAR_NUMBER_OF_ACTORS) || 
+      actor_id2 >= VAR_DIRECT8(VAR_NUMBER_OF_ACTORS) || 
       actors.room[actor_id1] != actors.room[actor_id2]) {
     return;
   }
@@ -1333,7 +1347,7 @@ static void walk_to_actor(void)
     x += target_distance;
   }
 
-  if (actors.room[actor_id1] != vm_read_var8(VAR_SELECTED_ROOM)) {
+  if (actors.room[actor_id1] != VAR_DIRECT8(VAR_SELECTED_ROOM)) {
     actors.x[actor_id1] = x;
     actors.y[actor_id1] = y;
     return;    
@@ -1354,7 +1368,7 @@ static void put_actor_at_object(void)
     y = 60;
   }
   else {
-    walkbox_correct_position_to_closest_box(&x, &y);
+    walkbox_correct_position_to_closest_box(actor_id, &x, &y);
   }
 
   actor_place_at(actor_id, x, y);
@@ -1375,7 +1389,7 @@ static void do_animation(void)
   //debug_scr("do-animation (actor=)%d (anim=)%d", actor_id, animation_id);
   uint8_t local_id = actors.local_id[actor_id];
   if (local_id != 0xff) {
-    if (animation_id < 0xf8) {
+    if (animation_id < 0xf4) {
       animation_id &= ~0x03;
       animation_id |= actors.dir[actor_id];
     }
@@ -1453,19 +1467,7 @@ static void actor_ops(void)
 static void say_line(void)
 {
   uint8_t actor_id = resolve_next_param8();
-  // check if old message buffer ended with 0x02 (continuation of message)
-  uint8_t len = strlen(message_buffer);
-  char *msg_ptr;
-  if (len > 0 && message_buffer[len - 1] == 0x02) {
-    msg_ptr = message_buffer + len - 1;
-  }
-  else {
-    msg_ptr = message_buffer;
-  }
-  read_encoded_string_null_terminated(msg_ptr);
-  if (actor_id == 0xff || actors.room[actor_id] == vm_read_var8(VAR_SELECTED_ROOM)) {
-    vm_say_line(actor_id);
-  }
+  say_line_with_actor(actor_id);
 }
 
 static void find_actor(void)
@@ -1531,7 +1533,7 @@ static void jump_or_restart(void)
   }
   else {
     //debug_scr("restart");
-    reset_game = RESET_RESTART;
+    vm_flags |= VM_FLAGS_RESET_RESTART;
   }
 }
 
@@ -1551,6 +1553,13 @@ static void assign_variable(void)
   //debug_scr("assign-variable");
   uint8_t var_idx = read_byte();
   vm_write_var(var_idx, resolve_next_param16());
+}
+
+static void jump_if_or_if_not_untouchable(void)
+{
+  // Set bit 0 to indicate this jump uses inverted logic compared to the other 
+  // class-related jump opcodes
+  jump_if_or_if_not_class_set(OBJ_CLASS_UNTOUCHABLE | 1);
 }
 
 static void assign_bit_variable(void)
@@ -1573,11 +1582,26 @@ static void start_sound(void)
 {
   //debug_scr("start-sound");
   uint8_t sound_id = resolve_next_param8();
+  vm_write_var(VAR_LAST_SOUND, sound_id);
+
   if (use_sid_sounds) {
-    c64_start_sound(sound_id);
+    c64_start_sound(sound_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
     sound_play(sound_id);
+  }
+}
+
+static void jump_if_not_class_of(void)
+{
+  uint16_t obj_id = resolve_next_param16();
+  uint8_t class = resolve_next_param8();
+  int16_t offset = read_word();
+
+  SAVE_DS_AUTO_RESTORE
+  __auto_type obj_hdr = vm_get_object_hdr(obj_id);
+  if (!obj_hdr || !(obj_hdr->classes & class)) {
+    pc += offset;
   }
 }
 
@@ -1633,6 +1657,7 @@ static void savegame_operation(void)
       break;
     
     case 0xc0:
+      vm_insert_savegames_image();
       if (vm_savegame_exists(savegame_slot)) {
         result = 6;
       }
@@ -1663,7 +1688,7 @@ static void come_out_door(void)
   uint8_t walk_to_x = read_byte();
   uint8_t walk_to_y = read_byte();
 
-  uint8_t actor_id = vm_read_var8(VAR_SELECTED_ACTOR);
+  uint8_t actor_id = VAR_DIRECT8(VAR_SELECTED_ACTOR);
   
   actor_put_in_room(actor_id, new_room_id);
 
@@ -1687,6 +1712,10 @@ static void come_out_door(void)
   if (walk_to_x != 0xff && walk_to_y != 0xff) {
     actor_walk_to(actor_id, walk_to_x, walk_to_y, 0xff);
   }
+
+  // Make sure we don't try to execute the next opcode. Our slot if not valid anymore, might have
+  // assigned to another script even, so we can't rely on the proc state still being FREE still.
+  break_script = 1;
 }
 
 /**
@@ -1746,6 +1775,16 @@ static void set_owner_of(void)
   vm_update_inventory();
 }
 
+static void add_or_sub_var_indirect(void)
+{
+  uint8_t var_idx = read_byte();
+  var_idx = VAR_DIRECT8(var_idx);
+  uint16_t value = VAR_DIRECT(var_idx);
+  uint16_t diff = resolve_next_param16();
+  value = (opcode & 0x40) ? value - diff : value + diff;
+  vm_write_var(var_idx, value);
+}
+
 /**
   * @brief Opcode 0x2B: sleep-for using value from a variable
   * 
@@ -1761,6 +1800,13 @@ static void sleep_for_variable(void)
   uint8_t var_idx = read_byte();
   int32_t negative_ticks = -1 - (int32_t)vm_read_var(var_idx);
   vm_set_script_wait_timer(negative_ticks);
+}
+
+static void blank_else_draw_sentence(void)
+{
+  if (opcode & 0x80) {
+    vm_print_sentence();
+  }
 }
 
 /**
@@ -1805,7 +1851,7 @@ static void sleep_for_or_wait_for_message(void)
   }
   else {
     //debug_scr("wait-for-message");
-    if (vm_read_var8(VAR_MESSAGE_GOING)) {
+    if (VAR_DIRECT8(VAR_MESSAGE_GOING)) {
       --pc;
       break_script = 1;
     }
@@ -1814,19 +1860,7 @@ static void sleep_for_or_wait_for_message(void)
 
 static void jump_if_or_if_not_locked(void)
 {
-  uint16_t obj_id = resolve_next_param16();
-  int16_t offset = read_word();
-
-  if (opcode & 0x40) {
-    if (!(vm_state.global_game_objects[obj_id] & OBJ_CLASS_LOCKED)) {
-      pc += offset;
-    }
-  }
-  else {
-    if (vm_state.global_game_objects[obj_id] & OBJ_CLASS_LOCKED) {
-      pc += offset;
-    }
-  }
+  jump_if_or_if_not_class_set(OBJ_CLASS_LOCKED);
 }
 
 static void set_box(void)
@@ -1834,9 +1868,7 @@ static void set_box(void)
   uint8_t box_id = resolve_next_param8();
   uint8_t class  = read_byte();
   //debug_out("set-box %d to %d", box_id, class);
-  SAVE_DS_AUTO_RESTORE
-  map_ds_resource(room_res_slot);
-  walk_boxes[box_id].classes = class;
+  walk_box_classes[box_id] = class;
 }
 
 /**
@@ -1864,7 +1896,36 @@ static void camera_at(void)
 {
   uint16_t new_camera_x = resolve_next_param8();
   //debug_scr("camera-at %d", new_camera_x);
-  vm_camera_at(new_camera_x);
+  vm_set_camera_to(new_camera_x);
+}
+
+static void update_room(void)
+{
+  uint8_t var1 = resolve_next_param8();
+  uint8_t var2 = resolve_next_param8();
+
+  uint8_t sub_opcode = read_byte();
+  switch (sub_opcode) {
+    case 1: {
+      uint16_t max_cam = room_width_chars - 20;
+      //debug_out("room width %u var1 %u var2 %u", room_width_chars, var1, var2);
+      var1 = max(var1, U8(20));
+      var2 = max(var2, U8(20));
+      var1 = min(var1, max_cam);
+      var2 = min(var2, max_cam);
+      vm_write_var(VAR_CAMERA_MIN, var1);
+      vm_write_var(VAR_CAMERA_MAX, var2);
+      break;
+    }
+    case 2:
+      //debug_out("opcode: %u v1 %u v2 %u", sub_opcode, var1, var2);
+      // Modify palette 14 as it is the room palette
+      fwd_gfx_copy_palette(14, var1, var2);
+      vm_update_bg();
+      break;
+  default:
+    break;
+  }
 }
 
 static void proximity(void)
@@ -1892,57 +1953,62 @@ static void do_sentence(void)
     script_stop(SCRIPT_ID_SENTENCE);
     return;
   }
-  else if (sentence_verb == 0xfa) {
-    //debug_scr("  unimplemented sentence verb 0xfa, needed only in Zak?");
-    fatal_error(ERR_UNKNOWN_VERB);
-  }
 
-  uint16_t sentence_noun1 = resolve_next_param16();
+  uint16_t sentence_noun1 = resolve_next_param16(); // will be script id in case of a "special verb"
   uint16_t sentence_noun2 = resolve_next_param16();
 
   uint8_t sub_opcode = read_byte();
   switch (sub_opcode) {
-  case 0:
-    // put sentence into cmd stack
-    //debug_msg("  put sentence into sentence stack");
-    //debug_out("  verb %d noun1 %d noun2 %d", sentence_verb, sentence_noun1, sentence_noun2);
-    if (sentence_stack.num_entries == CMD_STACK_SIZE) {
-      fatal_error(ERR_CMD_STACK_OVERFLOW);
-    }
-    sentence_stack.verb[sentence_stack.num_entries]  = sentence_verb;
-    sentence_stack.noun1[sentence_stack.num_entries] = sentence_noun1;
-    sentence_stack.noun2[sentence_stack.num_entries] = sentence_noun2;
-    ++sentence_stack.num_entries;
-    //debug_out("  verb %d, noun1 %d, noun2 %d, stacksize %d", sentence_verb, sentence_noun1, sentence_noun2, sentence_stack.num_entries);
-    return;
+    case 0:
+      // put sentence into cmd stack
+      //debug_msg("  put sentence into sentence stack");
+      //debug_out("  verb %d noun1 %d noun2 %d", sentence_verb, sentence_noun1, sentence_noun2);
+      if (sentence_stack.num_entries == CMD_STACK_SIZE) {
+        fatal_error(ERR_CMD_STACK_OVERFLOW);
+      }
+      sentence_stack.verb[sentence_stack.num_entries]  = sentence_verb;
+      sentence_stack.noun1[sentence_stack.num_entries] = sentence_noun1;
+      sentence_stack.noun2[sentence_stack.num_entries] = sentence_noun2;
+      ++sentence_stack.num_entries;
+      //debug_out("  verb %d, noun1 %d, noun2 %d, stacksize %d", sentence_verb, sentence_noun1, sentence_noun2, sentence_stack.num_entries);
+      return;
 
-  case 1:
-  {
-    // execute a sentence directly
-    //debug_msg("  execute a sentence directly");
+    case 1:
+    {
+      // execute a sentence directly
+      //debug_msg("  execute a sentence directly");
 
-    uint8_t background;
-    if (sentence_verb == 0xfd) {
-      background = 1;
+      uint8_t background = 0;
+      if (sentence_verb == 0xfa) {
+        background = 1;
+        sentence_verb = 0xfd;
+      }
+      else if (sentence_verb == 0xfe) {
+        // search for a non-global script (object or inventory) with given id
+        uint8_t mask = PROC_TYPE_GLOBAL;
+        uint8_t slot = find_matching_running_script(mask, 0, sentence_noun1);
+        if (slot != 0xff) {
+          script_stop_slot(slot);
+        }
+        break;
+      }
+      else if (sentence_verb != 0xfd) {
+        vm_write_var(VAR_CURRENT_VERB, sentence_verb);
+        vm_write_var(VAR_CURRENT_NOUN1, sentence_noun1);
+        vm_write_var(VAR_CURRENT_NOUN2, sentence_noun2);
+      }
+    
+      script_execute_object_script(sentence_verb, sentence_noun1, background);
+      break;
     }
-    else {
-      background = 0;
-      vm_write_var(VAR_CURRENT_VERB, sentence_verb);
-      vm_write_var(VAR_CURRENT_NOUN1, sentence_noun1);
-      vm_write_var(VAR_CURRENT_NOUN2, sentence_noun2);
-    }
-  
-    script_execute_object_script(sentence_verb, sentence_noun1, background);
-    break;
-  }
 
-  case 2:
-    // debug_msg("  print sentence on screen");
-    // prepare a new sentence for printing on screen
-    vm_write_var(VAR_SENTENCE_VERB, sentence_verb);
-    vm_write_var(VAR_SENTENCE_NOUN1, sentence_noun1);
-    vm_write_var(VAR_SENTENCE_NOUN2, sentence_noun2);
-    vm_print_sentence();
+    case 2:
+      // debug_msg("  print sentence on screen");
+      // prepare a new sentence for printing on screen
+      vm_write_var(VAR_SENTENCE_VERB, sentence_verb);
+      vm_write_var(VAR_SENTENCE_NOUN1, sentence_noun1);
+      vm_write_var(VAR_SENTENCE_NOUN2, sentence_noun2);
+      vm_print_sentence();
   }
   
 }
@@ -2018,7 +2084,7 @@ static void subtract(void)
 {
   //debug_msg("Subtract");
   uint8_t var_idx = read_byte();
-  vm_write_var(var_idx, vm_read_var(var_idx) - resolve_next_param16());
+  vm_write_var(var_idx, VAR_DIRECT(var_idx) - resolve_next_param16());
 }
 
 static void wait_for_actor(void)
@@ -2046,7 +2112,7 @@ static void stop_sound(void)
   uint8_t sound_id = resolve_next_param8();
 
   if (use_sid_sounds) {
-    c64_stop_sound(sound_id);
+    c64_stop_sound(sound_id, C64SOUND_FLAG_SCRIPT);
   }
   else {
     sound_stop(sound_id);
@@ -2069,19 +2135,7 @@ static void actor_elevation(void)
 
 static void jump_if_or_if_not_pickupable(void)
 {
-  uint16_t obj_id = resolve_next_param16();
-  int16_t  offset = read_word();
-
-  if (opcode & 0x40) {
-    if (!(vm_state.global_game_objects[obj_id] & OBJ_CLASS_PICKUPABLE)) {
-      pc += offset;
-    }
-  }
-  else {
-    if (vm_state.global_game_objects[obj_id] & OBJ_CLASS_PICKUPABLE) {
-      pc += offset;
-    }
-  }
+  jump_if_or_if_not_class_set(OBJ_CLASS_PICKUPABLE);
 }
 
 
@@ -2122,6 +2176,14 @@ static void start_script(void)
   //debug_msg("Start script");
   uint8_t script_id = resolve_next_param8();
   //debug_scr("start-script %d", script_id);
+
+  if (script_id == 15 && VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) == 45) {
+    uint16_t use_copy_mask = BOOT_FLAG_VALID|BOOT_FLAG_USE_COPY;
+    if (!((bootflags & use_copy_mask) == use_copy_mask)) {
+      return;
+    }
+  }
+
   script_start(script_id);
 }
 
@@ -2236,6 +2298,8 @@ void chain_script(void)
 
   res_deactivate_slot(proc_res_slot[active_script_slot]);
 
+  script_stop(script_id);
+
   uint8_t new_page = res_provide(RES_TYPE_SCRIPT, script_id, 0);
   res_activate_slot(new_page);
   map_ds_resource(new_page);
@@ -2245,9 +2309,37 @@ void chain_script(void)
   vm_state.proc_script_or_object_id[active_script_slot] = script_id;
   vm_state.proc_object_id_msb[active_script_slot]       = 0;
 
-  //script_print_slot_table();
+#ifdef DEBUG_SCRIPTS
+    //vm_print_slots();
+#endif
 
   pc = NEAR_U8_PTR(RES_MAPPED) + vm_state.proc_pc[active_script_slot];
+}
+
+/**
+  * @brief Opcode 0x4C: wait-for-sentence or pseudo-room
+  */
+static void wait_for_sentence_else_psuedo_room(void)
+{
+  if (!(opcode & 0x80)) {
+    // wait-for-sentence opcode
+    if (sentence_stack.num_entries == 0 && !vm_is_script_running(SCRIPT_ID_SENTENCE)) {
+      return;
+    }
+
+    --pc;
+    break_script = 1;
+  }
+  else {
+    // pseudo-room opcode
+    uint8_t real_room_idx = read_byte();
+    uint8_t pseudo_room_idx;
+    while ((pseudo_room_idx = read_byte()) != 0) {
+      if (pseudo_room_idx > 0x80) {
+        vm_state.pseudo_room_map[pseudo_room_idx & 0x7F] = real_room_idx;
+      }
+    }
+  }
 }
 
 /**
@@ -2307,7 +2399,7 @@ static void pick_up_object(void)
 
   uint8_t *game_object = &vm_state.global_game_objects[obj_id];
   *game_object &= 0xf0; // clear object owner
-  *game_object |= OBJ_STATE | OBJ_CLASS_UNTOUCHABLE | vm_read_var8(VAR_SELECTED_ACTOR);
+  *game_object |= OBJ_STATE | OBJ_CLASS_UNTOUCHABLE | VAR_DIRECT8(VAR_SELECTED_ACTOR);
   vm_update_bg();
   vm_update_actors();
   vm_update_inventory();
@@ -2356,7 +2448,7 @@ void begin_override_or_say_line_selected_actor(void)
     begin_override();
   }
   else {
-    say_line_selected_actor();
+    say_line_with_actor(VAR_DIRECT8(VAR_SELECTED_ACTOR));
   }
 }
 
@@ -2380,19 +2472,6 @@ static void begin_override(void)
 }
 
 /**
-  * @brief Opcode 0xd8 (0x58 | 0x80): Print ego
-  * 
-  * Code section: code_script
-  */
-static void say_line_selected_actor(void)
-{
-  //debug_msg("say-line selected-actor");
-  uint8_t actor_id = vm_read_var8(VAR_SELECTED_ACTOR);
-  read_encoded_string_null_terminated(message_buffer);
-  vm_say_line(actor_id);
-}
-
-/**
   * @brief Opcode 0x5A: Add
   * 
   * Adds a value to a variable. The value can be either a 16-bit constant
@@ -2408,7 +2487,7 @@ static void add(void)
 {
   //debug_msg("Add");
   uint8_t var_idx = read_byte();
-  vm_write_var(var_idx, vm_read_var(var_idx) + resolve_next_param16());
+  vm_write_var(var_idx, VAR_DIRECT(var_idx) + resolve_next_param16());
 }
 
 /**
@@ -2447,10 +2526,10 @@ static void stop_script(void)
 static void closest_actor(void)
 {
   uint8_t var_idx = read_byte();
-  uint8_t actor_or_object_id = resolve_next_param16();
+  uint16_t actor_or_object_id = resolve_next_param16();
 
-  uint8_t cur_actor        = vm_read_var(VAR_ACTOR_RANGE_MAX);
-  uint8_t min_actor        = vm_read_var(VAR_ACTOR_RANGE_MIN);
+  uint8_t cur_actor        = VAR_DIRECT(VAR_ACTOR_RANGE_MAX);
+  uint8_t min_actor        = VAR_DIRECT(VAR_ACTOR_RANGE_MIN);
   uint8_t closest_actor    = 0xff;
   uint8_t closest_distance = 0xff;
 
@@ -2505,11 +2584,8 @@ static void preposition(void)
 
   SAVE_DS_AUTO_RESTORE
   uint8_t preposition = 0xff;
-  struct object_code *obj_hdr = inv_get_object_by_id(obj_id);
-  if (obj_hdr == NULL) {
-    obj_hdr = vm_get_room_object_hdr(obj_id);
-  }
 
+  struct object_code *obj_hdr = vm_get_object_hdr(obj_id);
   if (obj_hdr != NULL) {
     preposition = obj_hdr->walk_to_y_and_preposition >> 5;
   }
@@ -2533,7 +2609,7 @@ static void lights(void)
     // if (x == 0) {
     //   x = 12;
     // }
-    if (vm_read_var8(VAR_CURRENT_LIGHTS) != x) {
+    if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) != x) {
       vm_write_var(VAR_CURRENT_LIGHTS, x);
       vm_update_bg();
       vm_update_actors();
@@ -2546,6 +2622,13 @@ static void lights(void)
     vm_update_flashlight();
     //debug_out("flashlight %d %d", x, y);
   }
+}
+
+static void actor_costume(void)
+{
+  uint8_t var_idx = read_byte();
+  uint8_t actor_id = resolve_next_param8();
+  vm_write_var(var_idx, actors.costume[actor_id]);
 }
 
 /**
@@ -2615,12 +2698,19 @@ static void verb(void)
   vm_verb_new(slot, verb_id, x, y, name);
 }
 
+static void actor_box(void)
+{
+  uint8_t var_idx = read_byte();
+  uint8_t actor_id = resolve_next_param8();
+  vm_write_var(var_idx, actor_get_walkbox(actor_id));
+}
+
 static void sound_running(void)
 {
   uint8_t var_idx = read_byte();
   uint8_t sound_id = resolve_next_param8();
   if (use_sid_sounds) {
-    vm_write_var(var_idx, c64_sound_is_playing(sound_id));
+    vm_write_var(var_idx, c64_sound_is_playing(sound_id, C64SOUND_FLAG_SCRIPT));
   }
   else {
     vm_write_var(var_idx, sound_is_playing(sound_id));

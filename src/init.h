@@ -23,3 +23,6 @@
 
 // code_init functions
 void global_init(void);
+void relocate_runtime(void);
+void fill_cstack(void);
+

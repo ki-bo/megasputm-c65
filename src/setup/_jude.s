@@ -42,7 +42,7 @@
   .public   _judeSetTheme
 
 	.public		_judeEraseLine
-	.public		judeEraseBkg
+	.public		_judeEraseBkg
 	.public		_judeDrawText
 	.public		_judeDrawTextDirect
 	.public		judeDrawAccel
@@ -721,7 +721,7 @@ cellcont$:
 
 
 ;-----------------------------------------------------------
-judeEraseBkg:
+_judeEraseBkg:
 ;-----------------------------------------------------------
 		sta	zp:zreg9b0			;colour
 		stx	zp:zreg9b1
@@ -2258,7 +2258,7 @@ present$:
 		;nop
 		lda	[zp:zptrself], z
 
-		jsr	judeEraseBkg
+		jsr	_judeEraseBkg
 
 		lda	#VIEW__barscnt
 		sta	zp:zreg5b0
@@ -2379,7 +2379,7 @@ judeDefPnlPresent:
 		lda	[zp:zptrself], z
 
 present$:
-		jsr	judeEraseBkg
+		jsr	_judeEraseBkg
 
 		lda	#PANEL__controlscnt
 		sta	zp:zreg5b0
@@ -4181,9 +4181,18 @@ _mouseMoveSprY:
 		ror a
 		sta	mouseYCell
 
+		lda 0xd06f
+		bmi ntsc$
+
+		lda	#SPRITE_OFYP
+		bra calc$
+
+ntsc$:
+		lda #SPRITE_OFYN
+
+calc$:
 		clc
-		lda	mouseYPos
-		adc	#SPRITE_OFFY
+		adc	mouseYPos
 		sta	mouseTemp1
 		lda	mouseYPos + 1
 		adc	#0x00

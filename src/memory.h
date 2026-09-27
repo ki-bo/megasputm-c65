@@ -24,14 +24,18 @@
 #define RES_MAPPED          0x8000
 #define HEAP                0x8000
 #define BACKBUFFER_SCREEN   0xa000
-#define BACKBUFFER_COLRAM   0xb770
+#define BACKBUFFER_COLRAM   0xaf00
 #define SCREEN_RAM          0x10000UL
 #define DISKIO_SECTION      0x12000UL
 #define GFX_SECTION         0x14000UL
+#define SOUND_SECTION       0x16000UL
 #define RESOURCE_BASE       0x18000UL
 #define FLASHLIGHT_CHARS    0x28000
 #define BG_BITMAP           0x28100
-#define MUSIC_DATA          0x53800
+#define MUSIC_DATA          0x54200
+#define MOD_SFX0            0x54200
+#define MOD_SFX1            0x58100
+#define MOD_SFX2            0x5c000
 #define COLRAM              0xff80800UL
 
 #define HEAP_SIZE           0x2000

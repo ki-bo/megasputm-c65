@@ -34,7 +34,6 @@
 
 //-----------------------------------------------------------------------------------------------
 
-#define ROOM_SID_SOUNDS 54
 #define FDC_BUF FAR_U8_PTR(0xffd6c00)
 #define DISK_CACHE 0x8000000UL
 #define UNBANKED_PTR(ptr) ((void __far *)((uint32_t)(ptr) + 0x10000UL))
@@ -111,10 +110,10 @@ static struct {
   uint8_t script_room[NUM_SCRIPTS];
   uint16_t script_offset[NUM_SCRIPTS];
 
-  uint8_t sound_mod_room[70];
-  uint16_t sound_mod_offset[70];
+  uint8_t sound_mod_room[NUM_SOUNDS];
+  uint16_t sound_mod_offset[NUM_SOUNDS];
 
-  uint16_t sound_sid_offset[70];
+  uint16_t sound_sid_offset[NUM_SOUNDS];
 } lfl_index;
 
 struct bam_entry {
@@ -135,11 +134,12 @@ struct bam_block {
 };
 
 static uint16_t times_1600[MAX_DISKS + 1];
+static uint8_t times_6[40];
 static uint8_t current_disk;
 static uint8_t enable_prompt_for_disk_change;
 static uint8_t room_list_disk_num;
-static uint8_t room_track_list[55];
-static uint8_t room_block_list[55];
+static uint8_t room_track_list[NUM_ROOMS];
+static uint8_t room_block_list[NUM_ROOMS];
 
 static uint8_t current_track;
 static uint8_t last_disk;
@@ -174,6 +174,7 @@ static void invalidate_disk_cache(void);
 
 // Private disk I/O functions
 static void wait_for_busy_clear(void);
+static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index);
 static void check_and_prompt_for_disk(uint8_t disk_num);
 static uint8_t check_disk(uint8_t disk_num);
 static void read_directory(uint8_t disk_num);
@@ -189,7 +190,7 @@ static void read_whole_track(uint8_t track);
 static void prepare_drive(void);
 static void acquire_drive(void);
 static void release_drive(void);
-static void disk_error(error_code_t error_code);
+static void disk_error(uint8_t error_code);
 static void led_and_motor_off(void);
 static uint16_t allocate_sector(uint8_t start_track);
 static uint8_t find_free_block_on_track(uint8_t track);
@@ -224,8 +225,14 @@ void diskio_init(void)
 
   init_dma_lists();
 
-  for (uint8_t i = 0; i <= MAX_DISKS; ++i) {
-    times_1600[i] = i * 1600;
+  uint16_t accu16 = 0;
+  for (uint8_t i = 0; i <= MAX_DISKS; ++i, accu16 += 1600) {
+    times_1600[i] = accu16;
+  }
+
+  uint8_t accu8 = 0;
+  for (uint8_t i = 0; i < sizeof(times_6); ++i, accu8 += 6) {
+    times_6[i] = accu8;
   }
 
   current_disk                            = 0xff;
@@ -306,7 +313,7 @@ uint8_t diskio_load_index(void)
   use_sid_sounds = 0;
   next_track = room_track_list[ROOM_SID_SOUNDS];
   next_block = room_block_list[ROOM_SID_SOUNDS];
-  num_bytes_expected = 70 * 2;
+  num_bytes_expected = NUM_SOUNDS * 2;
   uint8_t soundNo = 0;
   uint16_t offset = 0;
 
@@ -397,7 +404,7 @@ uint8_t diskio_load_index(void)
   }
 
   if (use_sid_sounds) {
-    lfl_index.room_disk_num[ROOM_SID_SOUNDS] = 0;
+    lfl_index.room_disk_num[ROOM_SID_SOUNDS] = 0x31;
   }
 
   release_drive();
@@ -520,6 +527,13 @@ void diskio_check_motor_off(uint8_t elapsed_jiffies)
   }
   led_and_motor_off();
   jiffies_elapsed_since_last_drive_access = 0;
+}
+
+void diskio_insert_savegames_image(void)
+{
+  if (!diskio_is_real_drive()) {
+    hyppo_mount(disk_saves);
+  }
 }
 
 uint8_t diskio_file_exists(const char *filename)
@@ -737,8 +751,12 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
   */
 void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
 {
-  *(uint16_t __huge *)target_ptr = cur_chunk_size;
-  target_ptr += 2;
+  uint8_t do_copy = target_ptr != NULL;
+
+  if (do_copy) {
+    *(uint16_t __huge *)target_ptr = cur_chunk_size;
+    target_ptr += 2;
+  }
   cur_chunk_size -= 2;
 
   while (cur_chunk_size != 0) {
@@ -746,8 +764,10 @@ void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
     bytes_left_in_block -= cur_block_read_ptr;
     
     uint8_t bytes_to_read = min(cur_chunk_size, bytes_left_in_block);
-    for (uint8_t i = 0; i < bytes_to_read; ++i) {
-      *target_ptr++ = FDC.data ^ 0xff;
+    if (do_copy) {
+      for (uint8_t i = 0; i < bytes_to_read; ++i) {
+        *target_ptr++ = FDC.data ^ 0xff;
+      }
     }
     
     cur_chunk_size -= bytes_to_read;
@@ -1049,13 +1069,16 @@ void diskio_close_for_writing(const char *filename, uint8_t file_type)
     free_blocks(old_file_track, old_file_block);
   }
 
+  // write back directory block to disk
+  // (note that this should be done _before_ writing the BAM, as we might overwrite BAM block 2
+  // when writing the very first block of the directory, which would lead to potential BAM
+  // corruption)
+  write_sector(40, dir_block / 2, sector_buf_far);
+
   // write back BAM to disk
   __auto_type bam_block_far = FAR_U8_PTR(sector_buf_far) - 0x200;
   write_block(40, 1, bam_block_far);
   write_block(40, 2, bam_block_far + 0x100);
-
-  // write back directory block to disk
-  write_sector(40, dir_block / 2, sector_buf_far);
 
   res_free_heap(writebuf_res_slot);
 
@@ -1080,6 +1103,29 @@ void diskio_close_for_writing(const char *filename, uint8_t file_type)
 inline static void wait_for_busy_clear(void)
 {
   while (FDC.status & FDC_BUSY_MASK);
+}
+
+/**
+ * @brief Get pointer to bam entry for given index
+ * 
+ * This function is an optimized way to get the pointer to a bam entry, using 
+ * a precomputed table of offsets.
+ *
+ * Code section: code_diskio
+ * Private function
+ *
+ * @param bam Pointer to bam block
+ * @param index Index of the bam entry to get within that block (0-39)
+ *
+ * @return struct bam_entry* Pointer to the bam entry within bam->bam_entries
+ */
+static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index)
+{
+  _Static_assert(sizeof(struct bam_entry) == 6, "get_bam_entry optimisation uses times_6 table, which assumes bam_entry size of 6 bytes");
+  _Static_assert(ARRAY_LEN(times_6) >= ARRAY_LEN(bam->bam_entries), "Insufficient entries in times_6 table");
+  uint8_t *bam_entries_ptr = (uint8_t *)bam->bam_entries;
+  bam_entries_ptr += times_6[index];
+  return (struct bam_entry *)bam_entries_ptr;
 }
 
 static void check_and_prompt_for_disk(uint8_t disk_num)
@@ -1114,9 +1160,8 @@ static uint8_t check_disk(uint8_t disk_num)
 {
   if (!diskio_is_real_drive() && current_disk != disk_num && disk_num < MAX_DISKS) {
     // we try to automatically mount the requested disk
-    strcpy((char *)0x0200, "mm1.d81");
-    *(char *)0x0202 = '1' + disk_num;
-    hyppo_mount();
+    disk_image[DISK_ID_POS] = '1' + disk_num;
+    hyppo_mount(disk_image);
   }
 
   load_block(0xff, 40, 0);
@@ -1244,7 +1289,7 @@ static uint8_t read_lfl_file_entry(uint8_t disk_num)
     return i;
   }
   room_number += tmp - 0x30;
-  if (room_number > 54) {
+  if (room_number >= NUM_ROOMS) {
     // room number out of range
     return i;
   }
@@ -1585,6 +1630,7 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
         //       Usually, when BUSY is cleared, the status should report DRQ and EQ set.
         //       We just rely on the data being in the buffer once BUSY is cleared.
         while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
+        //while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
         if (!(FDC.status & FDC_RDREQ_MASK)) { // sector not found (RNF or CRC error)
           //debug_out("unable to find track %d, sector %d, side %d\n", track, physical_sector, side);
           disk_error(ERR_SECTOR_NOT_FOUND);
@@ -1592,7 +1638,7 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
 
         wait_for_busy_clear(); // sector reading to buffer completed when BUSY is cleared
 
-        //if ((status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
+        //if ((FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
         if (FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK)) {
           //debug_out("FDC status: %x", FDC.status)
           disk_error(ERR_SECTOR_DATA_CORRUPT);
@@ -1678,6 +1724,7 @@ static void read_whole_track(uint8_t track)
     FDC.command = FDC_CMD_READ_SECTOR;
 
     while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
+    //while (!(FDC.status & (FDC_RDREQ_MASK | FDC_RNF_MASK | FDC_CRC_MASK))) continue; // wait for sector found (RDREQ) or error (RNF or CRC)
     if (!(FDC.status & FDC_RDREQ_MASK)) { // sector not found (RNF or CRC error)
       //debug_out("unable to find track %d, sector %d, side %d\n", track, physical_sector, side);
       disk_error(ERR_SECTOR_NOT_FOUND);
@@ -1689,9 +1736,19 @@ static void read_whole_track(uint8_t track)
 
     if (*cache_block == -1) {
       *NEAR_U8_PTR(0xd689) &= 0x7f; // see floppy buffer, not SD buffer
+      char *buf_ptr = buf;
       for (uint16_t i = 0; i < 512; ++i) {
-        while (FDC.status & FDC_EQ_MASK && FDC.status & FDC_BUSY_MASK) continue; // wait for DRQ set and EQ cleared
-        buf[i] = FDC.data;
+        // We wait until the next byte is read by the floppy controller into the buffer.
+        // This will make EQ get cleared, as the FDC write pointer is not equal to the CPU
+        // read pointer. We can read bytes as long as EQ is cleared.
+        // However, it also could happen that we got interrupted and the whole sector has
+        // already been read into the buffer. In that case, EQ will be set as well, but never
+        // get cleared anymore. When this happens, the BUSY flag will be cleared once the
+        // sector read is completed. So, we also check for BUSY getting cleared to avoid
+        // getting stuck in the loop.
+        while ((FDC.status & (FDC_EQ_MASK | FDC_BUSY_MASK)) == (FDC_EQ_MASK | FDC_BUSY_MASK)) continue; // wait for DRQ set and EQ cleared
+        *buf_ptr = FDC.data;
+        ++buf_ptr;
       }
     }
     else {
@@ -1776,7 +1833,7 @@ static void release_drive(void)
   * Code section: code_diskio
   * Private function
   */
-static void disk_error(error_code_t error_code)
+static void disk_error(uint8_t error_code)
 {
   led_and_motor_off();
   fatal_error(error_code);
@@ -1818,9 +1875,9 @@ static uint16_t allocate_sector(uint8_t start_track)
       bam           = (struct bam_block *)0x8000;
       bam_entry_idx = track - 1;
     }
-    bam_entry  = bam->bam_entries;
+    bam_entry  = get_bam_entry(bam, bam_entry_idx);
     //debug_out("bam_e1 %x", (uint16_t)bam_entry);
-    bam_entry += bam_entry_idx;
+    //bam_entry += bam_entry_idx;
     //debug_out("bei %d bam_e2 %x, num free %d", bam_entry_idx, (uint16_t)bam_entry, bam_entry->num_free_blocks);
 
     uint8_t sector = find_free_sector(bam_entry);
@@ -1841,7 +1898,7 @@ static uint16_t allocate_sector(uint8_t start_track)
   while (track != start_track);
 
   // no free sector found
-  return 0xff;
+  return 0;
 }
 
 static uint8_t find_free_block_on_track(uint8_t track)
@@ -1851,7 +1908,7 @@ static uint8_t find_free_block_on_track(uint8_t track)
     ++bam;
     track -= 40;
   }
-  __auto_type bam_entry = &(bam->bam_entries[track - 1]);
+  __auto_type bam_entry = get_bam_entry(bam, track - 1);
   if (bam_entry->num_free_blocks == 0) {
     // no free blocks on this track
     return 0xff;
@@ -1925,7 +1982,7 @@ static void free_block(uint8_t track, uint8_t block)
     ++bam;
     track -= 40;
   }
-  __auto_type bam_entry = &(bam->bam_entries[track - 1]);
+  __auto_type bam_entry = get_bam_entry(bam, track - 1);
 
   uint8_t block_idx = block / 8;
   uint8_t mask = 1 << (block % 8);
@@ -2020,7 +2077,7 @@ static void write_sector_from_fdc_buf(uint8_t track, uint8_t sector)
 
   wait_for_busy_clear(); // sector writing from buffer completed when BUSY is cleared
 
-  //if ((status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
+  //if ((FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK | FDC_DRQ_MASK | FDC_EQ_MASK)) != (FDC_DRQ_MASK | FDC_EQ_MASK)) {
   if (FDC.status & (FDC_RNF_MASK | FDC_CRC_MASK)) {
     disk_error(ERR_SECTOR_DATA_CORRUPT);
   }

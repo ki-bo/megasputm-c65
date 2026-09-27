@@ -43,7 +43,9 @@ struct costume_header {
     uint8_t  color;
     uint16_t animation_commands_offset;
     uint16_t level_table_offsets[16];
-    uint16_t animation_offsets[];
+     // array size 128 is just a large enough number to indicate to the compiler that the array index 
+     // will not exceed that value. 
+     uint16_t animation_offsets[128];
 };
 
 struct costume_cel{
@@ -54,3 +56,5 @@ struct costume_cel{
   int16_t move_x;
   int16_t move_y;
 };
+
+#define MAPPED_COSTUME ((struct costume_header *)RES_MAPPED)

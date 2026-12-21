@@ -1,0 +1,253 @@
+;;; Interrupts of the C65: replaces irq.c, same names.
+;;; Every handler saves A, X, Y, Z and B, sets B = 0, touches no `_Zp`, calls no C, and restores the MAP from the
+;;; `map_regs` shadow before RTI. The routines it calls (`input_update`, `gfx_update_cursor`, `c64_sound_update`) are
+;;; asm of ours with the same rule: no `_Zp`, no C; they are empty stubs until their units exist.
+;;; Raster interrupts per frame: lines 244, 59, 187, 236 split the display (registers and the next line
+;;; only), line 252 (vblank) flips the planes if asked and does the frame work. One vector, a state machine.
+
+		.rtmodel	cpu, "*"
+
+		.extern		input_update, gfx_update_cursor, c64_sound_update
+		.extern		script_watchdog, ntsc, game_paused
+		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_top_font
+
+WATCHDOG_TIMEOUT:	.equ	30			; vm.h
+LINE_TOP:		.equ	244			; text for rows 0-1 (BPM off, YSCROLL 3, normal font)
+LINE_ON:		.equ	59			; BPM on, YSCROLL 4
+LINE_OFF:		.equ	187			; BPM off, shifted font
+LINE_END:		.equ	236			; BPM on for the row after the last one
+VBLANK_LINE:		.equ	252			; flip and frame work
+FONT_SHIFTED:		.equ	0x2e			; $d018: matrix $0800, FONT_S $3800 of the VIC window (display.s)
+
+		.section	zzpage,bss
+		.extern		util_flags, map_regs	; util_flags bit 7 = UTIL_FLAGS_IS_IRQ (util.h)
+
+		.section	zdata,bss
+		.public		raster_irq_counter, jiffy_quarters
+raster_irq_counter:	.space	1			; increased every frame by the raster interrupt
+jiffy_quarters:		.space	1
+last_raster_irq_counter: .space	1			; irq_wait_for_jiffy_timer's static
+		.public		split_next_line, irq_state, irq_max_delay
+split_next_line: .space	1			; the line the next raster interrupt is armed for (the dispatcher reads it)
+irq_state:	.space		1			; 0 line 244, 1 line 59, 2 line 187, 3 line 236, 4 line 252
+irq_max_delay:	.space		5			; most lines a handler started late, per state (measuring)
+
+;;; void irq_setup_handlers(void);   (irq.c:33) Vectors in RAM ($01 = $35), raster interrupt at line 244 (the first
+;;; split), the CIA interrupts off. Interrupts stay disabled (I set) until the VM starts. After gfx_init (display.s).
+;;; Uses: A, X.
+		.section	code_init
+		.public		irq_setup_handlers
+irq_setup_handlers:
+		lda		#.byte0 irq_nmi_handler	; NMI vector
+		sta		0xfffa
+		lda		#.byte1 irq_nmi_handler
+		sta		0xfffb
+		lda		#.byte0 irq_main_handler	; IRQ vector
+		sta		0xfffe
+		lda		#.byte1 irq_main_handler
+		sta		0xffff
+		lda		#LINE_TOP
+		sta		0xd012			; raster line, bit 8 clear
+		sta		split_next_line
+		lda		#0
+		sta		irq_state
+		ldx		#4
+1$:		sta		irq_max_delay,x
+		dex
+		bpl		1$
+		lda		0xd011
+		and		#0x7f
+		sta		0xd011
+		lda		#0x01
+		sta		0xd01a			; raster interrupt only
+		lda		0xd019			; acknowledge what is pending
+		sta		0xd019
+		lda		#0x7f
+		sta		0xdd0d			; CIA 2 interrupts off
+		lda		0xdc0d			; reads acknowledge CIA 1 and 2
+		lda		0xdd0d
+		rts
+
+		.section	code_main
+
+;;; uint8_t irq_wait_for_jiffy_timer(void);   (irq.c:67) Waits for the next frame count; returns the jiffies passed
+;;; since the last call (A).  Uses: A, X.
+		.public		irq_wait_for_jiffy_timer
+irq_wait_for_jiffy_timer:
+1$:		lda		raster_irq_counter
+		cmp		last_raster_irq_counter
+		beq		1$			; no new frame
+		tax					; the counter as seen
+		sec
+		sbc		last_raster_irq_counter	; elapsed
+		stx		last_raster_irq_counter
+		rts
+
+;;; void irq_wait_vsync(void);   (irq.c:82) Waits for the next frame.  Uses: A.
+		.public		irq_wait_vsync
+irq_wait_vsync:
+		lda		raster_irq_counter
+1$:		cmp		raster_irq_counter
+		beq		1$
+		rts
+
+;;; void irq_main_handler(void);   (irq.c:103) The raster interrupt: the display splits and, every frame at
+;;; line 252, the frame counter, jiffies, script watchdog, cursor, sound. Stays in code_main: always visible.
+;;; Entry: save, acknowledge, note how many lines late (irq_max_delay), jump by state. A split handler writes registers,
+;;; arms the next line and leaves: the MAP is not touched there.
+;;; Cycles: entry 62 + split 24..30 + exit 24 (about 112 of a 141 cycle line); vblank: see the units behind the hooks.
+		.public		irq_main_handler
+irq_main_handler:
+		pha
+		phx
+		phy
+		phz
+		tba					; B saved, then B = 0: base page operands below are page 0
+		pha
+		lda		#0
+		tab
+		lda		0xd019
+		and		#0x01
+		lbeq		irq_leave		; not a raster interrupt: ignore (the MAP is untouched)
+		lda		#0x01
+		sta		0xd019			; acknowledge
+		ldx		irq_state
+		lda		0xd012			; lines late: the line now - the armed line
+		sec
+		sbc		split_next_line
+		cmp		irq_max_delay,x
+		bcc		1$
+		sta		irq_max_delay,x
+1$:		txa
+		asl		a
+		tax
+		jmp		(split_table,x)
+
+		.section	data_main
+split_table:	.word		split_top, split_on, split_off, split_end, split_vblank
+
+		.section	code_main
+;;; Line 244: text mode for rows 0-1, normal font. Armed next: 252.
+split_top:	lda		#0x40			; FAST, BPM off
+		sta		0xd031
+		lda		#0x1b			; YSCROLL 3
+		sta		0xd011
+		lda		display_top_font
+		sta		0xd018
+		lda		#VBLANK_LINE
+		ldx		#4
+		bra		arm
+
+;;; Line 59: BPM on, YSCROLL 4 (line 67 is the black gap). Armed next: 187.
+split_on:	lda		#0x50
+		sta		0xd031
+		lda		#0x1c
+		sta		0xd011
+		lda		#LINE_OFF
+		ldx		#2
+		bra		arm
+
+;;; Line 187: BPM off, shifted font for the rows 18-23. Armed next: 236.
+split_off:	lda		#0x40
+		sta		0xd031
+		lda		#FONT_SHIFTED
+		sta		0xd018
+		lda		#LINE_END
+		ldx		#3
+		bra		arm
+
+;;; Line 236: BPM on for the row after the last one (planes of zeros: black). Armed next: 244.
+split_end:	lda		#0x50
+		sta		0xd031
+		lda		#LINE_TOP
+		ldx		#0
+arm:		sta		0xd012			; the next split line (bit 8 stays clear)
+		sta		split_next_line
+		stx		irq_state
+irq_leave:	pla
+		tab					; B back
+		plz
+		ply
+		plx
+		pla
+		rti
+
+;;; Line 252 (vblank): flip the planes if asked, then the frame work. The next line (59) is armed first: a long
+;;; frame hook makes the split late, not lost.
+split_vblank:	lda		#LINE_ON
+		sta		0xd012
+		sta		split_next_line
+		lda		#1
+		sta		irq_state
+		lda		display_flip_request	; show the other plane set
+		beq		2$
+		lda		display_shown_buffer
+		eor		#1
+		sta		display_shown_buffer
+		tax
+		lda		plane_regs_01,x
+		sta		0xd033
+		sta		0xd034
+		lda		plane_regs_23,x
+		sta		0xd035
+		sta		0xd036
+		lda		#0
+		sta		display_flip_request
+2$:		lda		#0x80
+		sta		dma_splits_on		; code_main is here: the dispatcher cuts jobs from now on
+		smb7		zp:util_flags		; UTIL_FLAGS_IS_IRQ
+		inc		raster_irq_counter
+		lda		jiffy_quarters
+		cmp		#0xf0
+		bcs		3$			; saturated
+		lda		#5			; PAL: 5 quarters per frame
+		ldx		ntsc
+		beq		4$
+		lda		#4			; NTSC
+4$:		clc
+		adc		jiffy_quarters
+		sta		jiffy_quarters
+3$:		jsr		input_update
+		lda		script_watchdog
+		cmp		#WATCHDOG_TIMEOUT
+		bcs		5$
+		inc		script_watchdog
+5$:		lda		#0x20			; MAP: gfx module in the code window
+		ldx		#0x21
+		ldy		#0
+		ldz		#0
+		map
+		eom
+		lda		#0			; gfx_update_cursor(script_watchdog == WATCHDOG_TIMEOUT)
+		ldx		script_watchdog
+		cpx		#WATCHDOG_TIMEOUT
+		bne		6$
+		lda		#1
+6$:		jsr		gfx_update_cursor
+		lda		#0x40			; MAP: sound module
+		ldx		#0x21
+		ldy		#0
+		ldz		#0
+		map
+		eom
+		lda		game_paused
+		bne		7$
+		jsr		c64_sound_update
+7$:		rmb7		zp:util_flags
+		lda		zp:map_regs		; MAP back from the shadow
+		ldx		zp:map_regs+1
+		ldy		zp:map_regs+2
+		ldz		map_regs+3
+		map
+		eom
+		lbra		irq_leave
+
+		.section	data_main
+;;; $d033-$d036 of the plane set shown: even planes bank A, odd bank B, 8 KB slots of the VIC window (display.s)
+plane_regs_01:	.byte		0x04, 0x08		; planes 0 and 1: slot $4000 (buffer 0), $8000 (buffer 1)
+plane_regs_23:	.byte		0x06, 0x0a		; planes 2 and 3: slot $6000, $a000
+
+;;; void irq_nmi_handler(void);   (irq.c:191)
+		.public		irq_nmi_handler
+irq_nmi_handler:
+		rti

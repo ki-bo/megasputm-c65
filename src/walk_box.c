@@ -65,8 +65,8 @@ uint8_t walkbox_get_box_masking(uint8_t box_id)
 {
   SAVE_DS_AUTO_RESTORE
   map_ds_resource(room_res_slot);
-  __auto_type box = walk_boxes[box_id];
-  uint8_t masking = box.mask;
+  __auto_type box = &walk_boxes[box_id];
+  uint8_t masking = box->mask;
   return masking;
 }
 

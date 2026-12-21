@@ -1,0 +1,267 @@
+;;; Memory map of MEGASPUTM on the C65 with a 1 MB RAM expansion (REC): the only file of ours with addresses.
+;;; Derived from mega65-sputm.scm: chip RAM (128 KB) as there, where the MEGA65 puts things
+;;; in chip RAM; what the MEGA65 puts above 128 KB lives in the REC (card offsets below); the MEGA65-only areas
+;;; (hypervisor transfer area, screen and colour RAM back buffers, bss_screenram, mod sound, help screen) are gone.
+;;;
+;;; Chip RAM (CPU, bank 0 and the low half of bank 1)
+;;;   $0002-$00ff  registers (_Zp), zzpage      $0100-$01ff  stack
+;;;   $0200-$1fff  runtime: code, data, switch, cdata (always mapped; far.s, enter.s, stack.s, memcpy_far.s ...);
+;;;                loaded in the autoboot image at $2200 and copied here at start-up
+;;;   $2000-$3fff  code window CS: script, then (mapped by map.s) main_private, diskio, gfx, gfx2, sound
+;;;   $4000-$7fff  main code; $8000-$9fff heap block; $a000-$bfff free (DS window over the resource heap)
+;;;   $c000-$e1ff  main_private code image (run in the CS window), cdata_main at $e000
+;;;   $e200-$feff  zdata, C stack; $ff00-$ffef test I/O block (tio.s of the test sources); $fff0-$ffff vectors
+;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio;
+;;;   $14000 gfx; $16000 sound image (code_sound_sid)
+;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
+;;;   half 0 (CPUBANK 0): $00000 heap level 1 (64 KB) | $10000 decode work area | $20000 room cache
+;;;   | $34000 object blocks | $40000-$5ffff VIC window (EXVIC, $d0a0 = $04; CPU $c0000,
+;;;   DMA $440000): bank A $40000 (even planes, text matrix $40800, fonts $43000 and $43800: $d018 reaches
+;;;   16 KB only, strip table), bank B $50000 (odd planes,
+;;;   colour data at $5f800, cels) | $60000 SID data | $70000 actor scratch
+;;;   half 1: $80000-$fffff heap level 2
+;;; Code takes places as `.sectionStart` of the blocks (card offset = address - $80000; half 1 blocks sit at $100000
+;;; here, card offset $80000): far.s (rec_heap_level1, rec_char, fdc_buffer).
+
+(define memories
+'(
+        ;;;; ***********************
+        ;;;; STARTUP AND INIT MEMORY
+        ;;;; ***********************
+
+        ; autoboot image: BASIC stub, start-up, runtime copy (relocated by c65_start), init code and data
+        (memory autoboot (address (#x1fff . #x5fff))
+                (section
+                        (autoboot_load_address #x1fff)
+                        (c65_basic             #x2001)
+                        (c65_start             #x2012)
+                        data_init_table
+                        (runtime_copy          #x2200)
+                        (section
+                                code_init
+                                cdata_init
+                                data_init
+                                               #x4000)
+                )
+        )
+
+        ; temporary memory for init program (will be discarded when init is done)
+        (memory bssram-init (address (#x6000 . #x7fff))
+                (section
+                        bss_init
+                )
+        )
+
+
+        ;;;; ***********************
+        ;;;; MEMORY LAYOUT OF BANK 0
+        ;;;; ***********************
+
+        (memory zeropage (address (#x2 . #xff))  (qualifier zpage)
+	        (section (registers (#x2. #x7f)))
+                (section zzpage)
+        )
+
+        (block stack  (size #x0100))
+        (memory stackpage (address (#x100 . #x1ff))
+                (section stack)
+        )
+
+        ; Memory for the runtime module
+        ; The runtime code is relocated to here during startup
+        (memory m0-0 (address (#x200 . #x1fff))
+                (scatter-to runtime_copy)
+                (section
+                        code
+                        data
+                        switch
+                        cdata
+                )
+        )
+
+        ; memory m0-1 for script module
+        (memory m0-1 (address (#x2000 . #x3fff))
+                (section
+                        code_script
+                        cdata_script
+                        data_script
+                )
+        )
+
+        ; memory m0-2 for main program (loaded after init is done)
+        (memory m0-2 (address (#x4000 . #x7fff))
+                (section
+                        code_main
+                        data_main
+                )
+        )
+
+        ; memory for the heap (a000-bfff: DS window, nothing of ours is placed there)
+        (block heap   (size #x2000))
+        (memory bss_main_lo (address (#x8000 . #x9fff))
+                (section
+                        (heap              #x8000)
+                )
+        )
+
+        ; memory for main program bss data and soft stack, test I/O block above (tio.s of the test sources)
+        (block cstack (size #x0500))
+        (memory bss_main_hi (address (#xe200 . #xfeff))
+                (section
+                        zdata
+                        cstack
+                )
+        )
+        (memory tio (address (#xff00 . #xffef))
+                (section tio)
+        )
+
+
+        ;;;; *************************************
+        ;;;; MEMORY DEFINITIONS FOR BANKED MODULES
+        ;;;; *************************************
+
+        ;;;; **** BANKED MEMORY code_main_private ****
+
+        (memory main_private (address (#x2000 . #x3fff))
+                (scatter-to bank0_c000)
+                (section
+                        code_main_private
+                        cdata_main_private
+                        data_main_private
+                )
+        )
+
+        ;;;; **** BANKED MEMORY gfx2 ****
+
+        (memory banked-code-0 (address (#x3770 . #x3fff))
+                (scatter-to bank1_1770)
+                (section
+                        code_gfx2
+                        cdata_gfx2
+                        data_gfx2
+                )
+        )
+
+        ;;;; **** BANKED MEMORY diskio ****
+
+        (memory banked-code-1 (address (#x2000 . #x3fff))
+                (scatter-to bank1_2000)
+                (placement-group diskio-bits
+                        (section
+                                code_diskio
+                                cdata_diskio
+                                data_diskio
+                        )
+                )
+                (placement-group diskio-nobits
+                        (section bss_diskio)
+                )
+        )
+
+        ;;;; **** BANKED MEMORY gfx ****
+
+        (memory banked-code-2 (address (#x2000 . #x3fff))
+                (scatter-to bank1_4000)
+                (placement-group gfx-bits
+                        (section
+                                code_gfx
+                                cdata_gfx
+                                data_gfx
+                        )
+                )
+                (placement-group gfx-nobits
+                        (section bss_gfx)
+                )
+        )
+
+        ;;;; **** BANKED MEMORY sound (SID only) ****
+
+        (memory banked-code-5 (address (#x2000 . #x3fff))
+                (scatter-to bank1_6000_sid)
+                (placement-group sound-sid-bits
+                        (section
+                                code_sound_sid
+                                data_sound_sid
+                                cdata_sound_sid
+                        )
+                )
+                (placement-group sound-sid-nobits
+                        (section bss_sound_sid)
+                )
+        )
+
+        ;;;; ********************************************
+        ;;;; MEMORY HOLDING BANKED MODULES IN UPPER BANKS
+        ;;;; ********************************************
+
+        ; memory holding code_main_private section (will be mapped to 0x2000 during execution)
+        (memory m0-3 (address (#xc000 . #xe1ff))
+                (section
+                        (bank0_c000 #xc000)
+                        (cdata_main #xe000)
+                )
+        )
+
+        ; F011 sector buffer in chip RAM
+        (block fdc_buffer (size #x0200))
+        (memory m1-0-bss (address (#x10000 . #x101ff))
+                (section
+                        (fdc_buffer #x10000)
+                )
+        )
+
+        (memory m1-0 (address (#x11770 . #x11fff))
+                (section bank1_1770)
+        )
+
+        (memory m1-1 (address (#x12000 . #x13fff))
+                (section bank1_2000)
+        )
+
+        (memory m1-2 (address (#x14000 . #x15fff))
+                (section bank1_4000)
+        )
+
+        (memory m1-4 (address (#x16000 . #x17fff))
+                (section bank1_6000_sid)
+        )
+
+
+        ;;;; ***********************************************************
+        ;;;; REC (memories only name the places: no bytes are loaded here)
+        ;;;; Addresses are CPU addresses of the half 0 window ($80000 + card offset); half 1 at $100000 for its offset $80000.
+        ;;;; ***********************************************************
+
+        (block rec_heap_level1  (size #x10000))
+        (block rec_decode       (size #x10000))
+        (block rec_room_cache   (size #x14000))
+        (block rec_objects      (size #x0c000))
+        (block rec_vic_a        (size #x0e000))
+        (block rec_char         (size #x01000))
+        (block rec_vic_a_top    (size #x01000))
+        (block rec_vic_b        (size #x10000))
+        (block rec_sid_data     (size #x10000))
+        (block rec_actor_scratch (size #x10000))
+        (block rec_heap_level2  (size #x80000))
+        (memory rec_half0 (address (#x80000 . #xfffff))
+                (section
+                        (rec_heap_level1   #x80000)
+                        (rec_decode        #x90000)
+                        (rec_room_cache    #xa0000)
+                        (rec_objects       #xb4000)
+                        (rec_vic_a         #xc0000)
+                        (rec_char          #xce000)
+                        (rec_vic_a_top     #xcf000)
+                        (rec_vic_b         #xd0000)
+                        (rec_sid_data      #xe0000)
+                        (rec_actor_scratch #xf0000)
+                )
+        )
+        ; half 1 is reached by DMA only: its addresses repeat those of half 0 in this file
+        (memory rec_half1 (address (#x100000 . #x17ffff))
+                (section
+                        (rec_heap_level2   #x100000)
+                )
+        )
+))

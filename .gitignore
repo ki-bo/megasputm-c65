@@ -17,4 +17,6 @@
 /*.d81
 /*.d
 /gamedata/**/*.lfl
+/gamedata/**/*.LFL
+/gamedata/**/*.[bB][aA][kK]
 mm.sav.*

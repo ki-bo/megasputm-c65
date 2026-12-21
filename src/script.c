@@ -85,6 +85,9 @@ static void actor_ops(void);
 static void say_line(void);
 static void find_actor(void);
 static void random_number(void);
+#ifdef C65
+extern uint8_t random_byte(void);
+#endif
 static void set_or_clear_untouchable(void);
 static void jump_or_restart(void);
 static void do_sentence(void);
@@ -1494,8 +1497,12 @@ static void random_number(void)
   uint8_t var_idx = read_byte();
   uint8_t upper_bound = resolve_next_param8();
   //debug_scr("VAR[%d] = random %d", var_idx, upper_bound);
+#ifdef C65
+  uint8_t rnd_number = (random_byte() * (upper_bound + 1)) >> 8; // LFSR, no hardware generator
+#else
   while (RNDRDY & 0x80); // wait for random number generator to be ready
   uint8_t rnd_number = (RNDGEN * (upper_bound + 1)) >> 8;
+#endif
   vm_write_var(var_idx, rnd_number);
 }
 

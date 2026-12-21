@@ -44,6 +44,9 @@ static void read_bootflags(void);
 
 #pragma clang section text="code_init" rodata="cdata_init" data="data_init" bss="bss_init"
 
+#ifdef C65
+// The C65 start-up is c65/start.s (it calls the Calypsi start-up chain and sets the hardware up).
+#else
 /**
  * @brief Callback from startup code to do low-level initialisation
  *
@@ -109,6 +112,8 @@ void __low_level_init(void)
   relocate_runtime();
 }
 
+#endif
+
 /**
   * @brief Initialises all submodules
   *
@@ -151,6 +156,11 @@ void global_init(void)
   // load and init sound module (depends on use_sid_sounds, which gets set during vm_init() when loading the index)
   MAP_CS_DISKIO
   
+#ifdef C65
+  // SID only: no bootflag choice, no mod sound, no 68000 emulation
+  diskio_load_file(0, "M14", (uint8_t __far *)(0x16000)); // load sid sound code
+  c64_sound_init();
+#else
   // If use_sid_sounds is 1 at this point, then we at least have found the required 60.LFL for the SID sounds.
   // Now check whether it was actually configured to use them via the bootflags and decide on which player
   // module to load and initialise.
@@ -167,6 +177,7 @@ void global_init(void)
     diskio_load_file(0, "M14", (uint8_t __far *)(0x16000)); // load sid sound code
     c64_sound_init();
   }
+#endif
 }
 
 static void read_bootflags(void)

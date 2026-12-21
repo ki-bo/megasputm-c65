@@ -95,6 +95,8 @@ void debug_msg2(char* msg)
 #endif
 }
 
+#ifndef C65
+// The C65 has DMA helpers and software maths of its own.
 void __far *memcpy_to_bank(void __far *dest, const void *src, size_t n)
 {
   global_dma.no_opt.end_of_options = 0;
@@ -280,4 +282,4 @@ void restore_math_registers(void)
     }
   }
 }
-
+#endif // C65

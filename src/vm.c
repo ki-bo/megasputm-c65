@@ -112,7 +112,9 @@ uint8_t sentence_length;
 uint8_t inventory_pos;
 uint8_t last_selected_actor;
 
+#ifndef C65
 uint8_t use_sid_sounds;
+#endif
 
 #define SAVEGAME_VERSION 3
 static const uint8_t savegame_magic[] = {'M', '6', '5', 'Z', 'A', 'K', 'M'};

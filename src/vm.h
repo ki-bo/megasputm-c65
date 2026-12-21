@@ -238,7 +238,12 @@ extern uint16_t         obj_id[MAX_OBJECTS];
 extern uint8_t          ntsc;
 extern uint8_t          inventory_pos;
 extern uint8_t          last_selected_actor;
+#ifdef C65
+// SID only: mod sound and the 68000 emulation are dropped, the compiler removes the mod branches.
+#define use_sid_sounds 1
+#else
 extern uint8_t          use_sid_sounds;
+#endif
 
 extern uint8_t          debug_scripts;
 

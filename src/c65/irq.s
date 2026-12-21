@@ -4,6 +4,13 @@
 ;;; asm of ours with the same rule: no `_Zp`, no C; they are empty stubs until their units exist.
 ;;; Raster interrupts per frame: lines 244, 59, 187, 236 split the display (registers and the next line
 ;;; only), line 252 (vblank) flips the planes if asked and does the frame work. One vector, a state machine.
+;;; Catch-up: a handler held back by a DMA job or an IRQ-off section can start after the next state's line; the
+;;; compare then never matches in this frame, the chain would slip a whole frame per state. So after
+;;; arming, a handler that finds the armed line passed runs the next state at once: every state, the frame counter
+;;; too, runs once a frame as long as no hold lasts a frame.
+;;; Work map: the strip decoders map the REC over $8000-$dfff with interrupts on (strip.s); block 6 then hides the I/O.
+;;; A handler that finds block 6 in map_regs (bit 6 of its Z byte) maps the upper region out on entry (code, vector,
+;;; zdata and stack stay visible: $0000-$7fff and $e000-$ffff are not in the work map) and maps it back on leaving.
 
 		.rtmodel	cpu, "*"
 
@@ -31,6 +38,7 @@ last_raster_irq_counter: .space	1			; irq_wait_for_jiffy_timer's static
 split_next_line: .space	1			; the line the next raster interrupt is armed for (the dispatcher reads it)
 irq_state:	.space		1			; 0 line 244, 1 line 59, 2 line 187, 3 line 236, 4 line 252
 irq_max_delay:	.space		5			; most lines a handler started late, per state (measuring)
+catch_lo:	.space		2			; irq_catch_up: the line now, then the lines to the armed line
 
 ;;; void irq_setup_handlers(void);   (irq.c:33) Vectors in RAM ($01 = $35), raster interrupt at line 244 (the first
 ;;; split), the CIA interrupts off. Interrupts stay disabled (I set) until the VM starts. After gfx_init (display.s).
@@ -93,9 +101,10 @@ irq_wait_vsync:
 
 ;;; void irq_main_handler(void);   (irq.c:103) The raster interrupt: the display splits and, every frame at
 ;;; line 252, the frame counter, jiffies, script watchdog, cursor, sound. Stays in code_main: always visible.
-;;; Entry: save, acknowledge, note how many lines late (irq_max_delay), jump by state. A split handler writes registers,
+;;; Entry: save, the I/O mapped in under the work map, acknowledge, note how many lines late (irq_max_delay), jump by state. A split handler writes registers,
 ;;; arms the next line and leaves: the MAP is not touched there.
-;;; Cycles: entry 62 + split 24..30 + exit 24 (about 112 of a 141 cycle line); vblank: see the units behind the hooks.
+;;; Cycles: entry 62 + split 24..30 + catch-up 45 + exit 24, the registers written by cycle 92, + about 5 each on entry
+;;; and exit for the work map test (+ about 15 each under the work map); vblank: see the units behind the hooks.
 		.public		irq_main_handler
 irq_main_handler:
 		pha
@@ -106,12 +115,19 @@ irq_main_handler:
 		pha
 		lda		#0
 		tab
-		lda		0xd019
+		bbr6		zp:map_regs+3,1$	; block 6 mapped (the work map): out with the upper region, I/O back
+		lda		zp:map_regs
+		ldx		zp:map_regs+1
+		ldy		#0
+		ldz		#0
+		map
+		eom
+1$:		lda		0xd019
 		and		#0x01
 		lbeq		irq_leave		; not a raster interrupt: ignore (the MAP is untouched)
 		lda		#0x01
 		sta		0xd019			; acknowledge
-		ldx		irq_state
+irq_dispatch:	ldx		irq_state
 		lda		0xd012			; lines late: the line now - the armed line
 		sec
 		sbc		split_next_line
@@ -125,6 +141,7 @@ irq_main_handler:
 
 		.section	data_main
 split_table:	.word		split_top, split_on, split_off, split_end, split_vblank
+gap_in:		.byte		8, 119, 128, 49, 8	; lines from the state before to each state's line (236-244, 252-59 ...)
 
 		.section	code_main
 ;;; Line 244: text mode for rows 0-1, normal font. Armed next: 252.
@@ -164,7 +181,53 @@ split_end:	lda		#0x50
 arm:		sta		0xd012			; the next split line (bit 8 stays clear)
 		sta		split_next_line
 		stx		irq_state
-irq_leave:	pla
+		; falls through
+
+;;; irq_catch_up: the armed line passed (the lines to it, 0-311, more than from the state before to it): acknowledge
+;;; (a write of the current line sets the flag too) and run the armed state now. Else leave.
+irq_catch_up:
+1$:		lda		0xd011			; the line now, bit 8 first: read until it holds
+		and		#0x80
+		sta		catch_lo+1
+		ldy		0xd012
+		lda		0xd011
+		and		#0x80
+		cmp		catch_lo+1
+		bne		1$
+		asl		a			; bit 8 to 0/1
+		rol		a
+		sta		catch_lo+1
+		sty		catch_lo
+		sec					; lines to go = armed - now (+ 312 if negative)
+		lda		split_next_line
+		sbc		catch_lo
+		sta		catch_lo
+		lda		#0
+		sbc		catch_lo+1
+		bpl		2$
+		tax
+		clc
+		lda		catch_lo
+		adc		#.byte0 312
+		sta		catch_lo
+		txa
+		adc		#.byte1 312
+2$:		bne		3$			; 256 or more: passed (no gap is that long)
+		ldx		irq_state
+		lda		gap_in,x
+		cmp		catch_lo
+		bcs		irq_leave		; within the gap from the state before: ahead or now (the flag is set)
+3$:		lda		#0x01
+		sta		0xd019			; a flag set by the write is stale
+		lbra		irq_dispatch
+irq_leave:	bbr6		zp:map_regs+3,1$	; the work map: back to it
+		lda		zp:map_regs
+		ldx		zp:map_regs+1
+		ldy		zp:map_regs+2
+		ldz		map_regs+3
+		map
+		eom
+1$:		pla
 		tab					; B back
 		plz
 		ply
@@ -193,8 +256,7 @@ split_vblank:	lda		#LINE_ON
 		sta		0xd036
 		lda		#0
 		sta		display_flip_request
-2$:		lda		#0x80
-		sta		dma_splits_on		; code_main is here: the dispatcher cuts jobs from now on
+2$:		smb7		zp:dma_splits_on	; code_main is here: the dispatcher cuts jobs from now on
 		smb7		zp:util_flags		; UTIL_FLAGS_IS_IRQ
 		inc		raster_irq_counter
 		lda		jiffy_quarters
@@ -234,13 +296,16 @@ split_vblank:	lda		#LINE_ON
 		bne		7$
 		jsr		c64_sound_update
 7$:		rmb7		zp:util_flags
-		lda		zp:map_regs		; MAP back from the shadow
-		ldx		zp:map_regs+1
+		lda		zp:map_regs		; MAP back from the shadow, the upper region out under the work map (the
+		ldx		zp:map_regs+1		; catch-up reads the VIC; irq_leave maps it back)
 		ldy		zp:map_regs+2
 		ldz		map_regs+3
-		map
+		bbr6		zp:map_regs+3,8$
+		ldy		#0
+		ldz		#0
+8$:		map
 		eom
-		lbra		irq_leave
+		lbra		irq_catch_up		; line 59 passed in a late frame work: run it now
 
 		.section	data_main
 ;;; $d033-$d036 of the plane set shown: even planes bank A, odd bank B, 8 KB slots of the VIC window (display.s)

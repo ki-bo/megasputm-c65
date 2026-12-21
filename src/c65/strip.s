@@ -16,7 +16,8 @@
 ;;;   +0 RLE offset (16 bit) | +2 rows left of the run crossing into the strip | +3 its routine index |
 ;;;   +4 mask offset (16 bit) | +6 mask count byte left (bit 7 fill) | +7 flag: keep run in column 0 (needs the strip to
 ;;;   its left); +8-15 the same of the next strip, written here
-;;; Interrupts: off while the work map is in (blocks 4-6 hide the I/O at $d000-$dfff). A decoder sets B to row pages: variables are absolute (zdata, above the window).
+;;; Interrupts: on. Blocks 4-6 hide the I/O at $d000-$dfff; the raster handler maps them out while it runs (irq.s).
+;;; A decoder sets B to row pages: variables are absolute (zdata, above the window).
 ;;; Pixels: a pixel of colour c in column x sets or clears bits 7-x .. 0 of the row's four bytes (TSB/TRB on the base page
 ;;; B = page, mask in A = $ff >> x): the colour smears to the right, so a keep run (the pixel repeated to the left: 75 %
 ;;; of all pixels) only moves the row. Column 0 writes all 8 bits. A keep run in column 0 takes bit 0 of the strip
@@ -78,11 +79,12 @@ strip_mask_rows: .space		2			; Out of strip_decode_mask: bit r = cell row r of t
 		.public		strip_mask_limit
 strip_mask_limit: .space	1			; In to strip_decode_mask: rows of a column: 128, an object's h * 8
 
-;;; workmap: the work area over $8000-$dfff (upper MAP region), the caller's map saved, interrupts off (the work area
-;;; hides the I/O area; a decoder runs a few ms: the splits come late, room entry only). B = 0. Uses A, X, Y, Z.
+;;; workmap: the work area over $8000-$dfff (upper MAP region), the caller's map saved. Interrupts stay on: a handler
+;;; that finds block 6 in map_regs maps it out for the I/O (irq.s); shadow and MAP change together under SEI, so the
+;;; handler never sees one without the other. B = 0. Uses A, X, Y, Z.
 workmap:	.macro
-		php				; interrupts off while the work area hides the I/O at $d000-$dfff (blocks 4-6): the
-		sei				; handlers would read and write the REC instead of the VIC
+		php
+		sei				; map_regs and the MAP change as one (irq.s reads the shadow)
 		ldx		#3
 1$:		lda		zp:map_regs,x
 		sta		wk_save,x
@@ -95,11 +97,14 @@ workmap:	.macro
 		lda		zp:map_regs
 		ldx		zp:map_regs+1
 		map
-		eom				; interrupts are held from MAP to here
+		eom
+		plp				; the caller's interrupt flag
 		.endm
 
 ;;; workunmap: the caller's map again. B = 0. Uses A, X, Y, Z.
 workunmap:	.macro
+		php
+		sei				; map_regs and the MAP change as one
 		ldx		#3
 1$:		lda		wk_save,x
 		sta		zp:map_regs,x

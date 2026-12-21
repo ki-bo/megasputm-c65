@@ -7,7 +7,8 @@
 ;;; at least 3 lines of bytes (COPY 192, MIX 96, SWAP 96, FILL 384), a long window gives longer parts. A job with
 ;;; modulo on a side is cut by rows (at most 255 bytes a part, at least one row). Run as given: INT, CHAIN, a down
 ;;; side, XY mode (the units that use INT or XY see to their size themselves), and every job
-;;; while the splits are off (start-up, display off).  The caller's list is not changed.
+;;; while the splits are off (start-up, display off).  The caller's list is not changed.  Jobs of a size known at compile
+;;; time (the gfx units) skip the cutter: dma_run_whole.
 
 		.rtmodel	cpu, "*"
 
@@ -16,34 +17,36 @@
 
 DMA_SLACK:	.equ		3			; lines a part may end after the next split line
 
-		.section	zdata,bss
+		.section	zzpage,bss			; the flag and what the part loop touches per part or row
 		.public		dma_splits_on
-dma_splits_on:	.space		1			; bit 7: raster splits run (set by the line 252 handler, irq.s)
-dma_list:	.space		12			; working copy of the list
+dma_splits_on:	.space		1			; bit 7: raster splits run (smb7 by the line 252 handler, irq.s)
 dma_rest:	.space		2			; bytes (linear) or rows (modulo) left; 0 at the start: 65,536
-dma_job:	.space		2			; units of this part
+dma_job:	.space		2			; units of this part; dma_run_whole: count - 1 for the repair
 dma_limit:	.space		2			; units one part may take now
-dma_step_src:	.space		2			; source and destination step per unit (per row on a modulo side)
-dma_step_dst:	.space		2
 dma_kind:	.space		1			; 0 linear, else modulo (rows)
 dma_moves:	.space		1			; bit 0 the source moves on, bit 1 the destination (hold, FILL)
 dma_tmp:	.space		1
 
-;;; void dma_init(void);   (dma.c) Splits off; never writes $d703. Uses: A.
+		.section	zdata,bss
+dma_list:	.space		12			; working copy of the list
+dma_step_src:	.space		2			; source and destination step per unit (per row on a modulo side)
+dma_step_dst:	.space		2
+		.public		dma_int_repairs
+dma_int_repairs: .space	1			; dma_run_whole: INT jobs stuck with one byte left (measuring)
+
+;;; void dma_init(void);   (dma.c) Splits off; never writes $d703. Uses: -. B = 0.
 		.section	code_init
 		.public		dma_init
-dma_init:	lda		#0
-		sta		dma_splits_on
+dma_init:	rmb7		zp:dma_splits_on
 		rts
 
 ;;; void dma_trigger(const void *dma_list);   (dma.c) The list at _Zp[0-1] (bank 0) runs as a whole job, or in parts
 ;;; (dma_split_run). $d702, $d701, $d700 last. In the runtime: far.s calls it at start-up, before
-;;; code_main is loaded.  Uses: A (direct); the parts: A, X, Y, Z, dma_* variables, no _Zp.
+;;; code_main is loaded.  Uses: A (direct); the parts: A, X, Y, Z, dma_* variables, no _Zp. B = 0.
 ;;; Cycles: 22 direct. Split path: about 330 once, +95 per further part, besides the jobs (12 + 1..4 per byte each).
 		.section	code
 		.public		dma_trigger, dma_direct
-dma_trigger:	bit		dma_splits_on
-		bmi		dma_dispatch
+dma_trigger:	bbs7		zp:dma_splits_on,dma_dispatch
 dma_direct:	lda		#0			; the job as given
 		sta		0xd702
 		lda		zp:_Zp+1
@@ -60,6 +63,76 @@ memcpy_chipram:	jmp		memcpy_far
 
 		.section	code_main
 
+;;; void dma_run_whole(void *dma_list);   A job of fixed size that the caller knows not to need the cutter:
+;;; a linear COPY (CMD_LO 0, CMD_HI 0) runs as one INT job, resumed here by reads of $d703, so the raster
+;;; handlers get in; any other job, and every job under SEI (an INT job would crawl a byte per read), runs plain and
+;;; whole (dma_direct). Stuck with one byte left (busy twice with no raster handler between):
+;;; cancel, the last byte by a plain job. The list at _Zp[0-1] (bank 0) is changed: CMD_LO, and on a repair count and
+;;; addresses.  Uses: A, X, Z. B = 0.
+;;; Cycles: about 45 besides the job, +40 per suspend (the handler not counted).
+		.public		dma_run_whole
+		.extern		irq_state
+dma_run_whole:	ldz		#9
+		lda		(zp:_Zp),z		; CMD_HI: modulo or hold on a side
+		bne		dma_whole_plain
+		ldz		#0
+		lda		(zp:_Zp),z		; CMD_LO: COPY, no flags
+		bne		dma_whole_plain
+		php
+		pla
+		and		#0x04			; I set: no handler would resume it
+		bne		dma_whole_plain
+		lda		#0x80			; INT
+		sta		(zp:_Zp),z
+		jsr		dma_direct		; the job runs until a raster interrupt, which is taken behind it
+1$:		ldx		irq_state		; a handler run changes the state (irq.s)
+		lda		0xd703			; status; a suspended job resumes
+		bpl		dma_whole_done	; done
+		lda		0xd703			; again, after the handler of the suspend ran
+		bpl		dma_whole_done
+		cpx		irq_state
+		bne		1$			; suspended by another interrupt: on
+		sta		0xd703			; stuck with one byte left: cancel
+		inc		dma_int_repairs
+		ldz		#1			; dma_job = count - 1
+		lda		(zp:_Zp),z
+		sec
+		sbc		#1
+		sta		zp:dma_job
+		inz
+		lda		(zp:_Zp),z
+		sbc		#0
+		sta		zp:dma_job+1
+		ldz		#3
+		jsr		dma_add_job		; source + count - 1
+		ldz		#6
+		jsr		dma_add_job		; destination + count - 1, Z = 8
+		ldz		#2
+		lda		#0
+		sta		(zp:_Zp),z		; count 1 (Z = 2: its high byte)
+		dez
+		inc		a
+		sta		(zp:_Zp),z
+		ldz		#0
+		dec		a
+		sta		(zp:_Zp),z		; CMD_LO: plain COPY
+dma_whole_plain: jmp		dma_direct
+dma_whole_done:	ldz		#0
+		lda		#0
+		sta		(zp:_Zp),z		; CMD_LO: plain COPY again
+		rts
+
+;;; dma_add_job (private): the address at _Zp[0-1] + Z (16 bits) += dma_job. Out: Z + 1. Uses: A, Z.
+dma_add_job:	clc
+		lda		(zp:_Zp),z
+		adc		zp:dma_job
+		sta		(zp:_Zp),z
+		inz
+		lda		(zp:_Zp),z
+		adc		zp:dma_job+1
+		sta		(zp:_Zp),z
+		rts
+
 ;;; dma_split_run: dma_trigger while the splits run. In: the list at _Zp[0-1]. Uses: A, X, Y, Z.
 dma_split_run:	ldx		#0			; copy the list: the parts change count and addresses
 		ldz		#0
@@ -74,16 +147,16 @@ dma_split_run:	ldx		#0			; copy the list: the parts change count and addresses
 		lbne		dma_direct
 		lda		dma_list+9		; CMD_HI: modulo and hold bits of both sides
 		and		#0x0f
-		sta		dma_kind
+		sta		zp:dma_kind
 		and		#0x03
 		cmp		#0x03			; hold and modulo on the source: XY
 		lbeq		dma_direct
-		lda		dma_kind
+		lda		zp:dma_kind
 		and		#0x0c
 		cmp		#0x0c			; the same on the destination
 		lbeq		dma_direct
 		lda		#3			; both sides move on, unless hold, or FILL (no source)
-		sta		dma_moves
+		sta		zp:dma_moves
 		lda		dma_list+9
 		and		#0x02
 		bne		2$
@@ -91,29 +164,29 @@ dma_split_run:	ldx		#0			; copy the list: the parts change count and addresses
 		and		#0x03
 		cmp		#0x03
 		bne		3$
-2$:		dec		dma_moves		; source stays
+2$:		dec		zp:dma_moves		; source stays
 3$:		lda		dma_list+9
 		and		#0x08
 		beq		4$
-		lda		dma_moves
+		lda		zp:dma_moves
 		and		#0x01
-		sta		dma_moves		; destination stays
-4$:		lda		dma_kind
+		sta		zp:dma_moves		; destination stays
+4$:		lda		zp:dma_kind
 		and		#0x05			; a modulo side?
-		sta		dma_kind
+		sta		zp:dma_kind
 		bne		5$
 		lda		dma_list+1		; linear: the bytes left (0: 65,536)
-		sta		dma_rest
+		sta		zp:dma_rest
 		lda		dma_list+2
-		sta		dma_rest+1
+		sta		zp:dma_rest+1
 		bra		dma_next
 5$:		lda		dma_list+2		; modulo: the rows left (0: 256)
-		sta		dma_rest
+		sta		zp:dma_rest
 		lda		#0
-		sta		dma_rest+1
-		lda		dma_rest
+		sta		zp:dma_rest+1
+		lda		zp:dma_rest
 		bne		6$
-		inc		dma_rest+1
+		inc		zp:dma_rest+1
 6$:		ldx		#0			; step per row of the source, then of the destination
 		ldy		#0x01
 		jsr		dma_row_step
@@ -124,31 +197,31 @@ dma_split_run:	ldx		#0			; copy the list: the parts change count and addresses
 
 ;;; The part loop: units a part may take now, this part, trigger, step the addresses.
 dma_next:	jsr		dma_units
-		lda		dma_rest		; the whole rest if it fits (rest 0 = 65,536 never does)
-		ora		dma_rest+1
+		lda		zp:dma_rest		; the whole rest if it fits (rest 0 = 65,536 never does)
+		ora		zp:dma_rest+1
 		beq		1$
-		lda		dma_rest
-		cmp		dma_limit
-		lda		dma_rest+1
-		sbc		dma_limit+1
+		lda		zp:dma_rest
+		cmp		zp:dma_limit
+		lda		zp:dma_rest+1
+		sbc		zp:dma_limit+1
 		bcs		1$			; rest >= limit
-		lda		dma_rest
-		sta		dma_job
-		lda		dma_rest+1
-		sta		dma_job+1
+		lda		zp:dma_rest
+		sta		zp:dma_job
+		lda		zp:dma_rest+1
+		sta		zp:dma_job+1
 		bra		2$
-1$:		lda		dma_limit
-		sta		dma_job
-		lda		dma_limit+1
-		sta		dma_job+1
-2$:		lda		dma_kind
+1$:		lda		zp:dma_limit
+		sta		zp:dma_job
+		lda		zp:dma_limit+1
+		sta		zp:dma_job+1
+2$:		lda		zp:dma_kind
 		bne		3$
-		lda		dma_job			; linear: bytes
+		lda		zp:dma_job			; linear: bytes
 		sta		dma_list+1
-		lda		dma_job+1
+		lda		zp:dma_job+1
 		sta		dma_list+2
 		bra		4$
-3$:		lda		dma_job			; modulo: rows
+3$:		lda		zp:dma_job			; modulo: rows
 		sta		dma_list+2
 4$:		lda		#0
 		sta		0xd702
@@ -157,26 +230,26 @@ dma_next:	jsr		dma_units
 		lda		#.byte0 dma_list
 		sta		0xd700			; the part runs
 		sec					; rest -= part
-		lda		dma_rest
-		sbc		dma_job
-		sta		dma_rest
-		lda		dma_rest+1
-		sbc		dma_job+1
-		sta		dma_rest+1
-		ora		dma_rest
+		lda		zp:dma_rest
+		sbc		zp:dma_job
+		sta		zp:dma_rest
+		lda		zp:dma_rest+1
+		sbc		zp:dma_job+1
+		sta		zp:dma_rest+1
+		ora		zp:dma_rest
 		beq		dma_done
-		lda		dma_kind
+		lda		zp:dma_kind
 		bne		5$
-		lda		dma_job			; linear: both sides step by the part, once
+		lda		zp:dma_job			; linear: both sides step by the part, once
 		sta		dma_step_src
 		sta		dma_step_dst
-		lda		dma_job+1
+		lda		zp:dma_job+1
 		sta		dma_step_src+1
 		sta		dma_step_dst+1
 		ldx		#1
 		bra		6$
-5$:		ldx		dma_job			; modulo: the row steps, once per row of the part
-6$:		lda		dma_moves
+5$:		ldx		zp:dma_job			; modulo: the row steps, once per row of the part
+6$:		lda		zp:dma_moves
 		lsr		a			; bit 0: the source moves on
 		bcc		7$
 		clc
@@ -188,7 +261,7 @@ dma_next:	jsr		dma_units
 		sta		dma_list+4
 		bcc		7$
 		inc		dma_list+5
-7$:		lda		dma_moves
+7$:		lda		zp:dma_moves
 		and		#0x02
 		beq		8$
 		clc
@@ -237,18 +310,18 @@ dma_row_step:	lda		dma_list+1		; columns (0 = 256)
 dma_units:
 1$:		lda		0xd011			; the raster line, bit 8 first: read until it holds
 		and		#0x80
-		sta		dma_tmp
+		sta		zp:dma_tmp
 		ldx		0xd012
 		lda		0xd011
 		and		#0x80
-		cmp		dma_tmp
+		cmp		zp:dma_tmp
 		bne		1$
-		lda		dma_tmp
+		lda		zp:dma_tmp
 		bne		5$			; line 256-311
 		lda		split_next_line
-		stx		dma_tmp
+		stx		zp:dma_tmp
 		sec
-		sbc		dma_tmp			; lines to go
+		sbc		zp:dma_tmp			; lines to go
 		bcs		8$
 		cmp		#0xf0			; the split line passed by up to 16: it is due
 		bcs		7$
@@ -257,52 +330,52 @@ dma_units:
 		clc
 		adc		#56
 		bcs		6$
-		stx		dma_tmp
+		stx		zp:dma_tmp
 		sec
-		sbc		dma_tmp
+		sbc		zp:dma_tmp
 		bra		8$
 6$:		lda		#255			; far away
 		bra		8$
 7$:		lda		#0
 8$:		clc
 		adc		#DMA_SLACK
-		sta		dma_limit
+		sta		zp:dma_limit
 		lda		#0
 		rol		a			; carry of the sum
-		sta		dma_limit+1
+		sta		zp:dma_limit+1
 		lda		dma_list
 		and		#0x03
 		tax
 		ldy		dma_shift,x
-9$:		asl		dma_limit
-		rol		dma_limit+1
+9$:		asl		zp:dma_limit
+		rol		zp:dma_limit+1
 		dey
 		bne		9$
-		lda		dma_kind
+		lda		zp:dma_kind
 		beq		dma_units_end
-		lda		dma_limit+1		; modulo: rows = bytes (at most 255) / columns, at least 1
+		lda		zp:dma_limit+1		; modulo: rows = bytes (at most 255) / columns, at least 1
 		beq		10$
 		lda		#255
-		sta		dma_limit
+		sta		zp:dma_limit
 10$:		lda		dma_list+1
 		beq		13$			; 256 columns: one row
 		ldx		#8
 		lda		#0
-11$:		asl		dma_limit
+11$:		asl		zp:dma_limit
 		rol		a
 		bcs		12$
 		cmp		dma_list+1
 		bcc		14$
 12$:		sbc		dma_list+1
-		inc		dma_limit
+		inc		zp:dma_limit
 14$:		dex
 		bne		11$
-		lda		dma_limit
+		lda		zp:dma_limit
 		bne		15$
 13$:		lda		#1
-15$:		sta		dma_limit
+15$:		sta		zp:dma_limit
 		lda		#0
-		sta		dma_limit+1
+		sta		zp:dma_limit+1
 dma_units_end:	rts
 
 		.section	data_main

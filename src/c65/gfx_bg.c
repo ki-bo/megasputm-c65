@@ -28,6 +28,8 @@
 #define SRCMAX        1040           // a strip has at most 1026 RLE bytes (strip.s)
 #define ROOM_OFFSET   960            // the room is bytes 960-6079 of a plane slot
 #define ENTRY_SIZE    8
+#define WORK_CLEAR_SIZE 0x4300       // the pixel rows of the decode work area (strip.s)
+#define WORK_CLEAR_PART 0x0200       // a FILL part of gfx_work_clear: 524 cycles
 
 #define DMA_FILL      0x03
 
@@ -36,7 +38,9 @@ extern volatile uint8_t display_flip_request;
 extern volatile uint8_t display_shown_buffer;
 // vm.c
 extern uint8_t room_res_slot;
+// dma.s
 extern void dma_direct(const void *dma_list);
+extern void dma_run_whole(void *dma_list);
 
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="zdata"
 
@@ -118,7 +122,8 @@ void fwd_gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
   gfx_copy_palette(dst_palette, src_idx, dst_idx);
 }
 
-/** One COPY job through the dispatcher's direct path (code_main: the gfx units call it from their banks). */
+/** One COPY job of a size the caller knows (code_main: the gfx units call it from their banks), whole, no cutter:
+ *  a linear one as an INT job, so the raster handlers get in; a modulo one (at most 128 bytes) plain. */
 void gfx_dma_copy(uint16_t count, uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_bank,
                   uint8_t cmd_hi, uint16_t modulo)
 {
@@ -134,7 +139,7 @@ void gfx_dma_copy(uint16_t count, uint16_t src, uint8_t src_bank, uint16_t dst, 
   dma_list[9] = cmd_hi;
   dma_list[10] = (uint8_t)modulo;
   dma_list[11] = (uint8_t)(modulo >> 8);
-  dma_direct(dma_list);                /* room entry: the jobs run whole, the raster splits come late meanwhile */
+  dma_run_whole(dma_list);
 }
 
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
@@ -239,22 +244,29 @@ void gfx_work_seed_left(uint8_t strip, uint8_t y)
   }
 }
 
-/** The pixel rows of the decode work area to 0 (colour 0 for a keep run in column 0 of an object image, strip.s). */
+/** The pixel rows of the decode work area to 0 (colour 0 for a keep run in column 0 of an object image, strip.s). A FILL
+ *  is not exact when suspended (no INT): parts of 512 bytes (3.7 lines with the planes on), one plain job
+ *  each, so a raster handler waits at most one part. */
 void gfx_work_clear(void)
 {
   dma_list[0] = DMA_FILL;
-  dma_list[1] = (uint8_t)0x4300;
-  dma_list[2] = (uint8_t)(0x4300 >> 8);
+  dma_list[1] = 0;
+  dma_list[2] = WORK_CLEAR_PART >> 8;
   dma_list[3] = 0;
   dma_list[4] = 0;
   dma_list[5] = 0;
   dma_list[6] = 0;
-  dma_list[7] = 0;
   dma_list[8] = gfx_bank_decode;
   dma_list[9] = 0;
   dma_list[10] = 0;
   dma_list[11] = 0;
-  dma_direct(dma_list);                // whole, before the decoders read the rows
+  for (uint8_t page = 0; page < WORK_CLEAR_SIZE >> 8; page += WORK_CLEAR_PART >> 8) {
+    if (page == (WORK_CLEAR_SIZE >> 8) - 1) {
+      dma_list[2] = 1;                 // the last part: page $42 alone
+    }
+    dma_list[7] = page;
+    dma_direct(dma_list);
+  }
 }
 
 /** The mask column of strip s in the cache changed (object masks stamped): its cell rows with mask bits again. */

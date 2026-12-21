@@ -59,8 +59,7 @@ c65_start:	sei
 		sta		0xdd0d
 		lda		0xdc0d
 		lda		0xdd0d
-		lda		#0
-		sta		dma_splits_on		; the dispatcher (dma.s) runs jobs as given until the splits run
+		rmb7		zp:dma_splits_on	; the dispatcher (dma.s) runs jobs as given until the splits run
 		lda		#0			; map_regs = 0, then the MAP from the shadow
 		sta		zp:map_regs
 		sta		zp:map_regs+1

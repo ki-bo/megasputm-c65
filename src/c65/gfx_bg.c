@@ -28,8 +28,6 @@
 #define SRCMAX        1040           // a strip has at most 1026 RLE bytes (strip.s)
 #define ROOM_OFFSET   960            // the room is bytes 960-6079 of a plane slot
 #define ENTRY_SIZE    8
-#define WORK_CLEAR_SIZE 0x4300       // the pixel rows of the decode work area (strip.s)
-#define WORK_CLEAR_PART 0x0200       // a FILL part of gfx_work_clear: 524 cycles
 
 #define DMA_FILL      0x03
 
@@ -46,9 +44,14 @@ extern void dma_run_whole(void *dma_list);
 
 static uint8_t dma_list[12];                 // the DMA list: bank 0 chip RAM (zdata)
 
-#pragma clang section bss="bss_gfx"
+#pragma clang section bss="zdata"
 
+// in zdata: the cel unit (bank code_actor) reads them
 uint8_t room_strips;                         // W: strips of the room, 0 = no room (room 0, "the void")
+uint8_t mask_rows_lo[MAX_STRIPS];            // per strip the cell rows with mask bits (actors)
+uint8_t mask_rows_hi[MAX_STRIPS];
+
+#pragma clang section bss="bss_gfx"
 static uint16_t image_card;                  // heap card offset of the image RLE, of the mask RLE
 static uint16_t mask_card;
 static uint8_t draw_buffer;                  // the plane set gfx_draw_bg writes
@@ -56,8 +59,6 @@ uint8_t cache_bank[5];                // DMA bank and address of plane p of the 
 uint16_t cache_base[5];
 uint16_t cache_row_stride;            // 8 W: bytes of a cell row in a plane
 static uint8_t strip_table[(MAX_STRIPS + 1) * ENTRY_SIZE];
-static uint8_t mask_rows_lo[MAX_STRIPS];     // per strip the cell rows with mask bits (actors)
-static uint8_t mask_rows_hi[MAX_STRIPS];
 
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
 /** The 16 colours of the engine (gfx.c palette_red/green/blue, 4 bit): the text palette 0, the source of the room
@@ -102,7 +103,7 @@ void gfx_reset_room_palette(void)
 }
 
 /** @brief Copies colour src_idx of the text palette to colour dst_idx of a palette. Palette 14 is the room palette
- *  (RoomColor); the actor palettes belong to the cel decoder. */
+ *  (RoomColor); the actor palettes are colour tables of the cel decoder (gfx_cmap.c). */
 void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
   if (dst_palette == 14) {
@@ -110,6 +111,9 @@ void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
     PALETTE_RED[dst_idx & 15]   = ega_red[src_idx & 15];
     PALETTE_GREEN[dst_idx & 15] = ega_green[src_idx & 15];
     PALETTE_BLUE[dst_idx & 15]  = ega_blue[src_idx & 15];
+  }
+  else {
+    gfx_actor_copy_palette(dst_palette, src_idx, dst_idx);
   }
 }
 
@@ -226,50 +230,6 @@ void gfx_strip_restore(uint8_t strip)
   decode_mask_strip(strip);
 }
 
-/** The pixel rows of the decode work area get the room strip s (clean, decoded as gfx_strip_restore does), moved up by y
- *  cell rows: rows 0.. are the pixel rows y * 8.. of the room, so a keep run in column 0 of an object image at y takes
- *  its left neighbour (bit 0 of the rows, strip.s k0). */
-void gfx_work_seed_left(uint8_t strip, uint8_t y)
-{
-  uint8_t first = strip;
-
-  while (first != 0 && strip_table[(uint16_t)first * ENTRY_SIZE + 7] != 0) {
-    --first;
-  }
-  for (; first != strip; ++first) {
-    decode_image_strip_to_lin(first, first != 0);
-  }
-  decode_image_strip_to_lin(strip, strip != 0);
-  if (y != 0) {                                      // a page holds two rows: 4 pages a cell row
-    gfx_dma_copy((uint16_t)(16 - y) << 10, (uint16_t)y << 10, gfx_bank_decode, 0, gfx_bank_decode, 0, 0);
-  }
-}
-
-/** The pixel rows of the decode work area to 0 (colour 0 for a keep run in column 0 of an object image, strip.s). A FILL
- *  is not exact when suspended (no INT): parts of 512 bytes (3.7 lines with the planes on), one plain job
- *  each, so a raster handler waits at most one part. */
-void gfx_work_clear(void)
-{
-  dma_list[0] = DMA_FILL;
-  dma_list[1] = 0;
-  dma_list[2] = WORK_CLEAR_PART >> 8;
-  dma_list[3] = 0;
-  dma_list[4] = 0;
-  dma_list[5] = 0;
-  dma_list[6] = 0;
-  dma_list[8] = gfx_bank_decode;
-  dma_list[9] = 0;
-  dma_list[10] = 0;
-  dma_list[11] = 0;
-  for (uint8_t page = 0; page < WORK_CLEAR_SIZE >> 8; page += WORK_CLEAR_PART >> 8) {
-    if (page == (WORK_CLEAR_SIZE >> 8) - 1) {
-      dma_list[2] = 1;                 // the last part: page $42 alone
-    }
-    dma_list[7] = page;
-    dma_direct(dma_list);
-  }
-}
-
 /** The mask column of strip s in the cache changed (object masks stamped): its cell rows with mask bits again. */
 void gfx_strip_mask_update(uint8_t strip)
 {
@@ -367,6 +327,21 @@ void gfx_draw_bg(uint8_t lights)
     }
     return;
   }
+  if (!objects_pass_is_full()) {
+    gfx_window_copy();                                   // a full redraw copies once, after the canvas (gfx_end_redraw)
+  }
+}
+
+/**
+  * @brief The window of the room cache into the back buffer (the copy of gfx_draw_bg).
+  *
+  * The back buffer is the plane set that is not shown: gfx_draw_bg waited for a pending flip.
+  *
+  * Code section: code_gfx
+  */
+void gfx_window_copy(void)
+{
+  actor_drawn[draw_buffer] = 0;                          // no actor is left in it (gfx_actor.c)
   uint16_t left = (uint16_t)(camera_x - 20) << 3;       // byte offset of the window's first cell in a cell row
   dma_list[0] = DMA_COPY;                                // dma_run_whole leaves a plain COPY
   dma_list[9] = 0;

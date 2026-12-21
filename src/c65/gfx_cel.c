@@ -1,0 +1,200 @@
+/* MEGASPUTM on the C65: the cel decoder's side of the actor unit.
+ *
+ * The cel cache: a cel is decoded when gfx_actor.c asks for it and it is not there (cel.s: the runs into the work area;
+ * here: the RLE from the heap into cel_stage, the work area cleared, the planes gathered, the mask = OR of the planes).
+ * Key: costume, cel offset, mirrored, colour table. A ring of 12 KB in the actor scratch bank ($a000-$cfff, the scratch
+ * planes of gfx_actor.c are below, its pose cache above); an entry the ring overwrites is dropped.
+ *
+ * Code section: code_actor2 (the bank at $1a000, called through map.s cel_get_far); it sees no data of the other bank.
+ */
+#include "c65/gfx_c65.h"
+#include <stdint.h>
+
+#define CACHE_BASE     0xa000U
+#define CACHE_SIZE     0x3000U
+#define NENT           40            // cel cache entries
+#define NONE           0xff
+#define CEL_END_PAGE   0xe0          // cel.s: rows of a cel in the pages below it
+#define STAGE_SIZE     512           // cel.s cel_stage
+
+#define DMA_COPY       0x00
+#define DMA_MIX        0x01
+#define DMA_FILL       0x03
+#define MIN_OR         0xe0          // destination OR source
+
+extern const uint8_t cel_bank_heap, cel_bank_work, cel_bank_scratch;
+// cel.s
+extern uint8_t cel_stage[STAGE_SIZE];
+extern uint8_t cel_width, cel_height, cel_row_bytes, cel_mirror, cel_table, cel_black_used;
+void cel_decode(void);
+extern void dma_run_whole(void *dma_list);
+// zdata, shared with gfx_actor.c
+extern uint8_t actor_list[12];
+extern uint8_t canvas_costume, canvas_table;
+extern uint16_t cel_get_addr;
+
+#pragma clang section text="code_actor2" rodata="cdata_actor2" data="data_actor2" bss="bss_actor2"
+
+static uint8_t ent_costume[NENT];            // 0 = free
+static uint16_t ent_offset[NENT];            // cel offset in the costume
+static uint8_t ent_flags[NENT];              // bit 7 mirrored, bits 3-0 colour table id (0 default, else palette)
+static uint16_t ent_addr[NENT];              // plane 0 in the scratch bank
+static uint16_t ent_size[NENT];              // 5 planes
+static uint16_t ring_next;                   // next free byte of the ring, an offset from CACHE_BASE
+static uint8_t ent_next;                     // the entry taken next (the oldest)
+
+/** 128 / S: rows of a job of at most 128 bytes. */
+static const uint8_t rows_of_128[17] = { 0, 128, 64, 42, 32, 25, 21, 18, 16, 14, 12, 11, 10, 9, 9, 8, 8 };
+
+//-----------------------------------------------------------------------------------------------
+
+/** One DMA job from the list built here, whole. count: bytes, or with modulo/XY rows << 8 | columns. */
+static void dma_job(uint8_t command, uint16_t count, uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_bank,
+                    uint8_t cmd_hi, uint16_t modulo)
+{
+  actor_list[0] = command;
+  actor_list[1] = (uint8_t)count;
+  actor_list[2] = (uint8_t)(count >> 8);
+  actor_list[3] = (uint8_t)src;
+  actor_list[4] = (uint8_t)(src >> 8);
+  actor_list[5] = src_bank;
+  actor_list[6] = (uint8_t)dst;
+  actor_list[7] = (uint8_t)(dst >> 8);
+  actor_list[8] = dst_bank;
+  actor_list[9] = cmd_hi;
+  actor_list[10] = (uint8_t)modulo;
+  actor_list[11] = (uint8_t)(modulo >> 8);
+  dma_run_whole(actor_list);
+}
+
+/** A plain one-byte COPY before the first FILL of a sequence: a FILL behind a job with a shifted XY side is shifted
+ *  itself. A byte in the unused tail of scratch block 4. */
+static void dma_unshift(void)
+{
+  dma_job(DMA_COPY, 1, 0x9ff0, cel_bank_scratch, 0x9ff0, cel_bank_scratch, 0, 0);
+}
+
+static uint8_t cache_find(uint8_t costume, uint16_t offset, uint8_t flags)
+{
+  for (uint8_t e = 0; e < NENT; ++e) {
+    if (ent_costume[e] == costume && ent_offset[e] == offset && ent_flags[e] == flags) {
+      return e;
+    }
+  }
+  return NONE;
+}
+
+/** Room for `size` bytes in the ring: the entries it overwrites are dropped. Returns the entry slot. */
+static uint8_t cache_alloc(uint16_t size, uint16_t *addr)
+{
+  uint16_t start;
+  uint8_t slot;
+
+  if (ring_next + size > CACHE_SIZE) {
+    ring_next = 0;
+  }
+  start = ring_next;
+  ring_next += size;
+  for (uint8_t e = 0; e < NENT; ++e) {
+    if (ent_costume[e] != 0 && ent_addr[e] < CACHE_BASE + start + size && ent_addr[e] + ent_size[e] > CACHE_BASE + start) {
+      ent_costume[e] = 0;
+    }
+  }
+  slot = ent_next;
+  ent_next = (ent_next + 1 == NENT) ? 0 : ent_next + 1;
+  *addr = CACHE_BASE + start;
+  return slot;
+}
+
+
+/** Decodes a cel into the cache at `addr`: the RLE from the heap into cel_stage, the work
+ *  area cleared, the runs drawn (cel.s), the planes gathered per plane by a modulo COPY, the mask = OR of the planes. */
+static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_t mirror, uint16_t addr)
+{
+  uint8_t row_bytes = ((width + 7) >> 3) + 1;
+  uint16_t plane_size = (uint16_t)row_bytes * height;
+  uint16_t work = (uint16_t)(CEL_END_PAGE - height - 0x80) << 8;     // row 0 in the decode area
+  uint8_t columns = row_bytes * 5;
+  uint8_t per;
+
+  dma_job(DMA_COPY, STAGE_SIZE, card, cel_bank_heap, (uint16_t)cel_stage, 0, 0, 0);
+  cel_width = width;
+  cel_height = height;
+  cel_row_bytes = row_bytes;
+  cel_mirror = mirror;
+  cel_table = canvas_table;
+  // the work area: 5 planes of S bytes in each of the row pages
+  per = (row_bytes <= 8) ? 8 : 4;
+  dma_unshift();
+  for (uint8_t left = height, rows; left != 0; left -= rows) {
+    rows = (left < per) ? left : per;
+    dma_job(DMA_FILL, ((uint16_t)rows << 8) | columns, 0, 0, work + (uint16_t)(height - left) * 256, cel_bank_work, 4, 257 - columns);
+  }
+  cel_decode();
+  // planes 0-3: S bytes of each row page (source modulo 256), packed S x H
+  per = rows_of_128[row_bytes];
+  for (uint8_t plane = 0; plane < 4; ++plane) {
+    uint16_t dst = addr + plane * plane_size;
+    for (uint8_t left = height, rows; left != 0; left -= rows) {
+      rows = (left < per) ? left : per;
+      dma_job(DMA_COPY, ((uint16_t)rows << 8) | row_bytes, work + (uint16_t)(height - left) * 256 + plane * row_bytes,
+              cel_bank_work, dst + (uint16_t)(height - left) * row_bytes, cel_bank_scratch, 1, 257 - row_bytes);
+    }
+  }
+  // the mask: plane 0, then OR planes 1-3 (colour 0 is transparent: the mask is the OR of the planes)
+  dma_job(DMA_COPY, plane_size, addr, cel_bank_scratch, addr + 4 * plane_size, cel_bank_scratch, 0, 0);
+  for (uint8_t plane = 1; plane < 4; ++plane) {
+    for (uint16_t done = 0; done < plane_size; done += 96) {
+      uint16_t n = (plane_size - done < 96) ? plane_size - done : 96;
+      dma_job(DMA_MIX, n, addr + plane * plane_size + done, cel_bank_scratch, addr + 4 * plane_size + done,
+              cel_bank_scratch, MIN_OR, 0);
+    }
+  }
+  if (cel_black_used) {                      // opaque black: the 5th work plane
+    per = 96 / row_bytes;
+    for (uint8_t left = height, rows; left != 0; left -= rows) {
+      rows = (left < per) ? left : per;
+      dma_job(DMA_MIX, ((uint16_t)rows << 8) | row_bytes, work + (uint16_t)(height - left) * 256 + 4 * row_bytes,
+              cel_bank_work, addr + 4 * plane_size + (uint16_t)(height - left) * row_bytes, cel_bank_scratch,
+              MIN_OR | 1, 257 - row_bytes);
+    }
+  }
+}
+
+/** The cache address of a cel of the costume being composed (canvas_costume, canvas_table): found, or decoded now (a miss).
+ *  The result is cel_get_addr (the caller is in the other bank, map.s cel_get_far). */
+void cel_get(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint8_t mirror)
+{
+  uint8_t flags = mirror | (cmap_custom[canvas_table] ? canvas_table + 1 : 0);
+  uint8_t slot = cache_find(canvas_costume, offset, flags);
+  uint16_t addr;
+
+  if (slot == NONE) {
+    uint16_t size = (uint16_t)(((width + 7) >> 3) + 1) * height * 5;
+    slot = cache_alloc(size, &addr);
+    cel_decode_into(width, height, card, mirror, addr);
+    ent_costume[slot] = canvas_costume;
+    ent_offset[slot] = offset;
+    ent_flags[slot] = flags;
+    ent_addr[slot] = addr;
+    ent_size[slot] = size;
+  }
+  cel_get_addr = ent_addr[slot];
+}
+
+/** Drops the cel entries of the colour tables that changed (only that actor's cels) and clears
+ *  cmap_changed; gfx_actor.c has dropped the poses before. */
+void cel_drop_tables(void)
+{
+  for (uint8_t table = 0; table < CMAP_TABLES; ++table) {
+    if (cmap_changed & ((uint16_t)1 << table)) {
+      for (uint8_t e = 0; e < NENT; ++e) {
+        if ((ent_flags[e] & 15) == table + 1) {
+          ent_costume[e] = 0;
+        }
+      }
+    }
+  }
+  cmap_changed = 0;
+}
+

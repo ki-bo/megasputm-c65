@@ -42,6 +42,10 @@ static uint8_t pass_active;          // between gfx_draw_bg and gfx_end_redraw
 static uint8_t pass_full;
 static uint8_t last_camera;
 static uint8_t last_lights;
+#ifdef IRQ_LATE_CHECK
+extern uint8_t object_keep0_last;    // irq.s (zdata, the host reads it): the last object of this room whose image has a keep run in column 0 (local id) ...
+extern uint8_t object_keep0_count;   // ... and how many (development build)
+#endif
 static uint8_t object_count;         // objects registered in the room
 static uint16_t block_next;          // next free byte in the objects area
 static uint8_t object_width[MAX_OBJECTS];
@@ -65,6 +69,10 @@ static uint8_t object_entry[16];              // table entry for the decoders (s
 /** A new room: no objects registered, nothing stamped, the next pass is a full redraw. */
 void objects_room_start(void)
 {
+#ifdef IRQ_LATE_CHECK
+  object_keep0_last = NONE;
+  object_keep0_count = 0;
+#endif
   object_count = 0;
   block_next = 0;
   draw_count = 0;
@@ -125,14 +133,7 @@ static void object_decode(uint8_t id, uint8_t x, uint8_t y)
   object_decoded[id] = 1;
 
   gfx_dma_copy(WORK_RAW_SIZE, object_card[id], gfx_bank_heap, WORK_RAW, gfx_bank_decode, 0, 0);
-  // A keep run in column 0 takes the room pixel left of the object (the original; ScummVM takes colour 0). No neighbour
-  // (room column 0, below the picture) or a neighbour strip with stamps in it (not the room): colour 0, as ScummVM.
-  if (x != 0 && x <= room_strips && y < 16 && !(strip_flags[x - 1] & FLAG_STAMPED)) {
-    gfx_work_seed_left(x - 1, y);
-  }
-  else {
-    gfx_work_clear();
-  }
+  strip_clear_rows(rows);                            // a keep run in column 0 takes colour 0 (ScummVM; the original: the room pixel left)
   strip_pad_start(rows);
   strip_image_limit = rows;                          // the rows below stay the keep pad: not decoded, not gathered
   for (uint8_t i = 0; i < 16; ++i) {
@@ -144,6 +145,12 @@ static void object_decode(uint8_t id, uint8_t x, uint8_t y)
       fatal_error(ERR_OBJECT_TOO_LARGE);
     }
     strip_decode_image(strip != 0, object_entry);
+#ifdef IRQ_LATE_CHECK
+    if (strip == 0 && object_entry[7]) {             // development build: column 0 has a keep run (strip.s k0)
+      object_keep0_last = id;
+      ++object_keep0_count;
+    }
+#endif
     strip_gather();
     for (uint8_t p = 0; p < 4; ++p) {
       gfx_dma_copy(rows, WORK_LIN + 128 * p, gfx_bank_decode, base + ((uint16_t)strip * 4 + p) * rows,
@@ -228,7 +235,9 @@ static void strip_refresh(uint8_t strip, uint8_t restore)
     gfx_strip_mask_update(strip);
   }
   strip_flags[strip] = stamped;
-  gfx_strip_show(strip);
+  if (!pass_full) {
+    gfx_strip_show(strip);                           // a full redraw copies the window once (gfx_end_redraw)
+  }
 }
 
 /** The strips of object id at x get a flag. */
@@ -237,6 +246,12 @@ static void mark_strips(uint8_t id, uint8_t x, uint8_t flag)
   for (uint8_t s = x; s < x + object_width[id] && s < room_strips; ++s) {
     strip_flags[s] |= flag;
   }
+}
+
+/** The pass is a full redraw: gfx_end_redraw copies the window. */
+uint8_t objects_pass_is_full(void)
+{
+  return pass_active && pass_full;
 }
 
 /** Starts a pass (gfx_draw_bg): decides full redraw or changes only. */
@@ -387,6 +402,9 @@ void gfx_end_redraw(void)
       placed_y[id] &= ~PLACED_ON;                    // out of the picture, its last place stays known
     }
     drawn_x[id] = NONE;
+  }
+  if (pass_full) {
+    gfx_window_copy();                               // the canvas is built: shown at once, never half
   }
   draw_count = 0;
   ++canvas_generation;

@@ -20,8 +20,6 @@ gfx2_fade_in:
 gfx2_fade_out:
 		.public		gfx2_update_flashlight
 gfx2_update_flashlight:
-		.public		gfx_apply_actor_masking
-gfx_apply_actor_masking:
 		.public		gfx_change_interface_text_style
 gfx_change_interface_text_style:
 		.public		gfx_clear_dialog
@@ -34,24 +32,14 @@ gfx_clear_sentence:
 gfx_clear_verbs:
 		.public		gfx_disable_flashlight
 gfx_disable_flashlight:
-		.public		gfx_draw_actor_cel
-gfx_draw_actor_cel:
 		.public		gfx_enable_flashlight
 gfx_enable_flashlight:
-		.public		gfx_finalize_actor_drawing
-gfx_finalize_actor_drawing:
 		.public		gfx_helpscreen
 gfx_helpscreen:
-		.public		gfx_prepare_actor_drawing
-gfx_prepare_actor_drawing:
 		.public		gfx_print_dialog
 gfx_print_dialog:
 		.public		gfx_print_interface_text
 gfx_print_interface_text:
-		.public		gfx_reset_actor_drawing
-gfx_reset_actor_drawing:
-		.public		gfx_reset_actor_palette
-gfx_reset_actor_palette:
 		.public		gfx_reset_palettes
 gfx_reset_palettes:
 		.public		gfx_start

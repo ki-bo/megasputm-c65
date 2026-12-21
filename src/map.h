@@ -74,6 +74,15 @@ extern union map_t __attribute__((zpage)) map_regs;
           : \
           : "a", "x", "y", "z");
 
+#ifdef C65
+#define MAP_CS_ACTOR \
+    __asm(" .extern map_cs_actor\n" \
+          " jsr map_cs_actor\n" \
+          : \
+          : \
+          : "x", "y", "z");
+#endif
+
 #define MAP_CS_SOUND \
     __asm(" .extern map_cs_sound\n" \
           " jsr map_cs_sound\n" \

@@ -70,6 +70,16 @@ static uint8_t turn_to_direction(uint8_t local_id, uint8_t target_dir);
 static void turn(uint8_t local_id);
 static void set_cel_arrays(uint8_t local_id);
 
+#ifdef C65
+// The composed pose of an actor is cached; a pose does not depend on the place.
+static uint8_t actor_dirty[MAX_LOCAL_ACTORS];       // 1: the cels changed (or never composed): compose again
+static int16_t pose_offset_x[MAX_LOCAL_ACTORS];     // the pose's box from the actor's pixel place
+static int16_t pose_offset_y[MAX_LOCAL_ACTORS];
+#define ACTOR_DIRTY(local_id) (actor_dirty[local_id] = 1)
+#else
+#define ACTOR_DIRTY(local_id)
+#endif
+
 //-----------------------------------------------------------------------------------------------
 
 /**
@@ -195,6 +205,7 @@ void actor_change_costume(uint8_t actor_id, uint8_t costume_id)
   if (local_id != 0xff) {
     deactivate_costume(actor_id);
     actors.costume[actor_id] = costume_id;
+    ACTOR_DIRTY(local_id);
     activate_costume(actor_id);
     actor_place_at(actor_id, actors.x[actor_id], actors.y[actor_id]);
     reset_animation(local_id);
@@ -419,6 +430,7 @@ void actor_next_step(uint8_t local_id)
 
 void actor_start_animation(uint8_t local_id, uint8_t animation)
 {
+  ACTOR_DIRTY(local_id);
   switch (animation & 0xfc) {
     case 0xf4: {
       // stop and turn actor to new direction
@@ -557,6 +569,7 @@ void actor_update_animation(uint8_t local_id)
   }
   
   if (redraw_needed) {
+    ACTOR_DIRTY(local_id);
     vm_update_actors();
   }
 }
@@ -570,6 +583,10 @@ void actor_sort_and_draw_all(void)
 {
   MAP_CS_GFX
   gfx_reset_actor_drawing();
+#ifdef C65
+  MAP_CS_ACTOR  // the cel unit has a bank of its own
+  gfx_restore_actors();
+#endif
 
   // sorting all local actors
   uint8_t sorted_actors[MAX_LOCAL_ACTORS];
@@ -630,6 +647,15 @@ void actor_draw(uint8_t local_id)
   pos_y <<= 1; // convert to pixel position
 
   uint8_t masking = local_actors.masking[local_id];
+#ifdef C65
+  if (!actor_dirty[local_id]) {
+    // clean: the pose from the cache at the actor's place; 2: it is gone (the cache wrapped, a colour table changed)
+    uint8_t drawn = gfx_draw_actor_from_cache(local_id, pos_x + pose_offset_x[local_id], pos_y + pose_offset_y[local_id], masking);
+    if (drawn != 2) {
+      return;
+    }
+  }
+#endif
   int16_t min_x   = 0x7fff;
   int16_t min_y   = 0xff;
   int16_t max_x   = 0;
@@ -711,6 +737,28 @@ void actor_draw(uint8_t local_id)
   else {
     palette = 15; // palette 15 is used for actor drawing in dark rooms
   }
+#ifdef C65
+  pose_offset_x[local_id] = min_x - pos_x;
+  pose_offset_y[local_id] = min_y - pos_y;
+  actor_dirty[local_id] = 1;                // off screen: stays dirty
+  if (!gfx_prepare_actor_drawing(local_id, min_x, min_y, width, height, palette)) {
+    return;
+  }
+  for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
+    if (cel_data[level] != NULL) {
+      uint8_t x = level_pos_x[level] - min_x;
+      uint8_t y = level_pos_y[level] - min_y;
+      gfx_draw_actor_cel(x, y, cel_data[level], mirror);
+    }
+  }
+  gfx_store_actor_to_cache();
+  actor_dirty[local_id] = 0;
+  gfx_draw_actor_from_cache(local_id, min_x, min_y, masking);
+  if (masking) {
+    gfx_apply_actor_masking(min_x, min_y, masking);
+  }
+}
+#else
   if (!gfx_prepare_actor_drawing(local_id, min_x, min_y, width, height, palette)) {
     // actor is outside of screen
     return;
@@ -731,6 +779,7 @@ void actor_draw(uint8_t local_id)
   }
   //debug_out("actor done");
 }
+#endif
 
 void actor_start_talking(uint8_t actor_id)
 {
@@ -1104,6 +1153,7 @@ static void add_local_actor(uint8_t actor_id)
 {
   uint8_t local_id                   = get_free_local_id();
   actors.local_id[actor_id]          = local_id;
+  ACTOR_DIRTY(local_id);
   local_actors.global_id[local_id]   = actor_id;
   local_actors.walking[local_id]     = WALKING_STATE_STOPPED;
 

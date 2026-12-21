@@ -12,7 +12,7 @@
 ;;;   $c000-$e1ff  main_private code image (run in the CS window), cdata_main at $e000
 ;;;   $e200-$feff  zdata, C stack; $ff00-$ffef test I/O block (tio.s of the test sources); $fff0-$ffff vectors
 ;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio;
-;;;   $14000 gfx; $16000 sound image (code_sound_sid)
+;;;   $14000 gfx; $16000 sound image (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor)
 ;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
 ;;;   half 0 (CPUBANK 0): $00000 heap level 1 (64 KB) | $10000 decode work area | $20000 room cache
 ;;;   | $34000 object blocks | $40000-$5ffff VIC window (EXVIC, $d0a0 = $04; CPU $c0000,
@@ -175,6 +175,36 @@
                 )
         )
 
+        ;;;; **** BANKED MEMORY actor cels: the drawing; the next bank has the decoder and the cel cache ****
+
+        (memory banked-code-6 (address (#x2000 . #x3fff))
+                (scatter-to bank1_8000)
+                (placement-group actor-bits
+                        (section
+                                code_actor
+                                cdata_actor
+                                data_actor
+                        )
+                )
+                (placement-group actor-nobits
+                        (section bss_actor)
+                )
+        )
+
+        (memory banked-code-7 (address (#x2000 . #x3fff))
+                (scatter-to bank1_a000)
+                (placement-group actor2-bits
+                        (section
+                                code_actor2
+                                cdata_actor2
+                                data_actor2
+                        )
+                )
+                (placement-group actor2-nobits
+                        (section bss_actor2)
+                )
+        )
+
         ;;;; **** BANKED MEMORY sound (SID only) ****
 
         (memory banked-code-5 (address (#x2000 . #x3fff))
@@ -225,6 +255,14 @@
 
         (memory m1-4 (address (#x16000 . #x17fff))
                 (section bank1_6000_sid)
+        )
+
+        (memory m1-5 (address (#x18000 . #x19fff))
+                (section bank1_8000)
+        )
+
+        (memory m1-6 (address (#x1a000 . #x1bfff))
+                (section bank1_a000)
         )
 
 

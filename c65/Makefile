@@ -41,14 +41,20 @@ clib: $(CLIB)
 # the whole engine: every C unit MEGASPUTM's main needs, our start-up, irq.s and random.s (src/c65/), the memory map
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
 FULL_C   = actor charset index init inventory main resource script ui_strings util vm walk_box map
-FULL_ASM = start irq random dma display strip gfx_rec
-FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
+FULL_ASM = start irq random dma display strip gfx_rec cel
+FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_cel.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
 $(OUT)/full/gfx_bg.o: $(SRC)/c65/gfx_bg.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
-$(OUT)/full/gfx_obj.o: $(SRC)/c65/gfx_obj.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
+$(OUT)/full/gfx_obj.o: $(SRC)/c65/gfx_obj.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(IRQ_DEFS)
+$(OUT)/full/gfx_cmap.o: $(SRC)/c65/gfx_cmap.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/gfx_actor.o: $(SRC)/c65/gfx_actor.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/gfx_cel.o: $(SRC)/c65/gfx_cel.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/map_s.o: $(SRC)/map.s
 	@mkdir -p $(OUT)/full

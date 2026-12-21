@@ -422,6 +422,9 @@ __task void vm_mainloop(void)
       if (screen_update_needed & SCREEN_UPDATE_BG) {
         objects_drawn++;
         redraw_screen();
+#ifdef C65
+        vm_update_actors();   // the redraw copied the window over the actors
+#endif
       }
       if (screen_update_needed & SCREEN_UPDATE_ACTORS) {
         objects_drawn++;

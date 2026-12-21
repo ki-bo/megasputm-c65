@@ -21,7 +21,7 @@
 ;;; Pixels: a pixel of colour c in column x sets or clears bits 7-x .. 0 of the row's four bytes (TSB/TRB on the base page
 ;;; B = page, mask in A = $ff >> x): the colour smears to the right, so a keep run (the pixel repeated to the left: 75 %
 ;;; of all pixels) only moves the row. Column 0 writes all 8 bits. A keep run in column 0 takes bit 0 of the strip
-;;; decoded before: strip_decode_image's A = 1 says the work area holds it (room strips; objects: gfx_work_seed_left).
+;;; decoded before: strip_decode_image's A = 1 says the work area holds it (room strips; objects: strip_clear_rows).
 
 		.rtmodel	cpu, "*"
 
@@ -487,6 +487,35 @@ mrow:		lda		MLIN,x
 strip_mask_cells:
 		workmap
 		jsr		mask_cells
+		workunmap
+		rts
+
+;;; void strip_clear_rows(uint8_t rows);   Colour 0 in the first `rows` pixel rows of the work area (all that a keep run in column 0 of
+;;; an object image reads, strip_image_limit = rows): 8 bytes in each of rows / 2 pages. In: A = rows (even, 8-128). Uses: A, X, Y, Z.
+;;; Cycles: about 50 per page (rows 64: 1.6k). The other bytes of the pages and the rows behind are not read.
+		.public		strip_clear_rows
+strip_clear_rows:
+		lsr		a
+		sta		strip_temp		; pages
+		workmap
+		ldy		strip_temp
+cl1:		tya
+		clc
+		adc		#TOP - 1		; A = page Y - 1
+		tab				; base page
+		lda		#0
+		sta		zp:0
+		sta		zp:1
+		sta		zp:2
+		sta		zp:3
+		sta		zp:4
+		sta		zp:5
+		sta		zp:6
+		sta		zp:7
+		dey
+		bne		cl1
+		lda		#0
+		tab				; B = 0
 		workunmap
 		rts
 

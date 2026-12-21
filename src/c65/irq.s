@@ -47,6 +47,9 @@ irq_max_delay:	.space		5			; most lines a handler started late, per state (measu
 #ifdef IRQ_LATE_CHECK
 		.public		irq_late, irq_check_skip
 irq_late:	.space		8			; the late-IRQ trap's record (irq_late_trap), byte 0 written last
+		.public		object_keep0_last, object_keep0_count
+object_keep0_last: .space	1			; gfx_obj.c record: the last object of the room whose image has a keep run in column 0 ...
+object_keep0_count: .space	1			; ... and how many; $ff / 0 at a room start
 irq_check_skip:	.space		1			; non-zero: no check (start-up, host stop: the host pokes 2); each line 252 handler decrements it
 #endif
 catch_lo:	.space		2			; irq_catch_up: the line now, then the lines to the armed line

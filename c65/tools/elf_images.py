@@ -5,7 +5,7 @@
 
 PREFIX.prg: the autoboot memory (segment at $1fff; its first two bytes are the PRG load address $2001, as MEGASPUTM's
 `mega65_load_address`); PREFIX_m0-1.raw, _m0-2.raw, _m0-3.raw, _m1-2.raw: the code window of the script, main code ($4000), main
-private code image and cdata_main ($c000), the gfx bank ($14000), loaded by the host where the boot loads them from disk.
+private code image and cdata_main ($c000), the gfx bank ($14000), _m1-5.raw: the cel unit's bank ($18000), loaded by the host where the boot loads them from disk.
 """
 import os
 import sys
@@ -24,11 +24,17 @@ def main():
     autoboot = by[0x1fff][0]
     assert autoboot[:2] == bytes([0x01, 0x20]), "autoboot image does not start with the load address $2001"
     open(sys.argv[2] + ".prg", "wb").write(autoboot)
-    for name, addr in (("m0-1", 0x2000), ("m0-2", 0x4000), ("m0-3", 0xc000), ("m1-2", 0x14000)):
+    for name, addr in (("m0-1", 0x2000), ("m0-2", 0x4000), ("m0-3", 0xc000), ("m1-2", 0x14000), ("m1-5", 0x18000), ("m1-6", 0x1a000)):
         cands = by.get(addr)
         if not cands:
             continue                        # nothing linked there
-        data = max(cands, key=len) if addr != 0x2000 else cands[0]
+        if addr == 0x2000:                  # the code window: the script's; the banks run here too, but are linked elsewhere
+            own = [d for d in cands if not any(o.startswith(d) for a, ds in by.items() if a != 0x2000 for o in ds)]
+            if len(own) != 1:
+                continue                    # test images have no script
+            data = own[0]
+        else:
+            data = max(cands, key=len)
         open("%s_%s.raw" % (sys.argv[2], name), "wb").write(data)
         print("%s_%s.raw: $%04x, %d bytes" % (sys.argv[2], name, addr, len(data)))
     print("%s.prg: %d bytes" % (sys.argv[2], len(autoboot)))

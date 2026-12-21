@@ -56,6 +56,36 @@ map_cs_gfx2:
 		ldx #0x20
 		bra apply_map_cs
 
+#ifdef C65
+		.public map_cs_actor			// the cel unit's bank, chip $18000
+map_cs_actor:
+		pha
+		lda #0x60
+		ldx #0x21
+		bra apply_map_cs
+
+
+		.public map_cs_actor2			// the cel decoder's bank, chip $1a000
+map_cs_actor2:
+		pha
+		lda #0x80
+		ldx #0x21
+		bra apply_map_cs
+
+;;; void cel_get_far(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint8_t mirror);
+;;; void cel_drop_far(void);   gfx_actor.c (bank $18000) calls the decoder bank (gfx_cel.c); returns with $18000 mapped.
+;;; Arguments (A, _Zp) are not touched by the map; the result is cel_get_addr (zdata).
+		.public cel_get_far, cel_drop_far
+		.extern cel_get, cel_drop_tables
+cel_get_far:
+		jsr map_cs_actor2
+		jsr cel_get
+		jmp map_cs_actor
+cel_drop_far:
+		jsr map_cs_actor2
+		jsr cel_drop_tables
+		jmp map_cs_actor
+#endif
 		.public map_cs_sound
 map_cs_sound:
 		pha

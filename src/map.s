@@ -157,6 +157,45 @@ map_restore_ds:
 		eom
 		rts
 
+#ifdef C65
+		// The heap is in the REC: flat address 0x18000 + n is REC card offset n, CPU
+		// 0x80000 + n (half 0). The upper MAP offset is 0x78000 + n (window 0x8000): bits 19-8 = 0x780 + page.
+		// uint8_t *map_ds_ptr(void __huge *ptr);   (the flat pointer is a heap address 0x18000-0x27fff)
+		.public map_ds_ptr
+map_ds_ptr:
+		lda zp:_Zp+1
+		tay				// offset bits 15-8 = address bits 15-8 (0x600 + 0x180 + page: 0x600 is bits 19-16 = 6)
+		sty zp:map_regs+2
+		lda zp:_Zp+2
+		clc
+		adc #0x36
+		taz
+		stz zp:map_regs+3
+		lda #0x80
+		sta zp:_Zp+1
+		lda zp:map_regs
+		ldx zp:map_regs+1
+		map
+		eom
+		rts
+
+		// void map_ds_resource(uint8_t res_page);
+		.public map_ds_resource
+map_ds_resource:
+		clc
+		adc #0x80			// offset bits 15-8 = 0x80 + page, carry into bits 19-16 (0x7 or 0x8)
+		tay
+		sty zp:map_regs+2
+		lda #0x37
+		adc #0
+		taz
+		stz zp:map_regs+3
+		ldx zp:map_regs+1
+		lda zp:map_regs
+		map
+		eom
+		rts
+#else
 		// uint8_t *map_ds_ptr(void __huge *ptr);
 		.public map_ds_ptr
 		// map_regs.ds = 0x3000 - 0x80 + (uint16_t)((uint32_t)ptr / 256);
@@ -195,6 +234,7 @@ map_ds_resource:
 		map
 		eom
 		rts
+#endif
 
 		// void map_ds_sfx(uint8_t sfx_slot_id);
 		.public map_ds_sfx
@@ -229,10 +269,21 @@ map_ds_room_offset:
 		lda zp:_Zp+1
 		clc
 		adc room_res_slot
+#ifdef C65
+		clc
+		adc #0x80			// the heap is in the REC (see map_ds_resource)
+		tay
+		sty zp:map_regs+2
+		lda #0x37
+		adc #0
+		taz
+		stz zp:map_regs+3
+#else
 		tay
 		sty zp:map_regs+2
 		ldz #0x31
 		stz zp:map_regs+3
+#endif
 		lda zp:map_regs
 		ldx zp:map_regs+1
 		map

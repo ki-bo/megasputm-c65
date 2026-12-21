@@ -1788,6 +1788,9 @@ static void redraw_screen(void)
 
     gfx_draw_object(i, x, screen_y, screen_x);
   }
+#ifdef C65
+  gfx_end_redraw();
+#endif
 }
 
 static void handle_input(void)

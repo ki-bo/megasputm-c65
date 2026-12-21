@@ -1242,6 +1242,9 @@ static void state_of(void)
   if (vm_get_local_object_id(obj_id) != 0xff) {
     vm_update_bg();
     vm_update_actors();
+#ifdef C65
+    fwd_gfx_object_state_changed(vm_get_local_object_id(obj_id));
+#endif
   }
 }
 
@@ -2611,6 +2614,14 @@ static void lights(void)
   uint8_t z = read_byte();
 
   if (!z) {
+#ifdef C65
+    fwd_gfx_lights();
+    if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) == x) { // the original redraws on every lights op
+      vm_update_bg();
+      vm_update_actors();
+      vm_update_flashlight();
+    }
+#endif
     //debug_scr("lights are %d", x);
     //debug_out("lights %d", x);
     // if (x == 0) {

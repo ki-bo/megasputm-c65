@@ -61,6 +61,11 @@ void gfx_print_dialog(uint8_t color, const char *text, uint8_t num_chars);
 void gfx_draw_bg(uint8_t lights);
 void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x);
 void gfx_free_unused_objects(void);
+#ifdef C65
+void gfx_end_redraw(void);     // C65: the objects of redraw_screen are drawn
+void fwd_gfx_lights(void);                         // C65: every lights op (same value too) makes the next pass a full redraw
+void fwd_gfx_object_state_changed(uint8_t local_id);   // C65: state-of, also with the state it had (code_main)
+#endif
 void gfx_enable_flashlight(void);
 void gfx_disable_flashlight(void);
 void gfx_flashlight_irq_update(uint8_t enable);

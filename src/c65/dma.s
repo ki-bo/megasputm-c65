@@ -325,7 +325,9 @@ dma_units:
 		bcs		8$
 		cmp		#0xf0			; the split line passed by up to 16: it is due
 		bcs		7$
-		bra		6$			; next frame
+		adc		#56			; next frame: split + 312 - X = (split - X) + 56 (carry clear here)
+		bcc		8$
+		bra		6$			; 256 or more: far away
 5$:		lda		split_next_line		; line 256 + X: next + 312 - (256 + X)
 		clc
 		adc		#56

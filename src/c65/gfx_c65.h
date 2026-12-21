@@ -26,6 +26,7 @@ void strip_mask_cells(void);
 void strip_pad_start(uint8_t rows);
 void strip_pad_strip(void);
 extern uint16_t strip_mask_rows;
+extern uint8_t strip_image_limit;
 extern uint8_t strip_mask_limit;
 extern uint16_t strip_pad_used;
 extern uint8_t strip_pad_status;

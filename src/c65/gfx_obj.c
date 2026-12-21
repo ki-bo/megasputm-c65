@@ -134,6 +134,7 @@ static void object_decode(uint8_t id, uint8_t x, uint8_t y)
     gfx_work_clear();
   }
   strip_pad_start(rows);
+  strip_image_limit = rows;                          // the rows below stay the keep pad: not decoded, not gathered
   for (uint8_t i = 0; i < 16; ++i) {
     object_entry[i] = 0;
   }
@@ -149,6 +150,7 @@ static void object_decode(uint8_t id, uint8_t x, uint8_t y)
                    gfx_bank_objects, 0, 0);
     }
   }
+  strip_image_limit = 128;
   mask_card = object_card[id] + strip_pad_used;      // the mask RLE follows the image RLE
   strip_mask_limit = rows;
   for (uint8_t column = 0; column < width; ++column) {

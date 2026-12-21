@@ -21,7 +21,7 @@
 ;;;   colour data at $5f800, cels) | $60000 SID data | $70000 actor scratch
 ;;;   half 1: $80000-$fffff heap level 2
 ;;; Code takes places as `.sectionStart` of the blocks (card offset = address - $80000; half 1 blocks sit at $100000
-;;; here, card offset $80000): far.s (rec_heap_level1, rec_char, fdc_buffer).
+;;; here, card offset $80000): c65/lib/far.s (rec_heap_level1, rec_char, fdc_buffer).
 
 (define memories
 '(

@@ -3,6 +3,7 @@
 .nvim.lua
 /.cache
 /build
+/c65/build
 /docs
 /obj
 /tools
@@ -20,3 +21,4 @@
 /gamedata/**/*.LFL
 /gamedata/**/*.[bB][aA][kK]
 mm.sav.*
+__pycache__/

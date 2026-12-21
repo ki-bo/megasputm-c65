@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Images of the engine link: for the game disks, and to load the engine into a C65 from outside.
+
+  elf_images.py X.elf PREFIX
+
+PREFIX.prg: the autoboot memory (segment at $1fff; its first two bytes are the PRG load address $2001, as MEGASPUTM's
+`mega65_load_address`); PREFIX_m0-1.raw, _m0-2.raw, _m0-3.raw, _m1-2.raw: the code window of the script, main code ($4000), main
+private code image and cdata_main ($c000), the gfx bank ($14000), loaded by the host where the boot loads them from disk.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check4510
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    segs = check4510.elf_segments(open(sys.argv[1], "rb").read())
+    by = {}
+    for addr, data in segs:
+        by.setdefault(addr, []).append(data)
+    autoboot = by[0x1fff][0]
+    assert autoboot[:2] == bytes([0x01, 0x20]), "autoboot image does not start with the load address $2001"
+    open(sys.argv[2] + ".prg", "wb").write(autoboot)
+    for name, addr in (("m0-1", 0x2000), ("m0-2", 0x4000), ("m0-3", 0xc000), ("m1-2", 0x14000)):
+        cands = by.get(addr)
+        if not cands:
+            continue                        # nothing linked there
+        data = max(cands, key=len) if addr != 0x2000 else cands[0]
+        open("%s_%s.raw" % (sys.argv[2], name), "wb").write(data)
+        print("%s_%s.raw: $%04x, %d bytes" % (sys.argv[2], name, addr, len(data)))
+    print("%s.prg: %d bytes" % (sys.argv[2], len(autoboot)))
+
+
+if __name__ == "__main__":
+    main()

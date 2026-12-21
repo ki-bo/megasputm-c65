@@ -180,6 +180,7 @@ static void decode_image_strip_to_lin(uint8_t strip, uint8_t seeded)
   uint16_t offset = (uint16_t)entry[0] | ((uint16_t)entry[1] << 8);
 
   gfx_dma_copy(SRCMAX, image_card + offset, gfx_bank_heap, WORK_SRCBUF, gfx_bank_decode, 0, 0);
+  strip_image_limit = 128;
   strip_decode_image(seeded, entry);
   strip_gather();
 }
@@ -346,7 +347,8 @@ static uint16_t plane_slot(uint8_t plane)
   * @brief Draws the current room's background image to the back buffer.
   *
   * The strips of the window camera_x - 20 .. camera_x + 19 from the room cache, per plane and cell row one COPY of
-  * 320 bytes. The back buffer is the plane set that is not shown: if a flip is still pending (line 252), wait for it.
+  * 320 bytes, a job of fixed size: one INT job each (dma_run_whole), not the cutter. The back
+  * buffer is the plane set that is not shown: if a flip is still pending (line 252), wait for it.
   * The lights are the object unit's.
   *
   * @param lights If non-zero, the room is drawn with lights on.
@@ -366,9 +368,7 @@ void gfx_draw_bg(uint8_t lights)
     return;
   }
   uint16_t left = (uint16_t)(camera_x - 20) << 3;       // byte offset of the window's first cell in a cell row
-  dma_list[0] = DMA_COPY;
-  dma_list[1] = (uint8_t)320;
-  dma_list[2] = (uint8_t)(320 >> 8);
+  dma_list[0] = DMA_COPY;                                // dma_run_whole leaves a plain COPY
   dma_list[9] = 0;
   dma_list[10] = 0;
   dma_list[11] = 0;
@@ -379,11 +379,13 @@ void gfx_draw_bg(uint8_t lights)
     dma_list[8] = (p & 1) ? gfx_bank_win_b : gfx_bank_win_a;
     dma_list[5] = bank;
     for (uint8_t cell_row = 0; cell_row < 16; ++cell_row) {
+      dma_list[1] = (uint8_t)320;                        // count and addresses: a repair changes them (dma.s)
+      dma_list[2] = (uint8_t)(320 >> 8);
       dma_list[3] = (uint8_t)src;
       dma_list[4] = (uint8_t)(src >> 8);
       dma_list[6] = (uint8_t)dst;
       dma_list[7] = (uint8_t)(dst >> 8);
-      dma_trigger(dma_list);
+      dma_run_whole(dma_list);
       src += cache_row_stride;
       dst += 320;
     }

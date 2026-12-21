@@ -76,6 +76,8 @@ strip_pad_used:	.space		2			; Out: RLE bytes read so far
 strip_pad_status: .space	1			; Out: 0 = ok, 1 = the RLE runs past PADRAW + 4 KB or the stream is too long
 		.public		strip_mask_rows
 strip_mask_rows: .space		2			; Out of strip_decode_mask: bit r = cell row r of the column has a mask bit
+		.public		strip_image_limit
+strip_image_limit: .space	1			; In to strip_decode_image, strip_gather: rows of a column: 128, an object's h * 8
 		.public		strip_mask_limit
 strip_mask_limit: .space	1			; In to strip_decode_mask: rows of a column: 128, an object's h * 8
 
@@ -253,7 +255,9 @@ kover:		adc		#0x100 - NROWS - 1	; C = 1: sum + 256 - NROWS = rows behind the col
 		bra		colend
 
 ;;; Keep run in column 0: every bit of the row = bit 0 of the strip decoded before.
-k0:		lda		#1
+k0:		cpy		strip_image_limit	; a run starting behind the object's rows is the pad: only the row moves
+		bcs		kskip
+		lda		#1
 		sta		strip_keep0		; flag for the strip table: needs the strip to the left
 k0l:		tya				; row ...
 		lsr		a			; ... / 2 = its page in the work area, C = odd row
@@ -703,12 +707,18 @@ strip_run_dispatch:
 		.word		rc0, rc1, rc2, rc3, rc4, rc5, rc6, rc7, rc8, rc9, rc10, rc11, rc12, rc13, rc14, rc15
 		.word		k0
 
-;;; void strip_gather(void);   The pixel rows of the work area into LIN (4 planes x 128 bytes, linear): per plane one DMA
-;;; job, the source with modulo (2 bytes, an even and an odd row, x 64 pages), through the dispatcher.
+;;; void strip_gather(void);   The pixel rows of the work area (strip_image_limit of them) into LIN (4 planes x 128 bytes,
+;;; linear): per plane one DMA job, the source with modulo (2 bytes, an even and an odd row, x 64 pages), through the dispatcher.
 ;;; Uses: A, X, _Zp 0-1, the dispatcher's.
 		.section	code_gfx
 		.public		strip_gather
-strip_gather:	ldx		#0			; plane 0-3: the lists are in bank 0 (cdata_main, chip $e000 up)
+strip_gather:	lda		strip_image_limit	; pages of the source = rows / 2, in the count of each job
+		lsr		a
+		sta		gather_jobs + 2
+		sta		gather_jobs + 14
+		sta		gather_jobs + 26
+		sta		gather_jobs + 38
+		ldx		#0			; plane 0-3: the lists are in bank 0 (cdata_main, chip $e000 up)
 1$:		phx
 		lda		gather_offset,x
 		clc

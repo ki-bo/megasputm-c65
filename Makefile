@@ -51,7 +51,14 @@ export ETHLOAD_IP_PARAM
 -include $(DEPS)
 -include $(SETUP_DEPS)
 
-.PHONY: all clean run debug_xemu doxygen
+.PHONY: all clean run debug_xemu doxygen c65 c65_engine_test c65_display_test c65_room_test
+
+# C65 build (c65/Makefile): `make c65` the engine, `make c65_<name>_test` a test image (name: engine, display, room);
+# TESTS=dir names the folder of the test sources (they are not part of this repo, there is no default)
+c65:
+	$(MAKE) -C c65 full
+c65_engine_test c65_display_test c65_room_test: c65_%_test:
+	$(MAKE) -C c65 $*_test
 
 all: $(DISK1_NAME) $(DISK2_NAME)
 

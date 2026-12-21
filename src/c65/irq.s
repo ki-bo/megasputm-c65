@@ -8,6 +8,8 @@
 ;;; compare then never matches in this frame, the chain would slip a whole frame per state. So after
 ;;; arming, a handler that finds the armed line passed runs the next state at once: every state, the frame counter
 ;;; too, runs once a frame as long as no hold lasts a frame.
+;;; Late-IRQ trap (IRQ_LATE_CHECK, development builds; `make c65 RELEASE=1` leaves it out): a handler that
+;;; starts more than LATE_TOLERANCE lines after its armed line fills `irq_late`, turns the border red and spins.
 ;;; Work map: the strip decoders map the REC over $8000-$dfff with interrupts on (strip.s); block 6 then hides the I/O.
 ;;; A handler that finds block 6 in map_regs (bit 6 of its Z byte) maps the upper region out on entry (code, vector,
 ;;; zdata and stack stay visible: $0000-$7fff and $e000-$ffff are not in the work map) and maps it back on leaving.
@@ -16,6 +18,9 @@
 
 		.extern		input_update, gfx_update_cursor, c64_sound_update
 		.extern		script_watchdog, ntsc, game_paused
+#ifdef IRQ_LATE_CHECK
+		.extern		dma_trigger, _Zp
+#endif
 		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_top_font
 
 WATCHDOG_TIMEOUT:	.equ	30			; vm.h
@@ -24,6 +29,7 @@ LINE_ON:		.equ	59			; BPM on, YSCROLL 4
 LINE_OFF:		.equ	187			; BPM off, shifted font
 LINE_END:		.equ	236			; BPM on for the row after the last one
 VBLANK_LINE:		.equ	252			; flip and frame work
+LATE_TOLERANCE:		.equ	4			; lines a handler may start after its armed line (entry and catch-up)
 FONT_SHIFTED:		.equ	0x2e			; $d018: matrix $0800, FONT_S $3800 of the VIC window (display.s)
 
 		.section	zzpage,bss
@@ -38,6 +44,11 @@ last_raster_irq_counter: .space	1			; irq_wait_for_jiffy_timer's static
 split_next_line: .space	1			; the line the next raster interrupt is armed for (the dispatcher reads it)
 irq_state:	.space		1			; 0 line 244, 1 line 59, 2 line 187, 3 line 236, 4 line 252
 irq_max_delay:	.space		5			; most lines a handler started late, per state (measuring)
+#ifdef IRQ_LATE_CHECK
+		.public		irq_late, irq_check_skip
+irq_late:	.space		8			; the late-IRQ trap's record (irq_late_trap), byte 0 written last
+irq_check_skip:	.space		1			; non-zero: no check (start-up, host stop: the host pokes 2); each line 252 handler decrements it
+#endif
 catch_lo:	.space		2			; irq_catch_up: the line now, then the lines to the armed line
 
 ;;; void irq_setup_handlers(void);   (irq.c:33) Vectors in RAM ($01 = $35), raster interrupt at line 244 (the first
@@ -59,6 +70,16 @@ irq_setup_handlers:
 		sta		split_next_line
 		lda		#0
 		sta		irq_state
+#ifdef IRQ_LATE_CHECK
+		lda		#2
+		sta		irq_check_skip		; no check before the first line 252 handler (interrupts start at any line)
+		lda		#.byte0 irq_late_clear	; the record cleared by DMA: a CPU store would fire the host's watchpoint
+		sta		zp:_Zp
+		lda		#.byte1 irq_late_clear
+		sta		zp:_Zp+1
+		jsr		dma_trigger
+		lda		#0
+#endif
 		ldx		#4
 1$:		sta		irq_max_delay,x
 		dex
@@ -75,6 +96,16 @@ irq_setup_handlers:
 		lda		0xdc0d			; reads acknowledge CIA 1 and 2
 		lda		0xdd0d
 		rts
+
+#ifdef IRQ_LATE_CHECK
+		.section	cdata_init
+irq_late_clear:	.byte		3			; FILL 8 bytes of 0 at irq_late (F018B list)
+		.word		8, 0
+		.byte		0
+		.word		irq_late
+		.byte		0, 0
+		.word		0
+#endif
 
 		.section	code_main
 
@@ -134,7 +165,12 @@ irq_dispatch:	ldx		irq_state
 		cmp		irq_max_delay,x
 		bcc		1$
 		sta		irq_max_delay,x
-1$:		txa
+1$:
+#ifdef IRQ_LATE_CHECK
+		cmp		#LATE_TOLERANCE+1	; A = lines late (armed lines are below 256: a later line wraps to a larger value)
+		lbcs		irq_late_trap
+#endif
+irq_go:		txa
 		asl		a
 		tax
 		jmp		(split_table,x)
@@ -237,7 +273,14 @@ irq_leave:	bbr6		zp:map_regs+3,1$	; the work map: back to it
 
 ;;; Line 252 (vblank): flip the planes if asked, then the frame work. The next line (59) is armed first: a long
 ;;; frame hook makes the split late, not lost.
-split_vblank:	lda		#LINE_ON
+split_vblank:
+#ifdef IRQ_LATE_CHECK
+		lda		irq_check_skip		; the frame after a stop or start-up: the host pokes 2, this frame's line 252
+		beq		9$			; handler counts it down (a late 252 handler runs line 59 at once, still unchecked)
+		dec		irq_check_skip
+9$:
+#endif
+		lda		#LINE_ON
 		sta		0xd012
 		sta		split_next_line
 		lda		#1
@@ -306,6 +349,48 @@ split_vblank:	lda		#LINE_ON
 8$:		map
 		eom
 		lbra		irq_catch_up		; line 59 passed in a late frame work: run it now
+
+#ifdef IRQ_LATE_CHECK
+;;; A handler started more than LATE_TOLERANCE lines late. A = lines late, X = state. No trap while irq_check_skip is
+;;; set (the host poked it before a stop's resume). Record irq_late: +1 armed line, +2 line seen (low 8 bits), +3 lines
+;;; late, +4 P, +5 PCL, +6 PCH of the interrupted code (the stack under the 5 bytes this handler pushed), +7 SP, +0
+;;; handler state + 1, the last store (the host's watchpoint). Then the border is red and the CPU spins with I set.
+irq_late_trap:	ldy		irq_check_skip
+		lbne		irq_go
+		sta		irq_late+3
+		txa
+		tay
+		iny					; Y = state + 1
+		lda		split_next_line
+		sta		irq_late+1
+		clc
+		adc		irq_late+3
+		sta		irq_late+2
+		tsx
+		stx		irq_late+7
+		lda		0x0106,x		; P (E = 1: 5 pushes of the handler on top of P, PCL, PCH)
+		sta		irq_late+4
+		lda		0x0107,x
+		sta		irq_late+5
+		lda		0x0108,x
+		sta		irq_late+6
+		lda		#2
+		sta		0xd020
+		sty		irq_late
+		sei
+		.public		irq_late_spin
+irq_late_spin:	bra		irq_late_spin
+;;; Host only (a test that goes on after a trap jumps here from the spin, registers as the trap left them,
+;;; Y = state + 1): clears the record and the border and goes on with the handler.
+		.public		irq_late_resume
+irq_late_resume: dey
+		tya
+		tax
+		lda		#0
+		sta		irq_late
+		sta		0xd020
+		lbra		irq_go
+#endif
 
 		.section	data_main
 ;;; $d033-$d036 of the plane set shown: even planes bank A, odd bank B, 8 KB slots of the VIC window (display.s)

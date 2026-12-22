@@ -29,7 +29,7 @@ def main():
         if not cands:
             continue                        # nothing linked there
         if addr == 0x2000:                  # the code window: the script's; the banks run here too, but are linked elsewhere
-            own = [d for d in cands if not any(o.startswith(d) for a, ds in by.items() if a != 0x2000 for o in ds)]
+            own = [d for d in cands if not any(d in o for a, ds in by.items() if a != 0x2000 for o in ds)]
             if len(own) != 1:
                 continue                    # test images have no script
             data = own[0]

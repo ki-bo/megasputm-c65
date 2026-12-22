@@ -619,6 +619,9 @@ void actor_sort_and_draw_all(void)
   }
 
   gfx_finalize_actor_drawing();
+#ifdef C65
+  MAP_CS_GFX  // the callers go on with the gfx unit mapped, as after the MEGA65's version
+#endif
 }
 
 /**

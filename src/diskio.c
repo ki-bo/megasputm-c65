@@ -38,6 +38,22 @@
 #define DISK_CACHE 0x8000000UL
 #define UNBANKED_PTR(ptr) ((void __far *)((uint32_t)(ptr) + 0x10000UL))
 
+#ifdef C65
+// The F011 layer (src/c65/f011.s) reads a sector into the buffer by the CPU; the MEGA65's FDC.data
+// becomes the layer's read pointer on that buffer, the sector cache is the heap's level 2 (res_cache.c).
+#include "c65/res_cache.h"
+extern uint8_t fdc_data(void);
+extern void fdc_set_block(uint8_t odd);
+extern uint16_t fdc_take_decoded(uint8_t count);
+extern void f011_motor_on(void);
+extern void f011_motor_off(void);
+extern void f011_home(void);
+extern uint8_t f011_read_sector(uint16_t block);
+#define FDC_DATA fdc_data()
+#else
+#define FDC_DATA FDC.data
+#endif
+
 //-----------------------------------------------------------------------------------------------
 
 #pragma clang section bss="bss_init"
@@ -133,27 +149,40 @@ struct bam_block {
   struct bam_entry bam_entries[40];
 };
 
+#ifndef C65
 static uint16_t times_1600[MAX_DISKS + 1];
 static uint8_t times_6[40];
+#endif
 static uint8_t current_disk;
 static uint8_t enable_prompt_for_disk_change;
 static uint8_t room_list_disk_num;
 static uint8_t room_track_list[NUM_ROOMS];
 static uint8_t room_block_list[NUM_ROOMS];
 
+#ifndef C65
 static uint8_t current_track;
+#endif
 static uint8_t last_disk;
 static uint8_t last_physical_track;
 static uint8_t last_physical_sector;
 static uint8_t last_side;
+#ifndef C65
 static uint8_t dir_cache_sectors;
+#endif
 static uint8_t next_track;
 static uint8_t next_block;
 static uint8_t cur_block_read_ptr;
 static uint16_t cur_chunk_size;
+#ifdef C65
+static uint16_t cached_resource_size; // not 0: the resource of diskio_start_resource_loading comes from the cache
+static uint8_t cache_type;
+static uint8_t cache_id;
+#define FDC_BUFFER_BANK 1 // the F011 sector buffer lies at chip $10000
+#endif
 static uint8_t drive_spinning;
 static uint8_t jiffies_elapsed_since_last_drive_access;
 static uint8_t drive_in_use;
+#ifndef C65
 static uint8_t writebuf_res_slot;
 static uint8_t num_write_blocks;
 static uint8_t write_file_first_track;
@@ -161,37 +190,49 @@ static uint8_t write_file_first_block;
 static uint8_t write_file_current_track;
 static uint8_t write_file_current_block;
 static uint8_t *write_file_data_ptr;
+#endif
 
+#ifndef C65
 // DMA lists
 static dmalist_two_options_t   dmalist_copy_from_cache;
 static dmalist_two_options_t   dmalist_copy_to_cache;
+#endif
 
 // Private init functions
+#ifndef C65
 static void init_dma_lists(void);
+#endif
 static uint8_t read_next_directory_block(uint8_t disk_num);
 static uint8_t read_lfl_file_entry(uint8_t disk_num);
+#ifndef C65
 static void invalidate_disk_cache(void);
+#endif
 
 // Private disk I/O functions
+#ifndef C65
 static void wait_for_busy_clear(void);
 static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index);
+#endif
 static void check_and_prompt_for_disk(uint8_t disk_num);
 static uint8_t check_disk(uint8_t disk_num);
 static void read_directory(uint8_t disk_num);
-static void step_to_track(uint8_t track);
 static void search_file(const char *filename, uint8_t file_type);
 static void seek_to(uint16_t offset);
+#ifndef C65
+static void step_to_track(uint8_t track);
 static int8_t __far *get_cache_ptr(uint8_t disk_num, uint8_t track, uint8_t sector);
 static void copy_sector_buf_to_cache(int8_t __far *cache_ptr);
 static void copy_cache_to_sector_buf(int8_t __far *cache_ptr);
 static void set_fdc_swap(uint8_t block);
-static void load_block(uint8_t disk_num, uint8_t track, uint8_t block);
 static void read_whole_track(uint8_t track);
+#endif
+static void load_block(uint8_t disk_num, uint8_t track, uint8_t block);
 static void prepare_drive(void);
 static void acquire_drive(void);
 static void release_drive(void);
 static void disk_error(uint8_t error_code);
 static void led_and_motor_off(void);
+#ifndef C65
 static uint16_t allocate_sector(uint8_t start_track);
 static uint8_t find_free_block_on_track(uint8_t track);
 static uint8_t find_free_sector(struct bam_entry *entry);
@@ -201,6 +242,7 @@ static void load_sector_to_bank(uint8_t disk_num, uint8_t track, uint8_t block, 
 static void write_block(uint8_t track, uint8_t block, uint8_t __far *block_data_far);
 static void write_sector(uint8_t track, uint8_t sector, uint8_t __far *sector_buf_far);
 static void write_sector_from_fdc_buf(uint8_t track, uint8_t sector);
+#endif
 
 /**
   * @defgroup diskio_init Disk I/O Init Functions
@@ -223,6 +265,7 @@ void diskio_init(void)
 {
   MAP_CS_DISKIO
 
+#ifndef C65
   init_dma_lists();
 
   uint16_t accu16 = 0;
@@ -234,6 +277,7 @@ void diskio_init(void)
   for (uint8_t i = 0; i < sizeof(times_6); ++i, accu8 += 6) {
     times_6[i] = accu8;
   }
+#endif
 
   current_disk                            = 0xff;
   room_list_disk_num                      = 0xff;
@@ -247,12 +291,17 @@ void diskio_init(void)
   memset(room_block_list, 0, sizeof(room_block_list));
 
   prepare_drive();
+#ifdef C65
+  f011_home();
+  res_cache_init();
+#else
   while (!(FDC.status & FDC_TK0_MASK)) {
     // not yet on track 0, so step outwards
     FDC.command = FDC_CMD_STEP_OUT;
     wait_for_busy_clear();
   }
   invalidate_disk_cache();
+#endif
   release_drive();
 }
 
@@ -282,8 +331,8 @@ uint8_t diskio_load_index(void)
 
   while (next_track != 0 && num_bytes_expected != 0) {
     load_block(0, next_track, next_block);
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
     if (next_track == 0) {
       bytes_left_in_block = next_block - 1;
     }
@@ -292,7 +341,7 @@ uint8_t diskio_load_index(void)
     }
 
     while (bytes_left_in_block-- != 0) {
-      *address = FDC.data ^ 0xff;
+      *address = FDC_DATA ^ 0xff;
       ++address;
       --num_bytes_expected;
 
@@ -310,7 +359,9 @@ uint8_t diskio_load_index(void)
 
   // Room 54 is a special file containing both the index for the sid sounds at the beginning and resources after that.
   // The index format is just a list of 16-bit offsets to the sid sounds within the file.
+#ifndef C65
   use_sid_sounds = 0;
+#endif
   next_track = room_track_list[ROOM_SID_SOUNDS];
   next_block = room_block_list[ROOM_SID_SOUNDS];
   num_bytes_expected = NUM_SOUNDS * 2;
@@ -318,10 +369,12 @@ uint8_t diskio_load_index(void)
   uint16_t offset = 0;
 
   if (next_track != 0) {
+#ifndef C65
     use_sid_sounds = 1;
+#endif
     load_block(0, next_track, next_block);
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
     if (next_track == 0) {
       bytes_left_in_block = next_block - 1;
     }
@@ -329,18 +382,18 @@ uint8_t diskio_load_index(void)
       bytes_left_in_block = 254;
     }
 
-    FDC.data;
-    FDC.data;
-    FDC.data;
-    FDC.data;
+    FDC_DATA;
+    FDC_DATA;
+    FDC_DATA;
+    FDC_DATA;
     
     bytes_left_in_block -= 4;
 
     while (next_track != 0 && num_bytes_expected != 0) {
       if (bytes_left_in_block == 0) {
         load_block(0, next_track, next_block);
-        next_track = FDC.data;
-        next_block = FDC.data;
+        next_track = FDC_DATA;
+        next_block = FDC_DATA;
         if (next_track == 0) {
           bytes_left_in_block = next_block - 1;
         }
@@ -350,7 +403,7 @@ uint8_t diskio_load_index(void)
       }
 
       while (bytes_left_in_block-- != 0) {
-        offset = (FDC.data ^ 0xff) | ((FDC.data ^ 0xff) << 8);
+        offset = (FDC_DATA ^ 0xff) | ((FDC_DATA ^ 0xff) << 8);
         lfl_index.sound_sid_offset[soundNo++] = offset;
         num_bytes_expected -= 2; 
 
@@ -411,6 +464,7 @@ uint8_t diskio_load_index(void)
   return 1;
 }
 
+#ifndef C65
 static void init_dma_lists(void)
 {
   dmalist_copy_from_cache = (dmalist_two_options_t){
@@ -468,6 +522,8 @@ static void invalidate_disk_cache(void)
   }
 }
 
+#endif // !C65
+
 /** @} */ // end of diskio_init
 
 //-----------------------------------------------------------------------------------------------
@@ -480,11 +536,18 @@ static void invalidate_disk_cache(void)
 
 uint8_t diskio_is_real_drive(void)
 {
+#ifdef C65
+  return 1; // the C65 has only real drives (D81 images are mounted by the host or the unit)
+#else
   return *(uint8_t *)(0xd6a1) & 1;
+#endif
 }
 
 void diskio_switch_to_real_drive(void)
 {
+#ifdef C65
+  return;
+#else
   *(uint8_t *)(0xd68b) &= ~1;
   *(uint8_t *)(0xd6a1) |= 1;
   *NEAR_U8_PTR(0xd696) &= 0x7f; // disable auto-tune
@@ -497,6 +560,7 @@ void diskio_switch_to_real_drive(void)
     wait_for_busy_clear();
   }
   current_track = 0;
+#endif
 }
 
 /**
@@ -531,9 +595,11 @@ void diskio_check_motor_off(uint8_t elapsed_jiffies)
 
 void diskio_insert_savegames_image(void)
 {
+#ifndef C65
   if (!diskio_is_real_drive()) {
     hyppo_mount(disk_saves);
   }
+#endif
 }
 
 uint8_t diskio_file_exists(const char *filename)
@@ -565,15 +631,28 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
 
   while (next_track != 0) {
     load_block(disk_num, next_track, next_block);
+#ifdef C65
+    // the sector buffer is chip RAM ($10000, 2 link bytes); a far destination above $18000 would be the heap,
+    // so the code banks there are copied by a DMA job to chip RAM
+    uint32_t chip_src = 0x10002;
+    if (next_block % 2 != 0) {
+      chip_src = 0x10102;
+    }
+#else
     __auto_type src_addr = (void __far *)((next_block % 2 == 0 ? 0xffd6c02 : 0xffd6d02));
+#endif
 
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
 
     if (next_track == 0) {
       count = next_block - 1;
     }
+#ifdef C65
+    dma_copy_job(chip_src, (uint32_t)address, count);
+#else
     memcpy_far(address, src_addr, count);
+#endif
     address += 254;
   }
   
@@ -602,8 +681,8 @@ void diskio_load_game_objects(void)
 
   do {
     load_block(0, next_track, next_block);
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
     if (next_track == 0) {
       bytes_left_in_block = next_block - 1;
     }
@@ -615,12 +694,12 @@ void diskio_load_game_objects(void)
       first = 0;
 
       // skip magic number, 2 bytes
-      FDC.data;
-      FDC.data;
+      FDC_DATA;
+      FDC_DATA;
 
       // number of global game objects, 2 bytes
-      uint8_t low  = FDC.data ^ 0xff;
-      uint8_t high = FDC.data ^ 0xff;
+      uint8_t low  = FDC_DATA ^ 0xff;
+      uint8_t high = FDC_DATA ^ 0xff;
       num_bytes_left = make16(low, high);
 
       num_bytes_left <<= 1;
@@ -630,7 +709,7 @@ void diskio_load_game_objects(void)
     uint8_t bytes_to_read = min(bytes_left_in_block, num_bytes_left);
     num_bytes_left -= bytes_to_read;
     while (bytes_to_read != 0) {
-      *address++ = FDC.data ^ 0xff;
+      *address++ = FDC_DATA ^ 0xff;
       --bytes_to_read;
     }
   }
@@ -663,6 +742,10 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
 {
   uint8_t room_id = 0;
   uint16_t offset;
+
+#ifdef C65
+  cached_resource_size = 0;
+#endif
 
   switch (type) {
     case RES_TYPE_ROOM:
@@ -698,6 +781,16 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
     disk_error(ERR_RESOURCE_NOT_FOUND);
   }
 
+#ifdef C65
+  // level 2 of the heap: a resource read before comes from the REC, no disk access
+  cached_resource_size = res_cache_find(type, id);
+  if (cached_resource_size != 0) {
+    return cached_resource_size;
+  }
+  cache_type = type;
+  cache_id = id;
+#endif
+
   // debug_out("res t%d i%d r%d t%d b%d", type, id, room_id, room_track_list[room_id], room_block_list[room_id]);
   
   // check whether requested file is on current disk
@@ -715,23 +808,26 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
 
   // the requested file is on the current disk
   load_block(room_list_disk_num, room_track_list[room_id], room_block_list[room_id]);
-  next_track = FDC.data;
-  next_block = FDC.data;
+  next_track = FDC_DATA;
+  next_block = FDC_DATA;
   cur_block_read_ptr = 0;
 
   seek_to(offset);
-  uint8_t chunksize_low = FDC.data ^ 0xff;
+  uint8_t chunksize_low = FDC_DATA ^ 0xff;
   ++cur_block_read_ptr;
   if (cur_block_read_ptr == 254) {
     load_block(room_list_disk_num, next_track, next_block);
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
     cur_block_read_ptr = 0;
   }
-  uint8_t chunksize_high = FDC.data ^ 0xff;
+  uint8_t chunksize_high = FDC_DATA ^ 0xff;
   cur_chunk_size = make16(chunksize_low, chunksize_high);
   ++cur_block_read_ptr;
 
+#ifdef C65
+  res_cache_begin(cache_type, cache_id, cur_chunk_size);
+#endif
   return cur_chunk_size;
 }
 
@@ -751,12 +847,27 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
   */
 void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
 {
+#ifdef C65
+  // NULL or a heap address (at least $18000): bits 8-23 tell them apart (a 32 bit compare has no 4510 form)
+  uint16_t pointer_page = (uint16_t)((uint32_t)target_ptr >> 8);
+  uint8_t do_copy = pointer_page != 0;
+#else
   uint8_t do_copy = target_ptr != NULL;
+#endif
 
   if (do_copy) {
     *(uint16_t __huge *)target_ptr = cur_chunk_size;
     target_ptr += 2;
   }
+#ifdef C65
+  if (cached_resource_size != 0) {
+    // the resource is in level 2 of the heap: one copy, the drive stays as it is
+    if (do_copy) {
+      res_cache_read((uint32_t)target_ptr, cached_resource_size - 2);
+    }
+    return;
+  }
+#endif
   cur_chunk_size -= 2;
 
   while (cur_chunk_size != 0) {
@@ -764,23 +875,38 @@ void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
     bytes_left_in_block -= cur_block_read_ptr;
     
     uint8_t bytes_to_read = min(cur_chunk_size, bytes_left_in_block);
+#ifdef C65
+    // the bytes are turned back (the coding) in the sector buffer, then copied to the heap and the cache by DMA
+    if (bytes_to_read != 0) {
+      uint16_t buffer_offset = fdc_take_decoded(bytes_to_read);
+      if (do_copy) {
+        memcpy_far(FAR_U8_PTR(target_ptr), FDC_BUF + buffer_offset, bytes_to_read);
+        target_ptr += bytes_to_read;
+      }
+      res_cache_append(FDC_BUFFER_BANK, buffer_offset, bytes_to_read);
+    }
+#else
     if (do_copy) {
       for (uint8_t i = 0; i < bytes_to_read; ++i) {
-        *target_ptr++ = FDC.data ^ 0xff;
+        *target_ptr++ = FDC_DATA ^ 0xff;
       }
     }
+#endif
     
     cur_chunk_size -= bytes_to_read;
 
     if (cur_chunk_size != 0) {
       load_block(room_list_disk_num, next_track, next_block);
-      next_track = FDC.data;
-      next_block = FDC.data;
+      next_track = FDC_DATA;
+      next_block = FDC_DATA;
       cur_block_read_ptr = 0;
     }
 
   }
 
+#ifdef C65
+  last_physical_track = 0xff; // the bytes taken are decoded in the sector buffer: the next resource reads its sector again
+#endif
   release_drive();
 }
 
@@ -794,8 +920,8 @@ void diskio_open_for_reading(const char *filename, uint8_t file_type)
 
   // load first block of file, configuring disk to 0xff will effectively disable caching
   load_block(0xff, next_track, next_block);
-  next_track = FDC.data;
-  next_block = FDC.data;
+  next_track = FDC_DATA;
+  next_block = FDC_DATA;
   cur_block_read_ptr = 0;
 }
 
@@ -807,7 +933,7 @@ void diskio_read(uint8_t *target_ptr, uint16_t size)
     
     uint8_t bytes_to_read = min(size, bytes_left_in_block);
     for (uint8_t i = 0; i < bytes_to_read; ++i) {
-      *target_ptr = FDC.data;
+      *target_ptr = FDC_DATA;
       //debug_out("%x=%x", ((uint16_t)target_ptr), *target_ptr);
       ++target_ptr;
     }
@@ -820,8 +946,8 @@ void diskio_read(uint8_t *target_ptr, uint16_t size)
         disk_error(ERR_FILE_READ_BEYOND_EOF);
       }
       load_block(0xff, next_track, next_block);
-      next_track = FDC.data;
-      next_block = FDC.data;
+      next_track = FDC_DATA;
+      next_block = FDC_DATA;
       cur_block_read_ptr = 0;
     }
   }
@@ -832,6 +958,7 @@ void diskio_close_for_reading(void)
   release_drive();
 }
 
+#ifndef C65 // saves: later, stubs in link/stubs_later.s until then
 void diskio_open_for_writing(void)
 {
   // allocating 4 blocks (2 for bam and 2 as sector write buffers)
@@ -1084,6 +1211,7 @@ void diskio_close_for_writing(const char *filename, uint8_t file_type)
 
   release_drive();
 }
+#endif // !C65
 
 /** @} */ // end of diskio_public
 
@@ -1094,6 +1222,7 @@ void diskio_close_for_writing(const char *filename, uint8_t file_type)
   * @{
   */
 
+#ifndef C65
 /**
   * @brief Waits until the FDC busy flag is cleared
   *
@@ -1104,6 +1233,9 @@ inline static void wait_for_busy_clear(void)
 {
   while (FDC.status & FDC_BUSY_MASK);
 }
+
+#ifndef C65
+#endif // !C65
 
 /**
  * @brief Get pointer to bam entry for given index
@@ -1127,6 +1259,8 @@ static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index)
   bam_entries_ptr += times_6[index];
   return (struct bam_entry *)bam_entries_ptr;
 }
+
+#endif // !C65
 
 static void check_and_prompt_for_disk(uint8_t disk_num)
 {
@@ -1158,15 +1292,17 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
 
 static uint8_t check_disk(uint8_t disk_num)
 {
+#ifndef C65
   if (!diskio_is_real_drive() && current_disk != disk_num && disk_num < MAX_DISKS) {
     // we try to automatically mount the requested disk
     disk_image[DISK_ID_POS] = '1' + disk_num;
     hyppo_mount(disk_image);
   }
+#endif
 
   load_block(0xff, 40, 0);
   for (uint8_t i = 0; i < sizeof(disk_header); ++i) {
-    uint8_t read_byte = FDC.data;
+    uint8_t read_byte = FDC_DATA;
     if (i == 23) {
       // disk number is stored as ASCII value in disk index
       if (read_byte != 0x30 + disk_num + 1) {
@@ -1221,12 +1357,12 @@ static void read_directory(uint8_t disk_num)
   */
 static uint8_t read_next_directory_block(uint8_t disk_num) 
 {
-  uint8_t next_track = FDC.data;
-  uint8_t next_block = FDC.data;
+  uint8_t next_track = FDC_DATA;
+  uint8_t next_block = FDC_DATA;
   for (uint8_t i = 0; i < 8; ++i) {
     uint8_t skip = 32 - read_lfl_file_entry(disk_num);
     for (uint8_t j = 0; j < skip; ++j) {
-      FDC.data;
+      FDC_DATA;
     }
   }
   if (next_track == 0) {
@@ -1258,32 +1394,32 @@ static uint8_t read_lfl_file_entry(uint8_t disk_num)
   uint8_t i = 1;
   uint8_t tmp;
 
-  uint8_t file_type = FDC.data;
+  uint8_t file_type = FDC_DATA;
   if (file_type != 0x82 && file_type != 0x81) {
     // not a PRG or SEQ file
     return i;   
   }
   ++i;
-  uint8_t file_track = FDC.data;
+  uint8_t file_track = FDC_DATA;
   if (file_track == 0 || file_track > 80) {
     // invalid track number
     return i;
   }
   ++i;
-  uint8_t file_block = FDC.data;
+  uint8_t file_block = FDC_DATA;
   if (file_block >= 40) {
     // invalid block number
     return i;
   }
   ++i;
-  tmp = FDC.data;
+  tmp = FDC_DATA;
   if (tmp < 0x30 || tmp > 0x39) {
     // invalid room number
     return i;
   }
   uint8_t room_number = (tmp - 0x30) * 10;
   ++i;
-  tmp = FDC.data;
+  tmp = FDC_DATA;
   if (tmp < 0x30 || tmp > 0x39) {
     // invalid room number
     return i;
@@ -1297,7 +1433,7 @@ static uint8_t read_lfl_file_entry(uint8_t disk_num)
   const char *file_suffix = ".LFL\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0";
   for (uint8_t j = 0; j < 14; ++j) {
     ++i;
-    if (FDC.data != file_suffix[j]) {
+    if (FDC_DATA != file_suffix[j]) {
       // invalid file suffix
       return i;
     }
@@ -1310,6 +1446,7 @@ static uint8_t read_lfl_file_entry(uint8_t disk_num)
   return i;
 }
 
+#ifndef C65
 /**
   * @brief Moves the floppy drive head to the provided track
   * 
@@ -1334,6 +1471,8 @@ static void step_to_track(uint8_t track)
   }
 }
 
+#endif // !C65
+
 /**
   * @brief Searches for a file in the directory.
   *
@@ -1352,8 +1491,10 @@ static void step_to_track(uint8_t track)
   */
 static void search_file(const char *filename, uint8_t file_type)
 {
+#ifndef C65
   int8_t __far *dir_cache_ptr = get_cache_ptr(MAX_DISKS, 0, 0);
   uint8_t sectors_read = 0;
+#endif
   uint8_t file_track;
   uint8_t file_block;
   next_track = 40;
@@ -1362,6 +1503,9 @@ static void search_file(const char *filename, uint8_t file_type)
   while (next_track != 0)
   {
     // debug_out("sr %d dcs%d dcp%lx", sectors_read, dir_cache_sectors, (uint32_t)dir_cache_ptr);
+#ifdef C65
+    load_block(0xff, next_track, next_block);
+#else
     if (sectors_read < dir_cache_sectors) {
       // debug_out("dir cache %d %d", next_track, next_block);
       copy_cache_to_sector_buf(dir_cache_ptr);
@@ -1375,27 +1519,28 @@ static void search_file(const char *filename, uint8_t file_type)
     }
     ++sectors_read;
     dir_cache_ptr += 512;
+#endif
 
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
     int8_t skip = 0;
     for (uint8_t i = 0; i < 8; ++i) {
       while (--skip >= 0) {
-        FDC.data;
+        FDC_DATA;
       }
       skip = 31;
-      if (FDC.data != file_type) {
+      if (FDC_DATA != file_type) {
         // file type mismatch
         continue;
       }
       --skip;
-      file_track = FDC.data;
+      file_track = FDC_DATA;
       if (file_track == 0 || file_track > 80) {
         // invalid track number
         continue;
       }
       --skip;
-      file_block = FDC.data;
+      file_block = FDC_DATA;
       if (file_block >= 40) {
         // invalid block number
         continue;
@@ -1407,7 +1552,7 @@ static void search_file(const char *filename, uint8_t file_type)
           break;
         }
         --skip;
-        if (FDC.data != filename[k]) {
+        if (FDC_DATA != filename[k]) {
           // not the file we are looking for
           no_match = 1;
           break;
@@ -1418,7 +1563,7 @@ static void search_file(const char *filename, uint8_t file_type)
       }
       for (; k < 16; ++k) {
         --skip;
-        if (FDC.data != '\xa0') {
+        if (FDC_DATA != '\xa0') {
           // not the file we are looking for
           no_match = 1;
           break;
@@ -1451,7 +1596,7 @@ static void search_file(const char *filename, uint8_t file_type)
   * When returning from this function, the data at the file read position will be
   * in the FDC buffer and cur_block_read_ptr will be set.
   * 
-  * FDC.data can be used to continue reading bytes at the current read position.
+  * FDC_DATA can be used to continue reading bytes at the current read position.
   * 
   * @note cur_block_read_ptr is relative to the third byte of the block on disk, as
   *       the first two bytes are used to store the next track and block number.
@@ -1468,8 +1613,8 @@ static void seek_to(uint16_t offset)
 
   while (bytes_left_in_block <= offset) {
     load_block(room_list_disk_num, next_track, next_block);
-    next_track = FDC.data;
-    next_block = FDC.data;
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
     offset -= bytes_left_in_block;
     bytes_left_in_block = next_track == 0 ? next_block - 1 : 254;
     cur_block_read_ptr = 0;
@@ -1478,10 +1623,11 @@ static void seek_to(uint16_t offset)
   cur_block_read_ptr += offset;
 
   while (offset-- != 0) {
-    FDC.data;
+    FDC_DATA;
   }
 }
 
+#ifndef C65
 static int8_t __far *get_cache_ptr(uint8_t disk_num, uint8_t track, uint8_t sector)
 {
   uint16_t cache_block = times_1600[disk_num];
@@ -1518,6 +1664,8 @@ static void set_fdc_swap(uint8_t block)
   }
 }
 
+#endif // !C65
+
 /**
   * @brief Loads a sector from disk cache or floppy disk into the floppy buffer
   *
@@ -1530,7 +1678,7 @@ static void set_fdc_swap(uint8_t block)
   *
   * The floppy buffer read pointer will be reset to point to the first byte of
   * the block after the function returns. Thus, reading from the floppy buffer
-  * with FDC.data will return the first byte of the block.
+  * with FDC_DATA will return the first byte of the block.
   *
   * As sectors in 1581 format are 512 bytes, they always contain two logical
   * blocks. This function loads the sector containing the specified block into
@@ -1543,6 +1691,55 @@ static void set_fdc_swap(uint8_t block)
   * Code section: code_diskio
   * Private function
   */
+#ifdef C65
+static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
+{
+  if (track == 0 || track > 80 || block > 39) {
+    disk_error(ERR_INVALID_DISK_LOCATION);
+  }
+
+  uint8_t physical_sector = block / 2;
+  --track; // logical track numbers are 1-80, physical track numbers are 0-79
+
+  // the sector, as the F011 layer counts them: cylinder * 20 + side * 10 + sector - 1
+  uint16_t sector_number = track;
+  sector_number *= 20;
+  sector_number += physical_sector;
+
+  ++physical_sector;
+  uint8_t side = 0;
+  if (physical_sector > 10) {
+    physical_sector -= 10;
+    side = 1;
+  }
+
+  // there is no sector cache (level 2 of the heap keeps resources): a disk number only says which disk to check
+  if (disk_num < MAX_DISKS) {
+    check_and_prompt_for_disk(disk_num);
+  }
+  prepare_drive();
+
+  if (track != last_physical_track || physical_sector != last_physical_sector || side != last_side) {
+    uint8_t status = f011_read_sector(sector_number);
+    if (status != 0) {
+      if (status & 0x10) { // RNF
+        disk_error(ERR_SECTOR_NOT_FOUND);
+      }
+      disk_error(ERR_SECTOR_DATA_CORRUPT);
+    }
+
+    // reset jiffy counter for drive access check
+    jiffies_elapsed_since_last_drive_access = 0;
+  }
+
+  last_disk = disk_num;
+  last_physical_track = track;
+  last_physical_sector = physical_sector;
+  last_side = side;
+
+  fdc_set_block(block & 1);
+}
+#else
 static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
 {
   //debug_out("ldbl d%d t%d b%d", disk_num, track, block);
@@ -1747,7 +1944,7 @@ static void read_whole_track(uint8_t track)
         // sector read is completed. So, we also check for BUSY getting cleared to avoid
         // getting stuck in the loop.
         while ((FDC.status & (FDC_EQ_MASK | FDC_BUSY_MASK)) == (FDC_EQ_MASK | FDC_BUSY_MASK)) continue; // wait for DRQ set and EQ cleared
-        *buf_ptr = FDC.data;
+        *buf_ptr = FDC_DATA;
         ++buf_ptr;
       }
     }
@@ -1764,6 +1961,8 @@ static void read_whole_track(uint8_t track)
   // reset jiffy counter for drive access check
   jiffies_elapsed_since_last_drive_access = 0;
 }
+
+#endif // C65
 
 /**
   * @brief Makes sure the motor and led of the drive are ready
@@ -1786,12 +1985,18 @@ static void prepare_drive(void)
   if (drive_spinning) {
     return;
   }
+#ifdef C65
+  f011_motor_on();
+  drive_spinning = 1;
+}
+#else
   *NEAR_U8_PTR(0xd696) &= 0x7f; // disable auto-tune
   FDC.fdc_control |= FDC_MOTOR_MASK | FDC_LED_MASK; // enable LED and motor
   FDC.command = FDC_CMD_SPINUP;
   wait_for_busy_clear();
   drive_spinning = 1;
 }
+#endif
 
 /**
   * @brief Marks the drive as currently being used.
@@ -1847,12 +2052,19 @@ static void disk_error(uint8_t error_code)
   */
 static void led_and_motor_off(void)
 {
+#ifdef C65
+  f011_motor_off();
+  drive_spinning      = 0;
+  last_physical_track = 0xff;
+#else
   FDC.fdc_control &= ~(FDC_MOTOR_MASK | FDC_LED_MASK); // disable LED and motor
   drive_spinning      = 0;
   last_physical_track = 0xff;
   dir_cache_sectors   = 0;
+#endif
 }
 
+#ifndef C65 // saves: later
 static uint16_t allocate_sector(uint8_t start_track)
 {
   uint8_t track     = start_track;
@@ -1960,8 +2172,8 @@ static void free_blocks(uint8_t track, uint8_t block)
   while (track) {
     free_block(track, block);
     load_block(0xff, track, block);
-    track = FDC.data;
-    block = FDC.data;
+    track = FDC_DATA;
+    block = FDC_DATA;
   }
 }
 
@@ -2090,6 +2302,8 @@ static void write_sector_from_fdc_buf(uint8_t track, uint8_t sector)
   // reset jiffy counter for drive access check
   jiffies_elapsed_since_last_drive_access = 0;
 }
+
+#endif // !C65
 
 /** @} */ // end of diskio_private
 

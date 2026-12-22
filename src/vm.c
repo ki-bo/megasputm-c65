@@ -280,6 +280,10 @@ __task void vm_mainloop(void)
   MAP_CS_GFX
   gfx_start();
   UNMAP_CS
+#ifdef C65
+  // irq_setup_handlers left the I flag set: the main code with the handlers is loaded now
+  __asm(" cli");
+#endif
 
   vm_flags = VM_FLAGS_RESET_RESTART | VM_FLAGS_DEBUG_SCRIPTS;
 

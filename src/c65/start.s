@@ -12,6 +12,7 @@
 		.rtmodel	cpu, "*"
 
 		.extern		__program_start, map_regs, dma_splits_on
+		.require	__call_heap_initialize	; malloc's `#pragma require` is lost in the library built from assembly source
 
 		.section	c65_basic, root
 		.word		next			; 10 BANK 0:SYS 8210  ($2012 = $2001 + 17)
@@ -77,6 +78,12 @@ c65_start:	sei
 		sty		0xd702
 		stx		0xd701
 		sta		0xd700			; the job runs, the CPU continues behind it
+		lda		#.byte0 diskio_job	; the diskio bank to chip $12000 (the one code bank the boot image carries: it
+		ldx		#.byte1 diskio_job	; loads all the others)
+		ldy		#0
+		sty		0xd702
+		stx		0xd701
+		sta		0xd700
 		lda		#REC_WINDOW		; the VIC window of the REC, once. After the job: a write before
 		sta		0xd0a0			; it read back 0 on core 26121902 (something up to the job clears it)
 		jmp		__program_start
@@ -91,5 +98,17 @@ relocate_job:	.byte		0			; COPY
 		.byte		0			; command high, modulo: a plain job
 		.word		0
 
+;;; DMA list: COPY the diskio bank image (diskio_copy, behind the init code) to its window address in bank 1 ($12000).
+diskio_job:	.byte		0			; COPY
+		.word		.sectionSize diskio_copy
+		.word		.sectionStart diskio_copy
+		.byte		0			; source bank
+		.word		.sectionStart code_diskio	; the window address $2000
+		.byte		1			; destination bank 1
+		.byte		0			; command high, modulo: a plain job
+		.word		0
+
 		.section	runtime_copy
+		.section	diskio_copy
+		.section	code_diskio
 		.section	code

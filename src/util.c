@@ -44,6 +44,12 @@ void fatal_error_int(uint8_t error)
   uint8_t len = sprintf(msg, "Fatal error: %u", error);
   debug_msg(msg);
 
+#ifdef C65
+  // The MEGA65's screen and colour RAM are not here (the text screen is the text unit's): red border, the
+  // message stays in `msg`.
+  (void)len;
+  *(volatile uint8_t *)0xd020 = 2;
+#else
   // also report error on screen, otherwise users won't be able to report them easily
   __auto_type screen_ptr = FAR_U16_PTR(SCREEN_RAM);
   __auto_type colram_ptr = FAR_U16_PTR(COLRAM);
@@ -51,6 +57,7 @@ void fatal_error_int(uint8_t error)
     screen_ptr[i] = i < len ? msg[i] : ' ';
     colram_ptr[i] = 0x0100;
   }
+#endif
 
   MAP_CS_DISKIO
   while (1) {

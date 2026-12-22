@@ -51,7 +51,9 @@ __task void main(void)
   diskio_load_file(0, "M01", (uint8_t __far *)(0x2000));     // load script parser code
   diskio_load_file(0, "M02", (uint8_t __far *)(0x4000));     // load main code
   diskio_load_file(0, "M03", (uint8_t __far *)(0xc000));     // load main private code
-  diskio_load_file(0, "MC0", (uint8_t __far *)(0xff82000));  // load gfx helpscreen code
+#ifndef C65
+  diskio_load_file(0, "MC0", (uint8_t __far *)(0xff82000));  // load gfx helpscreen code (dropped on the C65)
+#endif
   // switch back to real drive
   //diskio_switch_to_real_drive();
   UNMAP_CS

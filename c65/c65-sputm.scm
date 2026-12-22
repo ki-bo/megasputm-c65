@@ -8,10 +8,10 @@
 ;;;   $0200-$1fff  runtime: code, data, switch, cdata (always mapped; far.s, enter.s, stack.s, memcpy_far.s ...);
 ;;;                loaded in the autoboot image at $2200 and copied here at start-up
 ;;;   $2000-$3fff  code window CS: script, then (mapped by map.s) main_private, diskio, gfx, gfx2, sound
-;;;   $4000-$7fff  main code; $8000-$9fff heap block; $a000-$bfff free (DS window over the resource heap)
+;;;   $4000-$7fff  main code; $8000-$9fff heap block; $a000-$bfff bss_init (temporary, the LFL index), then free (DS window over the resource heap)
 ;;;   $c000-$e1ff  main_private code image (run in the CS window), cdata_main at $e000
 ;;;   $e200-$feff  zdata, C stack; $ff00-$ffef test I/O block (tio.s of the test sources); $fff0-$ffff vectors
-;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio;
+;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio (carried in the autoboot image at $6000, copied by c65_start);
 ;;;   $14000 gfx; $16000 sound image (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor);
 ;;;   $1c000 text (code_text); $10200-$1176f input (code_input)
 ;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
@@ -31,7 +31,7 @@
         ;;;; ***********************
 
         ; autoboot image: BASIC stub, start-up, runtime copy (relocated by c65_start), init code and data
-        (memory autoboot (address (#x1fff . #x5fff))
+        (memory autoboot (address (#x1fff . #x7fff))
                 (section
                         (autoboot_load_address #x1fff)
                         (c65_basic             #x2001)
@@ -43,11 +43,12 @@
                                 cdata_init
                                 data_init
                                                #x4000)
+                        (diskio_copy           #x6000)   ; the diskio bank, copied to chip $12000 by c65_start (the other banks come from the disk)
                 )
         )
 
         ; temporary memory for init program (will be discarded when init is done)
-        (memory bssram-init (address (#x6000 . #x7fff))
+        (memory bssram-init (address (#xa000 . #xbfff))
                 (section
                         bss_init
                 )
@@ -158,7 +159,7 @@
         ;;;; **** BANKED MEMORY diskio ****
 
         (memory banked-code-1 (address (#x2000 . #x3fff))
-                (scatter-to bank1_2000)
+                (scatter-to diskio_copy)
                 (placement-group diskio-bits
                         (section
                                 code_diskio
@@ -270,10 +271,6 @@
 
         (memory m1-0 (address (#x11770 . #x11fff))
                 (section bank1_1770)
-        )
-
-        (memory m1-1 (address (#x12000 . #x13fff))
-                (section bank1_2000)
         )
 
         (memory m1-2 (address (#x14000 . #x15fff))

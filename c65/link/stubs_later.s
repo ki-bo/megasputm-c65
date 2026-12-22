@@ -51,35 +51,11 @@ c64_stop_music:
 c64_stop_sound:
 		rts
 
-;;; diskio on the F011
-		.public		diskio_check_motor_off
-diskio_check_motor_off:
-		.public		diskio_close_for_reading
-diskio_close_for_reading:
+;;; diskio on the F011: the writer of savegames (diskio_open_for_writing ...) is later
 		.public		diskio_close_for_writing
 diskio_close_for_writing:
-		.public		diskio_continue_resource_loading
-diskio_continue_resource_loading:
-		.public		diskio_file_exists
-diskio_file_exists:
-		.public		diskio_init
-diskio_init:
-		.public		diskio_insert_savegames_image
-diskio_insert_savegames_image:
-		.public		diskio_load_file
-diskio_load_file:
-		.public		diskio_load_game_objects
-diskio_load_game_objects:
-		.public		diskio_load_index
-diskio_load_index:
-		.public		diskio_open_for_reading
-diskio_open_for_reading:
 		.public		diskio_open_for_writing
 diskio_open_for_writing:
-		.public		diskio_read
-diskio_read:
-		.public		diskio_start_resource_loading
-diskio_start_resource_loading:
 		.public		diskio_write
 diskio_write:
 		rts

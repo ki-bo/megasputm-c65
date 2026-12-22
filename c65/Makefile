@@ -24,7 +24,7 @@ CC_FLAGS = --core 45gs02 --target=mega65 -O2 -Werror -DC65 --no-cross-call --str
            --inline-on-matching-custom-text-section --no-interprocedural-cross-jump
 AS_FLAGS = --target=mega65
 
-.PHONY: full engine_test display_test room_test text_test input_test clib flagscheck clean FORCE
+.PHONY: full disks engine_test display_test room_test text_test input_test clib flagscheck clean FORCE
 .SECONDARY:
 
 flagscheck:
@@ -40,9 +40,9 @@ clib: $(CLIB)
 
 # the whole engine: every C unit MEGASPUTM's main needs, our start-up, irq.s and random.s (src/c65/), the memory map
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
-FULL_C   = actor charset index init inventory main resource script ui_strings util vm walk_box map
-FULL_ASM = start irq random dma display strip gfx_rec cel text_bank input
-FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
+FULL_C   = actor charset diskio index init inventory main resource script ui_strings util vm walk_box map
+FULL_ASM = start irq random dma display strip gfx_rec cel text_bank input f011 res_cache
+FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
@@ -56,6 +56,10 @@ $(OUT)/full/gfx_actor.o: $(SRC)/c65/gfx_actor.c $(wildcard $(SRC)/*.h) $(SRC)/c6
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/gfx_cel.o: $(SRC)/c65/gfx_cel.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/res_cache.o: $(SRC)/c65/res_cache.c $(SRC)/c65/res_cache.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/sprintf.o: $(SRC)/c65/sprintf.c $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full
 $(OUT)/full/text.o: $(SRC)/c65/text.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/map_s.o: $(SRC)/map.s
@@ -73,7 +77,7 @@ FORCE:
 $(OUT)/full/stubs_later.o: link/stubs_later.s
 	@mkdir -p $(OUT)/full
 	as6502 $(AS_FLAGS) -o $@ $<
-FULL_LN = --target=mega65 --rtattr printf=nofloat --rtattr exit=simplified --program-root c65_start --root-symbol=mega65_load_address
+FULL_LN = --target=mega65 --rtattr printf=nofloat --rtattr exit=simplified --program-root c65_start --root-symbol=mega65_load_address --root-symbol=diskio_init
 $(OUT)/engine.elf: $(CLIB) $(FULL_OBJ) $(C65SCM)
 	ln6502 $(FULL_LN) --list-file=$(OUT)/engine.lst -o $@ $(C65SCM) $(FULL_OBJ) $(CLIB)
 full: flagscheck $(OUT)/engine.elf
@@ -81,6 +85,25 @@ full: flagscheck $(OUT)/engine.elf
 	python3 -I $(T)/sections.py $(OUT)/engine.lst
 	python3 -I $(T)/labels4510.py $(OUT)/engine.elf $(OUT)/engine.lbl
 	python3 -I $(T)/elf_images.py $(OUT)/engine.elf $(OUT)/engine
+
+# the game disks (plain 1581 images with CBM files as MEGASPUTM's own; the LFL files keep their format until there is
+# a conversion tool): disk 1 = AUTOBOOT.C65 (the boot image, diskio inside), the code banks as files M01 ... M1I, the
+# LFL files of GAMEDATA/disk1; disk 2 = the LFL files of GAMEDATA/disk2. make c65_disks (RELEASE as make c65).
+GAMEDATA ?= $(SPEC)/gamedata/zak
+CC1541   ?= cc1541
+DISK_HEADER = zak mckracken
+BANK_FILES = m01:m0-1 m02:m0-2 m03:m0-3 m12:m1-2 m15:m1-5 m16:m1-6 m17:m1-7 m1i:m1-0i
+disks: full $(OUT)/zak1.d81 $(OUT)/zak2.d81
+$(OUT)/zak1.d81: $(OUT)/engine.prg $(wildcard $(GAMEDATA)/disk1/*.LFL) FORCE
+	rm -f $@
+	$(CC1541) -q -n "$(DISK_HEADER)" -i "z1#a03d" -f autoboot.c65 -w $(OUT)/engine.prg \
+	  $(foreach b,$(BANK_FILES),-f $(word 1,$(subst :, ,$(b))) -w $(OUT)/engine_$(word 2,$(subst :, ,$(b))).raw) $@
+	for f in $(GAMEDATA)/disk1/*.LFL; do $(CC1541) -q -f $$(basename $$f | tr '[:upper:]' '[:lower:]') -w $$f $@; done
+	$(CC1541) -q -f 60.lfl -w $(GAMEDATA)/disk1/60.BAK $@   # the index puts room 60 (the SID sounds) on disk 1; the data has it there as 60.BAK
+$(OUT)/zak2.d81: $(wildcard $(GAMEDATA)/disk2/*.LFL)
+	rm -f $@
+	$(CC1541) -q -n "$(DISK_HEADER)" -i "z2#a03d" $@
+	for f in $(GAMEDATA)/disk2/*.LFL; do $(CC1541) -q -f $$(basename $$f | tr '[:upper:]' '[:lower:]') -w $$f $@; done
 
 # test images: the engine image with a test source of $(TESTS) in place of main.c
 $(OUT)/full/tio.o: $(TESTS)/tio.s

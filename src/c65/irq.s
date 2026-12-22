@@ -27,7 +27,9 @@
 #ifdef PICTURE_CHECK
 		.extern		picture_checks, picture_check_skipped
 #endif
+		.extern		palette_write, room_palette_changed
 		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_top_font
+		.extern		display_blank_request
 
 WATCHDOG_TIMEOUT:	.equ	30			; vm.h
 LINE_TOP:		.equ	244			; text for rows 0-1 (BPM off, YSCROLL 3, normal font)
@@ -35,6 +37,8 @@ LINE_ON:		.equ	59			; BPM on, YSCROLL 4
 LINE_OFF:		.equ	187			; BPM off, shifted font
 LINE_END:		.equ	236			; BPM on for the row after the last one
 VBLANK_LINE:		.equ	252			; flip and frame work
+PLANES_ON:		.equ	0x0f			; $d032: four bitplanes (display.s)
+ROOM_COLOURS:		.equ	0x10			; $d03b: room colours, palette entries 16-31
 LATE_TOLERANCE:		.equ	4			; lines a handler may start after its armed line (entry and catch-up)
 FONT_SHIFTED:		.equ	0x2e			; $d018: matrix $0800, FONT_S $3800 of the VIC window (display.s)
 
@@ -294,8 +298,9 @@ irq_leave:	bbr6		zp:map_regs+3,1$	; the work map: back to it
 		pla
 		rti
 
-;;; Line 252 (vblank): flip the planes if asked, then the frame work. The next line (59) is armed first: a long
-;;; frame hook makes the split late, not lost.
+;;; Line 252 (vblank): blank the room (gfx2_fade_out, display.s) or flip the planes if asked, then the frame work, then
+;;; the room colours that go with the flip (palette.s). The next line (59) is armed first: a long frame hook makes the
+;;; split late, not lost.
 split_vblank:
 #ifdef IRQ_LATE_CHECK
 		lda		irq_check_skip		; the frame after a stop or start-up: the host pokes 2, this frame's line 252
@@ -308,7 +313,13 @@ split_vblank:
 		sta		split_next_line
 		lda		#1
 		sta		irq_state
-		lda		display_flip_request	; show the other plane set
+		lda		display_blank_request
+		beq		11$
+		lda		#0			; no plane, no complement: every pixel has the index 0, black
+		sta		0xd032
+		sta		0xd03b
+		sta		display_blank_request
+11$:		lda		display_flip_request	; show the other plane set
 		beq		2$
 		lda		display_shown_buffer
 		eor		#1
@@ -320,8 +331,13 @@ split_vblank:
 		lda		plane_regs_23,x
 		sta		0xd035
 		sta		0xd036
+		lda		#PLANES_ON		; the end of a blank
+		sta		0xd032
+		lda		#ROOM_COLOURS
+		sta		0xd03b
 		lda		#0
 		sta		display_flip_request
+		asl		room_palette_changed	; 1 to 2: the room colours of this picture, written below
 2$:		smb7		zp:dma_splits_on	; code_main is here: the dispatcher cuts jobs from now on
 		smb7		zp:util_flags		; UTIL_FLAGS_IS_IRQ
 		inc		raster_irq_counter
@@ -369,7 +385,11 @@ split_vblank:
 		ldz		#0
 8$:		map
 		eom
-		lbra		irq_catch_up		; line 59 passed in a late frame work: run it now
+		lda		room_palette_changed
+		cmp		#2
+		bne		10$
+		jsr		palette_write		; in the blanking, behind the frame work
+10$:		lbra		irq_catch_up		; line 59 passed in a late frame work: run it now
 
 #ifdef IRQ_LATE_CHECK
 ;;; A handler started more than LATE_TOLERANCE lines late. A = lines late, X = state. No trap while irq_check_skip is

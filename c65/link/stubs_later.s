@@ -12,10 +12,6 @@ num_objects_drawn: .space	1
 		.section	code, noreorder
 
 ;;; display and gfx
-		.public		gfx2_fade_in
-gfx2_fade_in:
-		.public		gfx2_fade_out
-gfx2_fade_out:
 		.public		gfx2_update_flashlight
 gfx2_update_flashlight:
 		.public		gfx_disable_flashlight

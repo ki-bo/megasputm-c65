@@ -38,6 +38,9 @@
 #include "ui_strings.h"
 #include "util.h"
 #include "walk_box.h"
+#ifdef C65
+#include "c65/gfx_c65.h"
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1362,7 +1365,11 @@ uint8_t vm_save_game(uint8_t slot)
   num_locked_resources = res_get_locked_resources(locked_resources, 255);
 
   uint8_t *pal_ptr = NEAR_U8_PTR(RES_MAPPED + 0x200);
+#ifdef C65
+  memcpy(pal_ptr, room_palette, 16);     // the palette registers cannot be read
+#else
   memcpy(pal_ptr, (const void *)0xd100, 0x300);
+#endif
 
   savegame_file[8] = slot + 0x30;
   diskio_open_for_writing();
@@ -1470,7 +1477,13 @@ uint8_t vm_load_game(uint8_t slot)
   diskio_close_for_reading();
 
   // restore palettes
+#ifdef C65
+  memcpy(room_palette, pal_ptr, 16);
+  room_palette_changed = 1;              // written with the flip of the next picture
+  vm_update_bg();
+#else
   memcpy((void *)0xd100, pal_ptr, 0x300);
+#endif
 
   load_room(VAR_DIRECT8(VAR_SELECTED_ROOM));
   map_ds_resource(heap_slot); // load_room is mapping the room data to DS, so we need to restore it

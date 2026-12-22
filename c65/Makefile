@@ -51,7 +51,7 @@ clib: $(CLIB)
 # the whole engine: every C unit MEGASPUTM's main needs, our start-up, irq.s and random.s (src/c65/), the memory map
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
 FULL_C   = actor charset diskio index init inventory main resource script ui_strings util vm walk_box map
-FULL_ASM = start irq random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache
+FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache
 FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py

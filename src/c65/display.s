@@ -11,7 +11,7 @@
 
 		.rtmodel	cpu, "*"
 
-		.extern		dma_trigger, _Zp
+		.extern		dma_trigger, _Zp, room_palette, room_palette_changed
 
 		.section	rec_vic_a
 		.section	rec_vic_b
@@ -31,10 +31,29 @@ font_src:	.space		2			; make_fonts' pointers
 font_dst:	.space		2
 
 		.section	zdata,bss
-		.public		display_flip_request, display_shown_buffer, display_top_font
+		.public		display_flip_request, display_shown_buffer, display_top_font, display_blank_request
 display_flip_request: .space	1			; non-zero: the line 252 handler shows the other plane set (irq.s)
+display_blank_request: .space	1			; non-zero: the line 252 handler blanks the room (gfx2_fade_out)
 display_shown_buffer: .space	1			; 0 or 1
 display_top_font: .space	1			; $d018 of rows 0-1 (line 244 handler)
+
+;;; void gfx2_fade_out(void);   (gfx.c:620) A plain blank: the planes and the complement off ($d032, $d03b), so the
+;;; bitplane rows show entry 0 and fetch nothing (80 more CPU cycles a line). The next flip ends it. A flip still
+;;; pending comes first: it would bring the old room back. Returns when the handler has blanked: the caller may load or
+;;; switch the interrupts off. Interrupts on.  Uses: A.  Cycles: up to 2 frames.
+		.section	code
+		.public		gfx2_fade_out
+gfx2_fade_out:
+1$:		lda		display_flip_request
+		bne		1$
+		inc		display_blank_request
+2$:		lda		display_blank_request	; the line 252 handler clears it
+		bne		2$
+		; falls through
+
+;;; void gfx2_fade_in(void);   (gfx.c:591) Nothing to do: the first flip has ended the blank.
+		.public		gfx2_fade_in
+gfx2_fade_in:	rts
 
 ;;; void gfx_init(void);   (gfx.h, code_init) Fonts, window areas cleared, palette, VIC-III plane registers; display on,
 ;;; text only until the splits run (irq_setup_handlers). Display off and interrupts off on entry; the dispatcher runs
@@ -74,6 +93,8 @@ gfx_init:	lda		#.byte0 char_job	; the char RAM (charset.c made it) to FONT_TMP
 		sta		0xd210,x
 		lda		palette_blue,x
 		sta		0xd310,x
+		txa
+		sta		room_palette,x		; the engine's copy (palette.s)
 		dex
 		bpl		2$
 		lda		#0
@@ -81,6 +102,8 @@ gfx_init:	lda		#.byte0 char_job	; the char RAM (charset.c made it) to FONT_TMP
 		sta		0xd021
 		sta		0xd015			; no sprites
 		sta		display_flip_request
+		sta		display_blank_request
+		sta		room_palette_changed
 		sta		display_shown_buffer
 		lda		#FONT_TOP
 		sta		display_top_font

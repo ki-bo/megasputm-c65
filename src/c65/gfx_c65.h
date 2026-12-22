@@ -71,6 +71,10 @@ void objects_room_start(void);
 void objects_begin_pass(uint8_t lights);
 extern uint8_t objects_full_redraw;
 
+// palette.s: the room colours, engine colours 0-15 of the VIC's entries 16-31 (zdata)
+extern uint8_t room_palette[16];
+extern volatile uint8_t room_palette_changed;   // set 1 with a change; the flip of the next picture shows it
+
 // gfx_cmap.c: the actors' colour tables, zdata
 #define CMAP_TABLES    15            // palettes 1-15: the actors' 1-13 and the dark room's 15
 extern uint8_t cmap_value[CMAP_TABLES * 16];

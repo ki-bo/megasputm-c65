@@ -9,7 +9,7 @@
  * column s (C = W: Zak's widest room has 120 strips, 76,800 bytes). The planes 0-3 lie in the first
  * 64 KB bank of the cache block, the mask plane starts the second (a DMA job never crosses a bank).
  * The cache is the canvas of the objects (gfx_obj.c); the picture unit (gfx_picture.c) copies its window to the display.
- * gfx_update_main_screen asks the line 252 handler for the flip.
+ * gfx_update_main_screen asks the line 252 handler for the flip, which brings the room colours too (palette.s).
  *
  * Strip table: 8 bytes per strip (strip.s), here in the bank's RAM: the CPU reads the RLE offsets to address the heap
  * (a copy in the VIC window could not be read by the CPU). Everything the DMAgic reads or writes
@@ -54,27 +54,27 @@ uint16_t cache_base[5];
 uint16_t cache_row_stride;            // 8 W: bytes of a cell row in a plane
 static uint8_t strip_table[(MAX_STRIPS + 1) * ENTRY_SIZE];
 
-#pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
-/** The 16 colours of the engine (gfx.c palette_red/green/blue, 4 bit): the text palette 0, the source of the room
- *  palette. display.s holds the same numbers for the start-up (its section is gone when the game runs). */
-static const uint8_t ega_red[16]   = { 0, 0, 0, 0, 11, 11, 11, 11, 7, 7, 0, 0, 15, 15, 15, 15 };
-static const uint8_t ega_green[16] = { 0, 0, 11, 11, 0, 0, 7, 11, 7, 7, 15, 15, 8, 0, 15, 15 };
-static const uint8_t ega_blue[16]  = { 0, 11, 0, 11, 0, 11, 0, 11, 7, 15, 0, 15, 8, 15, 0, 15 };
-
-#define PALETTE_RED   ((volatile uint8_t *)0xd110)   // room palette: entries 16-31
-#define PALETTE_GREEN ((volatile uint8_t *)0xd210)
-#define PALETTE_BLUE  ((volatile uint8_t *)0xd310)
-
 //-----------------------------------------------------------------------------------------------
 
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
-/** @brief Resets the room palette (entries 16-31) to the text palette: the 16 colours of the engine. */
+/** Entry `index` of the room palette (VIC entries 16-31) gets a colour of the engine. Only the copy changes: the flip that
+ *  shows the next picture brings the colours to the VIC (palette.s), so every caller asks for a redraw. A flip already
+ *  asked for shows a picture made before the change, it must not take them: waited for (the main loop has done so). */
+static void set_room_colour(uint8_t index, uint8_t colour)
+{
+  while (display_flip_request) {
+  }
+  if (room_palette[index] != colour) {
+    room_palette[index] = colour;
+    room_palette_changed = 1;
+  }
+}
+
+/** @brief Resets the room palette to the text palette: the 16 colours of the engine. */
 void gfx_reset_room_palette(void)
 {
   for (uint8_t i = 0; i < 16; ++i) {
-    PALETTE_RED[i]   = ega_red[i];
-    PALETTE_GREEN[i] = ega_green[i];
-    PALETTE_BLUE[i]  = ega_blue[i];
+    set_room_colour(i, i);
   }
 }
 
@@ -84,9 +84,10 @@ void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
   if (dst_palette == 14) {
     objects_full_redraw = 1;                            // RoomColor: the original redraws everything
-    PALETTE_RED[dst_idx & 15]   = ega_red[src_idx & 15];
-    PALETTE_GREEN[dst_idx & 15] = ega_green[src_idx & 15];
-    PALETTE_BLUE[dst_idx & 15]  = ega_blue[src_idx & 15];
+    uint8_t index = dst_idx & 15;
+    uint8_t colour = src_idx & 15;
+
+    set_room_colour(index, colour);
   }
   else {
     gfx_actor_copy_palette(dst_palette, src_idx, dst_idx);

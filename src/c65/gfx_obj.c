@@ -10,11 +10,16 @@
  * columns over the cells of the strips it covers (per plane one modulo COPY) and overwrites the mask (no OR).
  * - redraw_screen (vm.c:1754): gfx_draw_bg starts a pass, gfx_draw_object collects the visible objects in the order
  *   the C draws them, gfx_end_redraw (our one line in redraw_screen) makes the canvas: a full redraw (room entry,
- *   lights, room colour, a camera step of more than one strip) decodes again every strip that holds stamps and
- *   those under the objects; else only the strips of the objects that came, went or moved. Those strips are decoded
- *   clean, the objects of the pass stamped over them in draw order, and the strips copied into the back buffer.
- * - vm_draw_object (vm.c:1172, also at a new place): gfx_draw_object outside a pass stamps over the canvas as it is:
- *   copies at other places stay.
+ *   lights, room colour, a camera step of more than one strip) makes every strip in the window that holds stamps again;
+ *   else only the strips of the objects that came, went or moved. Those strips are decoded clean and the objects of the
+ *   pass stamped over them in draw order.
+ * - vm_draw_object (vm.c:1137, also at a new place): gfx_draw_object outside a pass queues the object. The next
+ *   gfx_end_redraw stamps the queue on top of all, with the final camera; images left at other places stay as copies
+ *   (FLAG_LOOSE) until their strip is made again: by a state op on an object whose last place covers it, when it leaves the
+ *   window, or by a full redraw.
+ * The rules of the queue and the strip flags are checked in development builds (pass_check).
+ * No plane set is written here: a strip that changed is marked for both sets (canvas_stale), the picture unit copies it
+ * to the display (gfx_picture.c).
  */
 #include "gfx.h"
 #include "c65/gfx_c65.h"
@@ -27,17 +32,23 @@
 #define OBJECTS_SIZE  0xc000U        // the REC block rec_objects (c65-sputm.scm)
 #define NONE          0xff           // no place
 #define FLAG_STAMPED  1              // strip_flags: the strip holds stamps
-#define FLAG_RESTORE  2              // decode the strip again (stamps to remove), when it is in the window
+#define FLAG_RESTORE  2              // make the strip again (stamps to remove), when it is in the window; only with STAMPED
 #define FLAG_ADD      4              // an object came over the strip
+#define FLAG_LOOSE    8              // it holds a stamp of the queue or an image left behind; only with STAMPED
+#define FLAG_TOUCHED  16             // the queue stamped it in this pass
 #define PLACED_ON     0x80           // placed_y: the object is in the picture
+#define QUEUE_SIZE    16
+#define WINDOW_STRIPS 40
 
 void gfx_end_redraw(void);
 void gfx_object_state_changed(uint8_t local_id);
 
+#pragma clang section bss="zdata"
+// in zdata: fwd_gfx_lights sets it with the script bank mapped, not ours
+uint8_t objects_full_redraw;         // set by the room entry, lights op, room colour: the next pass is a full redraw
+
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
 
-uint8_t objects_full_redraw;         // set by the room entry and the room colour: the next pass is a full redraw
-uint8_t canvas_generation;           // incremented whenever the canvas (room cache) changed
 static uint8_t pass_active;          // between gfx_draw_bg and gfx_end_redraw
 static uint8_t pass_full;
 static uint8_t last_camera;
@@ -60,11 +71,12 @@ static uint8_t drawn_y[MAX_OBJECTS];
 static uint8_t draw_order[MAX_OBJECTS];       // the objects of the pass in the order they were drawn
 static uint8_t draw_count;
 static uint8_t strip_flags[MAX_STRIPS];
+static uint8_t loose_strips;                  // 0: no strip is LOOSE (saves the search in every pass)
+static uint8_t queue[QUEUE_SIZE];             // the objects of drawObject since the last pass, each once, in their order ...
+static uint8_t queue_count;                   // ... at placed_x, placed_y
 static uint8_t object_entry[16];              // table entry for the decoders (strip.s): the image and mask state
 
 //-----------------------------------------------------------------------------------------------
-
-#pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
 
 /** A new room: no objects registered, nothing stamped, the next pass is a full redraw. */
 void objects_room_start(void)
@@ -76,6 +88,8 @@ void objects_room_start(void)
   object_count = 0;
   block_next = 0;
   draw_count = 0;
+  queue_count = 0;
+  loose_strips = 0;
   pass_active = 0;
   objects_full_redraw = 1;
   for (uint8_t i = 0; i < MAX_OBJECTS; ++i) {
@@ -96,7 +110,7 @@ void objects_room_start(void)
   * @param width Width of the object image in characters.
   * @param height Height of the object image in characters.
   *
-  * Code section: code_main
+  * Code section: code_gfx
   */
 void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
 {
@@ -108,9 +122,11 @@ void gfx_set_object_image(uint8_t __huge *src, uint8_t width, uint8_t height)
   }
 }
 
-/** Decodes the image and the mask of an object into the objects area. In code_main: the gfx bank is full (it runs only
- *  from the gfx unit, with the bank mapped). */
-static void object_decode(uint8_t id, uint8_t x, uint8_t y)
+#pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
+
+/** Decodes the image and the mask of an object into the objects area. In code_main: it was too large for the gfx bank (it
+ *  runs only from the gfx unit, with the bank mapped). */
+static void object_decode(uint8_t id)
 {
   uint8_t width = object_width[id];
   uint8_t height = object_height[id];
@@ -189,6 +205,7 @@ static void stamp_column(uint8_t id, uint8_t column, uint8_t strip, uint8_t y)
   uint16_t src = gfx_addr_objects + object_block[id] + (uint16_t)column * 4 * rows;
   uint16_t offset = ((uint16_t)strip << 3) + (uint16_t)y * cache_row_stride;
 
+  CANVAS_GUARD();
   if (y >= 16) {
     return;
   }
@@ -212,18 +229,24 @@ static void stamp_column(uint8_t id, uint8_t column, uint8_t strip, uint8_t y)
   gfx_dma_copy(count, src, gfx_bank_objects, dst, cache_bank[4], DMA_DST_MODULO, modulo);
 }
 
+/** Strip s of the canvas changed: both plane sets have to copy it (gfx_picture_begin). */
+static void canvas_changed(uint8_t strip)
+{
+  canvas_stale[strip] = 3;
+}
+
 /** The object of the pass is not in the picture at that place yet. */
 static uint8_t object_is_new(uint8_t id)
 {
   return placed_x[id] != drawn_x[id] || placed_y[id] != (drawn_y[id] | PLACED_ON);
 }
 
-/** Strip s is made again: decoded clean if restore, the objects of the pass stamped over it in draw order, shown. Without
+/** Strip s is made again: decoded clean if restore, the objects of the pass stamped over it in draw order. Without
  *  restore the strip keeps what it has: the stamping starts at the first object that is new over it (the ones before it are
  *  as they were, the ones after it go over it again in the same order). */
 static void strip_refresh(uint8_t strip, uint8_t restore)
 {
-  uint8_t stamped = restore ? 0 : (strip_flags[strip] & FLAG_STAMPED);
+  uint8_t flags = restore ? 0 : (strip_flags[strip] & (FLAG_STAMPED | FLAG_LOOSE));
   uint8_t k = 0;
 
   if (restore) {
@@ -243,20 +266,18 @@ static void strip_refresh(uint8_t strip, uint8_t restore)
 
     if (column < object_width[id]) {
       stamp_column(id, column, strip, drawn_y[id]);
-      stamped = FLAG_STAMPED;
+      flags |= FLAG_STAMPED;
     }
   }
-  if (stamped) {
+  if (flags) {
     gfx_strip_mask_update(strip);
   }
-  strip_flags[strip] = stamped;
-  if (!pass_full) {
-    gfx_strip_show(strip);                           // a full redraw copies the window once (gfx_end_redraw)
-  }
+  strip_flags[strip] = flags;
+  canvas_changed(strip);
 }
 
-/** The strips of object id at x get a flag. */
-static void mark_strips(uint8_t id, uint8_t x, uint8_t flag)
+/** The strips of object id at x that have the flags `need` get a flag. */
+static void mark_strips(uint8_t id, uint8_t x, uint8_t need, uint8_t flag)
 {
   uint8_t end = x + object_width[id];
 
@@ -264,14 +285,127 @@ static void mark_strips(uint8_t id, uint8_t x, uint8_t flag)
     end = room_strips;
   }
   for (uint8_t s = x; s < end; ++s) {
-    strip_flags[s] |= flag;
+    uint8_t flags = strip_flags[s];
+
+    if ((flags & need) == need) {
+      strip_flags[s] = flags | flag;
+    }
+  }
+  loose_strips |= flag & FLAG_LOOSE;
+}
+
+/** Takes entry k out of the queue. */
+static void queue_remove(uint8_t k)
+{
+  --queue_count;
+  for (; k < queue_count; ++k) {
+    uint8_t next = k + 1;
+
+    queue[k] = queue[next];
   }
 }
 
-/** The pass is a full redraw: gfx_end_redraw copies the window. */
-uint8_t objects_pass_is_full(void)
+/** Empties the queue: the next pass sees its objects come and stamps them in their turn, as visible objects. An image that
+ *  was at the place before is a copy now: if the object is switched off as well, no pass sees it go. */
+static void queue_drop(void)
 {
-  return pass_active && pass_full;
+  for (uint8_t k = 0; k < queue_count; ++k) {
+    uint8_t id = queue[k];
+
+    mark_strips(id, placed_x[id], FLAG_STAMPED, FLAG_LOOSE);
+    placed_y[id] &= ~PLACED_ON;
+  }
+  queue_count = 0;
+}
+
+/** A drawObject: the object goes to the end of the queue, x, y is its place now. */
+static void queue_object(uint8_t id, uint8_t x, uint8_t y)
+{
+  uint8_t old_x = placed_x[id];
+  uint8_t old_y = placed_y[id] & ~PLACED_ON;
+
+  for (uint8_t k = 0; k < queue_count; ++k) {
+    if (queue[k] == id) {
+      queue_remove(k);                               // stamped once, at its later turn
+      break;
+    }
+  }
+  if (queue_count == QUEUE_SIZE) {
+    queue_drop();
+    objects_full_redraw = 1;
+  }
+  if (old_x != NONE && (old_x != x || old_y != y)) {
+    mark_strips(id, old_x, FLAG_STAMPED, FLAG_LOOSE);     // the image there is a copy now
+  }
+  placed_x[id] = x;
+  placed_y[id] = y | PLACED_ON;
+  queue[queue_count] = id;
+  ++queue_count;
+}
+
+/** An object of the queue has the place and size of object id: it covers all its pixels and mask cells. */
+static uint8_t queue_covers(uint8_t id)
+{
+  for (uint8_t k = 0; k < queue_count; ++k) {
+    uint8_t other = queue[k];
+
+    if (placed_x[other] == placed_x[id] && placed_y[other] == placed_y[id] &&
+        object_width[other] == object_width[id] && object_height[other] == object_height[id]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/** Before the pass is compared: the objects of the queue without a column in the window leave it. Such an object is not in
+ *  the pass either: it counts as gone, and comes when its place is in the window. */
+static void queue_keep_window(uint8_t left)
+{
+  uint8_t k = 0;
+
+  while (k < queue_count) {
+    uint8_t id = queue[k];
+    int16_t first = (int16_t)placed_x[id] - left;
+    int16_t end = first + object_width[id];
+
+    if (first >= WINDOW_STRIPS || end <= 0) {
+      queue_remove(k);
+    }
+    else {
+      ++k;
+    }
+  }
+}
+
+/** Stamps the queue over the canvas, all columns of its objects, and empties it. */
+static void queue_flush(void)
+{
+  if (queue_count == 0) {
+    return;
+  }
+  loose_strips = 1;
+  for (uint8_t k = 0; k < queue_count; ++k) {
+    uint8_t id = queue[k];
+    uint8_t strip = placed_x[id];
+    uint8_t y = placed_y[id] & ~PLACED_ON;
+
+    for (uint8_t column = 0; column < object_width[id]; ++column) {
+      if (strip >= room_strips) {
+        break;
+      }
+      stamp_column(id, column, strip, y);
+      strip_flags[strip] |= FLAG_STAMPED | FLAG_LOOSE | FLAG_TOUCHED;
+      ++strip;
+    }
+  }
+  queue_count = 0;
+  for (uint8_t s = 0; s < room_strips; ++s) {
+    if (strip_flags[s] & FLAG_TOUCHED) {
+      strip_flags[s] &= ~FLAG_TOUCHED;
+      gfx_strip_mask_update(s);
+      canvas_changed(s);
+    }
+  }
 }
 
 /** Starts a pass (gfx_draw_bg): decides full redraw or changes only. */
@@ -296,8 +430,8 @@ void objects_begin_pass(uint8_t lights)
 /**
   * @brief Draws an object (vm.c:1172, and redraw_screen's loop).
   *
-  * In a pass (after gfx_draw_bg): the object is collected, the canvas is made by gfx_end_redraw. Else it is stamped
-  * over the canvas as it is, at x, y (cell rows); copies at its other places stay.
+  * In a pass (after gfx_draw_bg): the object is collected, the canvas is made by gfx_end_redraw. Else (a script's
+  * drawObject) it is queued: the next pass stamps it on top of all, at x, y (cell rows).
   *
   * @param local_id The local object ID (0-based position in the room's objects list)
   * @param x The x position of the object in characters.
@@ -323,31 +457,14 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
     ++draw_count;
     return;
   }
-  if (!object_decoded[local_id]) {
-    object_decode(local_id, x, y);
-  }
-  for (uint8_t column = 0; column < object_width[local_id]; ++column) {
-    uint8_t strip = x + column;
-
-    if (strip >= room_strips) {
-      break;
-    }
-    stamp_column(local_id, column, strip, y);
-    strip_flags[strip] |= FLAG_STAMPED;
-    gfx_strip_mask_update(strip);
-    gfx_strip_show(strip);
-  }
-  if (!(placed_y[local_id] & PLACED_ON)) {
-    placed_x[local_id] = x;                          // its last place, for the state change; the passes do not know the copy
-    placed_y[local_id] = y;
-  }
-  ++canvas_generation;
+  queue_object(local_id, x, y);
 }
 
 /**
   * @brief An object's state was set or cleared (state-of, script.c), whether or not it changed: the strips of its last
-  * place are decoded again by the next pass, with the objects that are on stamped over them. The original does this for
-  * every state change: the intro clears the bed a second time to wipe the copies of Annie it drew over it.
+  * place that hold copies are made again by the next pass, with the objects that are on stamped over them. The original does
+  * this for every state change: the intro clears the bed a second time to wipe the copies of Annie it drew over it. The
+  * image of the object itself needs no mark: the pass sees it come or go. The queue is emptied, as in ScummVM.
   *
   * @param local_id The local object ID.
   *
@@ -355,13 +472,78 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
   */
 void gfx_object_state_changed(uint8_t local_id)
 {
-  if (room_strips != 0 && local_id < object_count && placed_x[local_id] != NONE) {
-    mark_strips(local_id, placed_x[local_id], FLAG_RESTORE);
+  if (room_strips == 0 || local_id >= object_count) {
+    return;
+  }
+  queue_drop();
+  if (placed_x[local_id] != NONE) {
+    mark_strips(local_id, placed_x[local_id], FLAG_LOOSE, FLAG_RESTORE);
+  }
+}
+
+#ifdef PICTURE_DEBUG
+/** After a pass (FAULT_PASS): the queue is empty, nothing is pending in the window, and a waiting restore or
+ *  a copy is only where stamps are. */
+static void pass_check(uint8_t left)
+{
+  uint8_t broken = queue_count;
+
+  for (uint8_t s = 0; s < room_strips; ++s) {
+    uint8_t flags = strip_flags[s];
+
+    if ((flags & ~FLAG_STAMPED) == 0) {
+      continue;                                      // most of them
+    }
+    uint8_t column = s - left;
+
+    if (flags & FLAG_TOUCHED) {
+      broken = 1;
+    }
+    if ((flags & (FLAG_RESTORE | FLAG_ADD)) && column < WINDOW_STRIPS) {
+      broken = 1;
+    }
+    if ((flags & (FLAG_RESTORE | FLAG_LOOSE)) && !(flags & FLAG_STAMPED)) {
+      broken = 1;
+    }
+  }
+  if (broken) {
+    picture_stop(FAULT_PASS);
+  }
+}
+#endif
+
+/** The strips whose copies end with this pass: in a full one all, else those out of the window (a copy lives only while its
+ *  strip is in view). */
+static void restore_copies(uint8_t left)
+{
+  loose_strips = 0;
+  for (uint8_t s = 0; s < room_strips; ++s) {
+    uint8_t flags = strip_flags[s];
+    uint8_t column = s - left;                       // the strip's place in the window, 40 or more: out of view
+
+    if (flags & FLAG_LOOSE) {
+      loose_strips = 1;
+      if (column >= WINDOW_STRIPS) {
+        flags |= FLAG_RESTORE;
+      }
+    }
+    if (pass_full && (flags & FLAG_STAMPED)) {
+      flags |= FLAG_RESTORE;
+    }
+    strip_flags[s] = flags;
+  }
+}
+
+/** The object's image and mask are decoded. */
+static void object_provide(uint8_t id)
+{
+  if (!object_decoded[id]) {
+    object_decode(id);
   }
 }
 
 /**
-  * @brief The end of redraw_screen's objects (our line in vm.c): makes the canvas of the pass.
+  * @brief The end of redraw_screen's objects (our line in vm.c): makes the canvas of the pass, the queue on top.
   *
   * Code section: code_gfx
   */
@@ -371,19 +553,19 @@ void gfx_end_redraw(void)
     return;
   }
   pass_active = 0;
-  for (uint8_t k = 0; k < draw_count; ++k) {
-    uint8_t id = draw_order[k];
+  uint8_t left = (uint8_t)(camera_x - 20);
 
-    if (!object_decoded[id]) {
-      object_decode(id, drawn_x[id], drawn_y[id]);   // before a strip: the decoders share the work area
-    }
+  queue_keep_window(left);
+  for (uint8_t k = 0; k < draw_count; ++k) {
+    object_provide(draw_order[k]);                   // before a strip: the decoders share the work area
+  }
+  for (uint8_t k = 0; k < queue_count; ++k) {
+    object_provide(queue[k]);
+  }
+  if (pass_full || loose_strips) {
+    restore_copies(left);
   }
   if (pass_full) {
-    for (uint8_t s = 0; s < room_strips; ++s) {
-      if (strip_flags[s] & FLAG_STAMPED) {
-        strip_flags[s] |= FLAG_RESTORE;              // copies vanish
-      }
-    }
     for (uint8_t id = 0; id < object_count; ++id) {
       placed_y[id] &= ~PLACED_ON;                    // none is in the picture: they are drawn again
     }
@@ -393,23 +575,22 @@ void gfx_end_redraw(void)
     uint8_t then = (placed_y[id] & PLACED_ON) ? placed_x[id] : NONE;
 
     if (now != then || (now != NONE && object_is_new(id))) {
-      if (then != NONE) {
-        mark_strips(id, then, FLAG_RESTORE);         // went or moved: its strips as they were
+      if (then != NONE && !queue_covers(id)) {
+        mark_strips(id, then, FLAG_STAMPED, FLAG_RESTORE);     // went or moved: its strips as they were
       }
       if (now != NONE) {
-        mark_strips(id, now, FLAG_ADD);              // came or moved: the strips it covers
+        mark_strips(id, now, 0, FLAG_ADD);           // came or moved: the strips it covers
       }
     }
   }
-  uint8_t left = (uint8_t)(camera_x - 20);
   for (uint8_t s = 0; s < room_strips; ++s) {
     uint8_t flags = strip_flags[s];
 
     if (flags & (FLAG_RESTORE | FLAG_ADD)) {
-      uint8_t column = s - left;                     // the strip's place in the window, 40 or more: out of view
+      uint8_t column = s - left;
 
-      if ((flags & FLAG_RESTORE) && !pass_full && column >= 40) {
-        continue;                                    // out of view: decoded when it comes back (no decode during a scroll)
+      if ((flags & FLAG_RESTORE) && column >= WINDOW_STRIPS) {
+        continue;                                    // out of view: made when it comes back (no decode during a scroll)
       }
       strip_refresh(s, flags & FLAG_RESTORE);
     }
@@ -424,11 +605,11 @@ void gfx_end_redraw(void)
     }
     drawn_x[id] = NONE;
   }
-  if (pass_full) {
-    gfx_window_copy();                               // the canvas is built: shown at once, never half
-  }
   draw_count = 0;
-  ++canvas_generation;
+  queue_flush();
+#ifdef PICTURE_DEBUG
+  pass_check(left);
+#endif
 }
 
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
@@ -437,6 +618,7 @@ void gfx_end_redraw(void)
 void fwd_gfx_lights(void)
 {
   objects_full_redraw = 1;
+  PICTURE_INVALIDATE();
 }
 
 void fwd_gfx_object_state_changed(uint8_t local_id)

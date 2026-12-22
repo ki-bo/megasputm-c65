@@ -8,12 +8,12 @@
 ;;; modulo on a side is cut by rows (at most 255 bytes a part, at least one row). Run as given: INT, CHAIN, a down
 ;;; side, XY mode (the units that use INT or XY see to their size themselves), and every job
 ;;; while the splits are off (start-up, display off).  The caller's list is not changed.  Jobs of a size known at compile
-;;; time (the gfx units) skip the cutter: dma_run_whole.
+;;; time (the gfx units) skip the cutter: dma_run_whole, and dma_series for jobs that differ by constant steps.
 
 		.rtmodel	cpu, "*"
 
 		.extern		_Zp
-		.extern		split_next_line
+		.extern		split_next_line, irq_state
 
 DMA_SLACK:	.equ		3			; lines a part may end after the next split line
 
@@ -32,7 +32,12 @@ dma_list:	.space		12			; working copy of the list
 dma_step_src:	.space		2			; source and destination step per unit (per row on a modulo side)
 dma_step_dst:	.space		2
 		.public		dma_int_repairs
-dma_int_repairs: .space	1			; dma_run_whole: INT jobs stuck with one byte left (measuring)
+dma_int_repairs: .space	1			; dma_run_whole, dma_series: INT jobs stuck with one byte left (measuring)
+		.public		dma_series_list, dma_series_step_src, dma_series_step_dst, dma_series_rows
+dma_series_list: .space	12			; dma_series: the caller's list, its count and addresses move on with the jobs
+dma_series_step_src: .space	2			; added to the source address after each job (16 bits, no carry into the bank)
+dma_series_step_dst: .space	2			; the same for the destination
+dma_series_rows: .space	1			; dma_series_chunked: rows of a full job
 
 ;;; void dma_init(void);   (dma.c) Splits off; never writes $d703. Uses: -. B = 0.
 		.section	code_init
@@ -61,6 +66,152 @@ dma_dispatch:	jmp		dma_split_run
 		.extern		memcpy_far
 memcpy_chipram:	jmp		memcpy_far
 
+SERIES_INT_BYTES: .equ		192			; a linear COPY of this many bytes or more runs as an INT job
+
+;;; void dma_series(uint8_t jobs);   (gfx_c65.h) `jobs` jobs (A) of fixed size from dma_series_list, which the caller
+;;; wrote in full: all with its count, the addresses moved on by the steps after each job. dma_series_list keeps the
+;;; addresses behind the last job. A linear COPY (CMD_LO 0, CMD_HI 0) of SERIES_INT_BYTES or more runs as INT jobs,
+;;; resumed here by reads of $d703 so that the raster handlers get in (as dma_run_whole); any other list, and every one
+;;; under SEI, runs plain. In the runtime, its variables in zdata: every bank may call it.
+;;; Uses: A, X, Z. B = 0.
+;;; Cycles: 40 + 80 a job (INT: 110) besides the jobs, +40 per suspend.
+		.section	code
+		.public		dma_series
+dma_series:	tax					; X = jobs left
+		beq		series_done
+		lda		dma_series_list
+		ora		dma_series_list+9
+		bne		1$			; not a linear COPY
+		lda		dma_series_list+2
+		bne		2$			; 256 bytes or more
+		lda		dma_series_list+1
+		cmp		#SERIES_INT_BYTES
+		bcc		1$
+2$:		php
+		pla
+		and		#0x04			; I set: no handler would resume the jobs
+		beq		series_int
+1$:		jsr		series_trigger
+		dex
+		beq		series_done
+		jsr		series_step
+		bra		1$
+series_done:	rts
+
+;;; The INT jobs. An IRQ handler that ran changes irq_state (irq.s).
+series_int:	lda		#0x80			; INT, for all jobs
+		sta		dma_series_list
+1$:		jsr		series_trigger		; the job runs until a raster interrupt, which is taken behind it
+2$:		ldz		irq_state
+		lda		0xd703			; status; a suspended job resumes
+		bpl		3$			; done
+		lda		0xd703			; again, after the handler of the suspend ran
+		bpl		3$
+		cpz		irq_state
+		bne		2$			; suspended by another interrupt: on
+		sta		0xd703			; stuck with one byte left: cancel
+		jsr		series_last_byte
+3$:		dex
+		beq		4$
+		jsr		series_step
+		bra		1$
+4$:		lda		#0
+		sta		dma_series_list		; CMD_LO: plain COPY again
+		rts
+
+;;; void dma_series_chunked(uint8_t rows);   (gfx_c65.h) Modulo or XY jobs over `rows` rows (A): jobs of dma_series_rows
+;;; rows (the high byte of the count), the last one with the rest; the steps are those of a full job.
+;;; Uses: A, X. B = 0.  Cycles: 30 + 95 a job besides the jobs.
+		.public		dma_series_chunked
+dma_series_chunked:
+		tax					; X = rows left
+		beq		series_done
+		lda		dma_series_rows
+		sta		dma_series_list+2
+1$:		cpx		dma_series_rows
+		bcc		2$
+		beq		2$			; the last job
+		jsr		series_trigger
+		jsr		series_step
+		txa
+		sec
+		sbc		dma_series_rows
+		tax
+		bra		1$
+2$:		stx		dma_series_list+2
+		; falls through
+
+;;; series_trigger (private): dma_series_list runs. Uses: A.
+series_trigger:	lda		#0
+		sta		0xd702
+		lda		#.byte1 dma_series_list
+		sta		0xd701
+		lda		#.byte0 dma_series_list
+		sta		0xd700
+		rts
+
+;;; series_step (private): both addresses += their steps. Uses: A.
+series_step:	clc
+		lda		dma_series_list+3
+		adc		dma_series_step_src
+		sta		dma_series_list+3
+		lda		dma_series_list+4
+		adc		dma_series_step_src+1
+		sta		dma_series_list+4
+		clc
+		lda		dma_series_list+6
+		adc		dma_series_step_dst
+		sta		dma_series_list+6
+		lda		dma_series_list+7
+		adc		dma_series_step_dst+1
+		sta		dma_series_list+7
+		rts
+
+;;; series_last_byte (private): the last byte of the job in dma_series_list by a plain COPY. The list is copied to the
+;;; cutter's dma_list (no cutter runs here), so the series goes on from its own.  Uses: A, Z.
+series_last_byte: inc		dma_int_repairs
+		lda		dma_series_list+5	; the banks
+		sta		dma_list+5
+		lda		dma_series_list+8
+		sta		dma_list+8
+		lda		#0
+		sta		dma_list		; plain COPY
+		sta		dma_list+2
+		sta		dma_list+9
+		sta		dma_list+10
+		sta		dma_list+11
+		inc		a
+		sta		dma_list+1		; 1 byte
+		clc					; count - 1
+		lda		dma_series_list+1
+		adc		#0xff
+		taz					; Z = low byte of count - 1
+		lda		dma_series_list+2
+		adc		#0xff
+		pha					; its high byte
+		tza
+		clc
+		adc		dma_series_list+3
+		sta		dma_list+3
+		pla
+		pha
+		adc		dma_series_list+4
+		sta		dma_list+4
+		tza
+		clc
+		adc		dma_series_list+6
+		sta		dma_list+6
+		pla
+		adc		dma_series_list+7
+		sta		dma_list+7
+		lda		#0
+		sta		0xd702
+		lda		#.byte1 dma_list
+		sta		0xd701
+		lda		#.byte0 dma_list
+		sta		0xd700
+		rts
+
 		.section	code_main
 
 ;;; void dma_run_whole(void *dma_list);   A job of fixed size that the caller knows not to need the cutter:
@@ -71,7 +222,6 @@ memcpy_chipram:	jmp		memcpy_far
 ;;; addresses.  Uses: A, X, Z. B = 0.
 ;;; Cycles: about 45 besides the job, +40 per suspend (the handler not counted).
 		.public		dma_run_whole
-		.extern		irq_state
 dma_run_whole:	ldz		#9
 		lda		(zp:_Zp),z		; CMD_HI: modulo or hold on a side
 		bne		dma_whole_plain

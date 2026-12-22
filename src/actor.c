@@ -585,7 +585,7 @@ void actor_sort_and_draw_all(void)
   gfx_reset_actor_drawing();
 #ifdef C65
   MAP_CS_ACTOR  // the cel unit has a bank of its own
-  gfx_restore_actors();
+  gfx_picture_begin();
 #endif
 
   // sorting all local actors

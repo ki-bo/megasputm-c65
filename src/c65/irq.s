@@ -21,6 +21,12 @@
 #ifdef IRQ_LATE_CHECK
 		.extern		dma_trigger, _Zp
 #endif
+#if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
+		.extern		picture_open, picture_flip_waits
+#endif
+#ifdef PICTURE_CHECK
+		.extern		picture_checks, picture_check_skipped
+#endif
 		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_top_font
 
 WATCHDOG_TIMEOUT:	.equ	30			; vm.h
@@ -52,6 +58,10 @@ object_keep0_last: .space	1			; gfx_obj.c record: the last object of the room wh
 object_keep0_count: .space	1			; ... and how many; $ff / 0 at a room start
 irq_check_skip:	.space		1			; non-zero: no check (start-up, host stop: the host pokes 2); each line 252 handler decrements it
 #endif
+#if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
+		.public		picture_fault
+picture_fault:	.space		1			; picture_stop: the number of the broken rule, 0 = none
+#endif
 catch_lo:	.space		2			; irq_catch_up: the line now, then the lines to the armed line
 
 ;;; void irq_setup_handlers(void);   (irq.c:33) Vectors in RAM ($01 = $35), raster interrupt at line 244 (the first
@@ -73,6 +83,16 @@ irq_setup_handlers:
 		sta		split_next_line
 		lda		#0
 		sta		irq_state
+#if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
+		sta		picture_fault		; nothing clears the bss
+		sta		picture_open
+		sta		picture_flip_waits
+#endif
+#ifdef PICTURE_CHECK
+		sta		picture_checks
+		sta		picture_checks+1
+		sta		picture_check_skipped
+#endif
 #ifdef IRQ_LATE_CHECK
 		lda		#2
 		sta		irq_check_skip		; no check before the first line 252 handler (interrupts start at any line)
@@ -391,6 +411,18 @@ irq_late_resume: dey
 		sta		irq_late
 		sta		0xd020
 		lbra		irq_go
+#endif
+
+#if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
+;;; void picture_stop(uint8_t rule);   (gfx_c65.h) A rule of the drawing is broken: its
+;;; number (A) to picture_fault, red border, spin with I set, as the late-IRQ trap. In the runtime: every bank calls it.
+		.section	code
+		.public		picture_stop
+picture_stop:	sei
+		sta		picture_fault
+		lda		#2
+		sta		0xd020
+1$:		bra		1$
 #endif
 
 		.section	data_main

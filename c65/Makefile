@@ -11,6 +11,16 @@
 RELEASE ?= 0
 IRQ_DEFS = $(if $(filter 1,$(RELEASE)),,-DIRQ_LATE_CHECK -DINPUT_TEST)   # INPUT_TEST: the test hooks of input.s
 
+# The picture unit (gfx_picture.c): PICTURE_CHECK=1 makes every picture twice, by the records and whole,
+# and stops at a difference (80-100 ms a picture, for tests); PICTURE_WHOLE=1 makes every picture whole, without the records;
+# PICTURE_ACTORS_ALL=1 draws every actor in every picture, also one that has not changed.
+PICTURE_CHECK ?= 0
+PICTURE_WHOLE ?= 0
+PICTURE_ACTORS_ALL ?= 0
+PICTURE_DEFS = $(if $(filter 1,$(PICTURE_CHECK)),-DPICTURE_CHECK) $(if $(filter 1,$(PICTURE_WHOLE)),-DPICTURE_WHOLE) \
+               $(if $(filter 1,$(PICTURE_ACTORS_ALL)),-DPICTURE_ACTORS_ALL)
+BUILD_DEFS   = $(IRQ_DEFS) $(PICTURE_DEFS)
+
 OUT     = build
 SPEC    = ..
 SRC     = $(SPEC)/src
@@ -41,19 +51,21 @@ clib: $(CLIB)
 # the whole engine: every C unit MEGASPUTM's main needs, our start-up, irq.s and random.s (src/c65/), the memory map
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
 FULL_C   = actor charset diskio index init inventory main resource script ui_strings util vm walk_box map
-FULL_ASM = start irq random dma display strip gfx_rec cel text_bank input f011 res_cache
-FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
+FULL_ASM = start irq random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache
+FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
-$(OUT)/full/gfx_bg.o: $(SRC)/c65/gfx_bg.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
-	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/gfx_bg.o: $(SRC)/c65/gfx_bg.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
 $(OUT)/full/gfx_obj.o: $(SRC)/c65/gfx_obj.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
-	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(IRQ_DEFS)
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
 $(OUT)/full/gfx_cmap.o: $(SRC)/c65/gfx_cmap.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
-$(OUT)/full/gfx_actor.o: $(SRC)/c65/gfx_actor.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
-	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/gfx_actor.o: $(SRC)/c65/gfx_actor.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
+$(OUT)/full/gfx_picture.o: $(SRC)/c65/gfx_picture.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
 $(OUT)/full/gfx_cel.o: $(SRC)/c65/gfx_cel.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/res_cache.o: $(SRC)/c65/res_cache.c $(SRC)/c65/res_cache.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
@@ -67,11 +79,11 @@ $(OUT)/full/map_s.o: $(SRC)/map.s
 	as6502 $(AS_FLAGS) -DC65 -o $@ $<
 $(FULL_ASM:%=$(OUT)/full/%_s.o): $(OUT)/full/%_s.o: $(SRC)/c65/%.s
 	@mkdir -p $(OUT)/full
-	as6502 $(AS_FLAGS) $(IRQ_DEFS) -o $@ $<
-# irq.s is built again when RELEASE changes
+	as6502 $(AS_FLAGS) $(BUILD_DEFS) -o $@ $<
+# what depends on the defines is built again when they change
 $(OUT)/irq_flags: FORCE
 	@mkdir -p $(OUT)
-	@echo "$(IRQ_DEFS)" | cmp -s - $@ || echo "$(IRQ_DEFS)" > $@
+	@echo "$(BUILD_DEFS)" | cmp -s - $@ || echo "$(BUILD_DEFS)" > $@
 $(OUT)/full/irq_s.o $(OUT)/full/input_s.o: $(OUT)/irq_flags
 FORCE:
 $(OUT)/full/stubs_later.o: link/stubs_later.s

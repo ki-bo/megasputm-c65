@@ -11,10 +11,10 @@
  *   or hidden behind a mask of the room, it goes through the scratch planes first and
  *   their visible cells are merged, after the room's mask took its pixels. A pose does not depend on the place: only on
  *   the animation, costume and colour table (dirty flag, cmap_changed).
- * - The back buffer holds the redraw of two flips ago: gfx_restore_actors starts a pass by copying the cells the actors
- *   covered in this buffer back from the room cache. gfx_window_copy (every bg redraw) clears the record of its buffer.
- * The calls only record the draw: it is made when the actor is complete (the masking call, the next prepare, finalize).
- * DMA: jobs of fixed size, at most about 128 bytes a job, by dma_run_whole.
+ * - The back buffer holds the canvas without actors when the pass starts (gfx_picture_begin, gfx_picture.c).
+ * The calls only list the draw (picture_add_actor): gfx_picture_end makes those that are needed, when every pose is composed.
+ * DMA: jobs of fixed size, at most about 128 bytes a job, in series that the runner of dma.s makes;
+ * the caller writes the list once and per series what differs. The blit has its own loop (actor_blit.s).
  *
  * Code section: code_actor (a bank of its own, cel.s has the decoder); actor.c maps it (MAP_CS_ACTOR).
  */
@@ -38,11 +38,9 @@
 #define SCRATCH_ROWS   25            // cell rows of a scratch plane (8 KB / 320)
 #define LOCALS         MAX_LOCAL_ACTORS
 
-#define DMA_COPY       0x00
 #define DMA_MIX        0x01
 #define DMA_FILL       0x03
-#define XY_DST         0x0c          // CMD_HI: destination in XY mode (hold + modulo)
-#define XY_SRC         0x03          // source in XY mode
+#define XY_SRC         0x03          // CMD_HI: source in XY mode (hold + modulo)
 #define MOD_BOTH       0x05          // source and destination modulo
 #define MIN_AND_NOT    0x40          // minterm: destination AND NOT source
 #define MIN_OR         0xe0          // destination OR source
@@ -52,18 +50,17 @@ extern const uint8_t actor_bank_scratch;
 // map.s
 void cel_get_far(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint8_t mirror);   // map.s: the decoder bank
 void cel_drop_far(void);
-// display.s, dma.s
-extern volatile uint8_t display_shown_buffer;
-extern volatile uint8_t display_flip_request;
+// dma.s
 extern void dma_run_whole(void *dma_list);
-extern uint8_t room_strips;
+// actor_blit.s: a cel or pose into a plane set (0, 1) or the scratch planes
+#define BLIT_SCRATCH   2
+void blit_planes(uint16_t src, uint8_t row_bytes, uint8_t height, uint16_t xy, uint8_t shift, uint8_t target);
 
 #pragma clang section text="code_actor" rodata="cdata_actor" data="data_actor" bss="zdata"
 
 uint8_t actor_list[12];                      // the DMA list: bank 0 chip RAM (zdata, the decoder bank uses it too)
 uint8_t canvas_costume, canvas_table;        // the pose being composed: the decoder bank reads them (colour table 0-14)
 uint16_t cel_get_addr;                       // the result of cel_get
-uint8_t actor_drawn[2];                      // per back buffer: actors were drawn into it since the last window copy (gfx_bg.c)
 
 #pragma clang section bss="bss_actor"
 
@@ -79,17 +76,12 @@ static uint16_t pose_ring;                   // next free byte of the pose ring,
 static uint8_t canvas_local;
 static uint8_t canvas_w, canvas_h;
 static uint8_t canvas_open;                  // prepare ran, store has not
-// the draw recorded, made by actor_flush
-static uint8_t pending;
-static uint8_t pending_masking;
-static uint8_t pending_local;
-static int16_t pending_x;                    // pixel column in the window, pixel row in the room
-static int16_t pending_y;
-// per back buffer and local actor: the cells the actor was drawn into
-static uint8_t drawn_valid[2][LOCALS];
-static uint8_t drawn_col0[2][LOCALS], drawn_col1[2][LOCALS], drawn_row0[2][LOCALS], drawn_row1[2][LOCALS];
-static uint8_t draw_buffer;
-static uint8_t scratch_path;
+uint8_t pose_serial[LOCALS];                 // goes on with every pose stored: gfx_picture.c knows by it what a set holds
+// a pose at a place in the window (actor_cells)
+uint8_t actor_col0, actor_col1;              // the visible cells
+uint8_t actor_row0, actor_row1;
+static uint8_t actor_clipped;                // the box reaches over the window
+static uint8_t actor_rows;                   // cell rows of the box
 static int8_t box_col0, box_row0;            // the cell of the pose's first byte, the origin of the scratch planes
 
 /** 128 / S: rows of a job of at most 128 bytes. */
@@ -117,8 +109,8 @@ static void dma_job(uint8_t command, uint16_t count, uint16_t src, uint8_t src_b
 }
 
 /** A plain one-byte COPY before the first FILL of a sequence: a FILL behind a job with a shifted XY side is shifted
- *  itself. A byte in the unused tail of scratch block 4. */
-static void dma_unshift(void)
+ *  itself; the same at the end of a picture (gfx_picture_end). A byte in the unused tail of scratch block 4. */
+void dma_unshift(void)
 {
   dma_job(DMA_COPY, 1, 0x9ff0, actor_bank_scratch, 0x9ff0, actor_bank_scratch, 0, 0);
 }
@@ -144,81 +136,39 @@ static void cache_drop_tables(void)
 //-----------------------------------------------------------------------------------------------
 // Blit
 
-/** An image of 5 planes (4 + mask) of S x H bytes, linear, at `src` in the scratch bank, blitted by MIX jobs: per plane the
- *  destination AND NOT the mask, then OR the plane (plane 4 of the scratch: only OR). The destination is the 4 planes of
- *  the back buffer or, `scratch`, the 5 scratch planes; xy = pixel row << 7 | byte column of the first byte, shift =
- *  pixel offset in the byte. */
-static void blit_image(uint16_t src, uint8_t row_bytes, uint8_t height, uint16_t xy, uint8_t shift, uint8_t scratch)
-{
-  uint16_t plane_size = (uint16_t)row_bytes * height;
-  uint8_t per = rows_of_128[row_bytes];
-  uint8_t planes = scratch ? 5 : 4;
-
-  for (uint8_t plane = 0; plane < planes; ++plane) {
-    uint8_t bank;
-    uint8_t location;
-
-    if (scratch) {
-      bank = actor_bank_scratch;
-      location = plane;
-    }
-    else {
-      bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
-      location = (draw_buffer ? 4 : 2) + (plane >> 1);
-    }
-    for (uint8_t pass = (plane == 4) ? 1 : 0; pass < 2; ++pass) {
-      // pass 0: the destination AND NOT the image's mask; pass 1: OR the plane (plane 4: the mask itself)
-      uint8_t source_plane = pass ? plane : 4;
-      uint16_t from = src + source_plane * plane_size;
-      uint16_t where = xy;
-      uint8_t command_hi = pass ? MIN_OR : MIN_AND_NOT;
-      uint8_t block_shift = (location << 4) | shift;
-      uint8_t modulo_lo = 129 - row_bytes;
-      uint16_t modulo = ((uint16_t)block_shift << 8) | modulo_lo;
-
-      command_hi |= XY_DST;
-      for (uint8_t left = height, rows; left != 0; left -= rows) {
-        uint16_t count;
-
-        rows = (left < per) ? left : per;
-        count = ((uint16_t)rows << 8) | row_bytes;
-        dma_job(DMA_MIX, count, from, actor_bank_scratch, where, bank, command_hi, modulo);
-        from += (uint16_t)rows * row_bytes;
-        where += (uint16_t)rows << 7;
-      }
-    }
-  }
-}
-
 /** The MIX of a region of cells, both sides in modulo mode with the stride of a plane, 320 bytes: chunks of 16 cells,
  *  rows to about 128 bytes a job. */
 static void region_job(uint8_t cmd_hi, uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_bank, uint8_t cells,
                        uint8_t rows)
 {
+  dma_series_list.command = DMA_MIX;
+  dma_series_list.src_bank = src_bank;
+  dma_series_list.dst_bank = dst_bank;
+  dma_series_list.command_hi = cmd_hi | MOD_BOTH;
   for (uint8_t c = 0; c < cells; c += 16) {
     uint8_t n = cells - c;
     uint8_t columns;
     uint8_t per = 1;                                        // rows: 128 / (8 n)
-    uint16_t modulo;
-    uint8_t command_hi = cmd_hi | MOD_BOTH;
+    uint16_t step = 320;
 
     if (n > 16) {
       n = 16;
     }
     columns = n * 8;
-    if (n < 16) {
+    if (n <= 8) {
       per = 16 / n;
+      step = (uint16_t)per * 320;
     }
-    modulo = 321 - columns;
-    for (uint8_t r = 0; r < rows; r += per) {
-      uint8_t k = (rows - r < per) ? rows - r : per;
-      uint16_t offset = (uint16_t)r * 320 + (uint16_t)c * 8;
-      uint16_t count = ((uint16_t)k << 8) | columns;
-      uint16_t src_at = src + offset;
-      uint16_t dst_at = dst + offset;
-
-      dma_job(DMA_MIX, count, src_at, src_bank, dst_at, dst_bank, command_hi, modulo);
-    }
+    dma_series_list.count = columns;
+    dma_series_list.modulo = 321 - columns;
+    dma_series_list.src = src;
+    dma_series_list.dst = dst;
+    dma_series_rows = per;
+    dma_series_step_src = step;
+    dma_series_step_dst = step;
+    dma_series_chunked(rows);
+    src += 16 * 8;
+    dst += 16 * 8;
   }
 }
 
@@ -241,30 +191,35 @@ static uint8_t mask_hit(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1)
   return 0;
 }
 
-/** The scratch planes 0-4 cleared over `cells` columns and `rows` cell rows from the origin. */
+/** The scratch planes 0-4 cleared over `cells` columns and `rows` cell rows from the origin: FILLs of at most 512 bytes. */
 static void scratch_clear(uint8_t cells, uint8_t rows)
 {
   dma_unshift();
-  for (uint8_t plane = 0; plane < 5; ++plane) {
-    for (uint8_t c = 0; c < cells; c += 16) {
-      uint8_t n = cells - c;
-      uint8_t columns;
-      uint8_t per;
-      uint16_t modulo;
+  dma_series_list.command = DMA_FILL;
+  dma_series_list.src_bank = 0;
+  dma_series_list.dst_bank = actor_bank_scratch;
+  dma_series_list.command_hi = DMA_DST_MODULO;
+  dma_series_step_src = 0;                   // the fill byte stays
+  for (uint8_t c = 0; c < cells; c += 16) {
+    uint8_t n = cells - c;
+    uint8_t columns;
+    uint8_t per;
+    uint16_t dst = (uint16_t)c << 3;
 
-      if (n > 16) {
-        n = 16;
-      }
-      columns = n * 8;
-      per = 512 / columns;
-      modulo = 321 - columns;
-      for (uint8_t r = 0; r < rows; r += per) {
-        uint8_t k = (rows - r < per) ? rows - r : per;
-        uint16_t count = ((uint16_t)k << 8) | columns;
-        uint16_t dst = plane * 0x2000U + (uint16_t)r * 320 + (uint16_t)c * 8;
-
-        dma_job(DMA_FILL, count, 0, 0, dst, actor_bank_scratch, 4, modulo);
-      }
+    if (n > 16) {
+      n = 16;
+    }
+    columns = n * 8;
+    per = 64 / n;                            // 512 bytes
+    dma_series_list.count = columns;
+    dma_series_list.modulo = 321 - columns;
+    dma_series_rows = per;
+    dma_series_step_dst = (uint16_t)per * 320;
+    for (uint8_t plane = 0; plane < 5; ++plane) {
+      dma_series_list.src = 0;
+      dma_series_list.dst = dst;
+      dma_series_chunked(rows);
+      dst += 0x2000U;
     }
   }
 }
@@ -281,18 +236,22 @@ static void scratch_merge(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1
   if (hit) {
     uint8_t strip = (uint8_t)(camera_x - 20) + col0;
 
-    uint16_t count = (uint16_t)cells * 8;
     uint16_t strip_offset = (uint16_t)strip << 3;
     uint16_t row_stride = (uint16_t)room_strips << 3;
     uint16_t staging = STAGING + relative;
-    uint8_t mask_bank = actor_bank_cache + 1;
 
-    for (uint8_t r = 0; r < rows; ++r) {     // the room mask of the cells, to the places they have in the scratch planes
-      uint16_t src = strip_offset + (uint16_t)(row0 + r) * row_stride;
-      uint16_t dst = staging + (uint16_t)r * 320;
-
-      dma_job(DMA_COPY, count, src, mask_bank, dst, actor_bank_work, 0, 0);
-    }
+    // the room mask of the cells, to the places they have in the scratch planes
+    dma_series_list.command = DMA_COPY;
+    dma_series_list.count = (uint16_t)cells << 3;
+    dma_series_list.src = strip_offset + (uint16_t)row0 * row_stride;
+    dma_series_list.src_bank = actor_bank_cache + 1;
+    dma_series_list.dst = staging;
+    dma_series_list.dst_bank = actor_bank_work;
+    dma_series_list.command_hi = 0;
+    dma_series_list.modulo = 0;
+    dma_series_step_src = row_stride;
+    dma_series_step_dst = 320;
+    dma_series(rows);
     region_job(MIN_AND_NOT, staging, actor_bank_work, 4 * 0x2000U + relative, actor_bank_scratch, cells, rows);
     for (uint8_t plane = 0; plane < 4; ++plane) {
       uint16_t plane_dst = plane * 0x2000U + relative;
@@ -301,7 +260,7 @@ static void scratch_merge(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1
     }
   }
   for (uint8_t plane = 0; plane < 4; ++plane) {
-    uint16_t slot = (draw_buffer ? 0x8000U : 0x4000U) + (plane >> 1) * 0x2000U + buffer;
+    uint16_t slot = (picture_set ? 0x8000U : 0x4000U) + (plane >> 1) * 0x2000U + buffer;
     uint8_t bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
     uint16_t mask_src = 4 * 0x2000U + relative;
     uint16_t plane_src = plane * 0x2000U + relative;
@@ -311,140 +270,124 @@ static void scratch_merge(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1
   }
 }
 
-/** Makes the draw recorded by gfx_draw_actor_from_cache: the pose of `pending_local` at (pending_x, pending_y), straight into
- *  the back buffer, or through the scratch planes when it reaches over the window or the room's mask hides pixels. */
-static void actor_flush(void)
+/** The window cells of an actor's pose at a place: actor_col0 .. actor_row1 and what actor_blit needs.
+ *  Returns 0 if none is in the room. */
+uint8_t actor_cells(uint8_t local_id, int16_t window_x, int16_t window_y)
 {
-  uint8_t l = pending_local;
-  uint8_t row_bytes = ((pose_w[l] + 7) >> 3) + 1;
-  uint8_t height = pose_h[l];
-  int16_t col, row, col1, row1;
-  uint8_t shift, prow, col0, colv, row0, rowv;
-  uint8_t hit = 0;
-  uint16_t pose_src;
-  uint16_t xy;
+  uint8_t row_bytes = ((pose_w[local_id] + 7) >> 3) + 1;
+  int16_t bottom = window_y + pose_h[local_id] - 1;
+  int16_t col = window_x >> 3;
+  int16_t row = window_y >> 3;
+  int16_t col1 = col + row_bytes - 1;
+  int16_t row1 = bottom >> 3;
 
-  if (!pending) {
-    return;
-  }
-  pending = 0;
-  col = pending_x >> 3;
-  shift = (uint8_t)pending_x & 7;
-  row = pending_y >> 3;
-  prow = (uint8_t)pending_y & 7;
-  col1 = col + row_bytes - 1;
-  row1 = (pending_y + height - 1) >> 3;
   if (col1 < 0 || col > 39 || row1 < 0 || row > 15 || row1 - row >= SCRATCH_ROWS) {
-    return;                                  // nothing of the actor in the room
+    return 0;
   }
-  scratch_path = 0;
-  if (col < 0 || col1 > 39 || row < 0 || row1 > 15) {
-    scratch_path = 1;
-  }
-  col0 = (uint8_t)col;                       // the visible cells
+  actor_clipped = 0;
+  actor_col0 = (uint8_t)col;
   if (col < 0) {
-    col0 = 0;
+    actor_col0 = 0;
+    actor_clipped = 1;
   }
-  colv = (uint8_t)col1;
+  actor_col1 = (uint8_t)col1;
   if (col1 > 39) {
-    colv = 39;
+    actor_col1 = 39;
+    actor_clipped = 1;
   }
-  row0 = (uint8_t)row;
+  actor_row0 = (uint8_t)row;
   if (row < 0) {
-    row0 = 0;
+    actor_row0 = 0;
+    actor_clipped = 1;
   }
-  rowv = (uint8_t)row1;
+  actor_row1 = (uint8_t)row1;
   if (row1 > 15) {
-    rowv = 15;
-  }
-  if (pending_masking && room_strips != 0) {
-    hit = mask_hit(col0, colv, row0, rowv);
-    if (hit) {
-      scratch_path = 1;
-    }
+    actor_row1 = 15;
+    actor_clipped = 1;
   }
   box_col0 = (int8_t)col;
   box_row0 = (int8_t)row;
-  pose_src = POSE_BASE + pose_addr[l];
-  if (scratch_path) {
-    uint8_t box_rows = (uint8_t)(row1 - row + 1);
+  actor_rows = (uint8_t)(row1 - row + 1);
+  return 1;
+}
 
-    xy = (uint16_t)prow << 7;
-    scratch_clear(row_bytes, box_rows);
-    blit_image(pose_src, row_bytes, height, xy, shift, 1);
-    scratch_merge(col0, colv, row0, rowv, hit);
+/** Draws an actor's pose into the back set, at the place actor_cells was just called for: straight, or through the scratch
+ *  planes when it reaches over the window or the room's mask hides pixels. */
+void actor_blit(uint8_t local_id, int16_t window_x, int16_t window_y, uint8_t masking)
+{
+  uint8_t row_bytes = ((pose_w[local_id] + 7) >> 3) + 1;
+  uint8_t height = pose_h[local_id];
+  uint8_t shift = (uint8_t)window_x & 7;
+  uint16_t pose_src = POSE_BASE + pose_addr[local_id];
+  uint8_t hit = 0;
+  uint16_t xy;
+
+  PICTURE_GUARD();
+  if (masking && room_strips != 0) {
+    hit = mask_hit(actor_col0, actor_col1, actor_row0, actor_row1);
   }
-  else {
-    uint8_t pixel_row = (uint8_t)(row * 8 + prow) + ROOM_ROW;
+  if (actor_clipped || hit) {
+    uint8_t pixel_row = (uint8_t)window_y & 7;
 
     xy = (uint16_t)pixel_row << 7;
-    xy |= (uint8_t)col;
-    blit_image(pose_src, row_bytes, height, xy, shift, 0);
+    scratch_clear(row_bytes, actor_rows);
+    blit_planes(pose_src, row_bytes, height, xy, shift, BLIT_SCRATCH);
+    scratch_merge(actor_col0, actor_col1, actor_row0, actor_row1, hit);
   }
-  actor_drawn[draw_buffer] = 1;
-  drawn_valid[draw_buffer][l] = 1;
-  drawn_col0[draw_buffer][l] = col0;
-  drawn_col1[draw_buffer][l] = colv;
-  drawn_row0[draw_buffer][l] = row0;
-  drawn_row1[draw_buffer][l] = rowv;
+  else {
+    uint8_t pixel_row = (uint8_t)window_y + ROOM_ROW;
+
+    xy = (uint16_t)pixel_row << 7;
+    xy |= actor_col0;
+    blit_planes(pose_src, row_bytes, height, xy, shift, picture_set);
+  }
+}
+
+#ifdef PICTURE_CHECK
+/** Is the pose drawn in this picture still in the cache? (The ring may have wrapped since.) */
+uint8_t actor_pose_kept(uint8_t local_id)
+{
+  return pose_valid[local_id];
+}
+#endif
+
+/** Makes room for a pose of `size` bytes at pose_ring: the poses there are dropped. If the picture still needs one of them,
+ *  its actors are drawn first (this uses the scratch planes, so it comes before the compose). */
+static void pose_make_room(uint16_t size)
+{
+  uint8_t needed = 0;
+  uint16_t new_end;
+
+  if (size > POSE_SIZE) {
+    fatal_error(ERR_GFXMEM_ALLOC_FAILED);
+  }
+  if (pose_ring + size > POSE_SIZE) {
+    pose_ring = 0;
+  }
+  new_end = pose_ring + size;
+  for (uint8_t l = 0; l < LOCALS; ++l) {
+    if (!pose_valid[l]) {
+      continue;
+    }
+    uint16_t old_start = pose_addr[l];
+    uint16_t old_end = old_start + pose_size[l];
+
+    if (old_start < new_end && old_end > pose_ring) {
+      pose_valid[l] = 0;
+      needed |= picture_lists_actor(l);
+    }
+  }
+  if (needed) {
+    picture_draw_all();
+  }
 }
 
 //-----------------------------------------------------------------------------------------------
 
 /**
-  * @brief Starts a drawing pass (C65): the cells the actors covered in the back buffer come back from the room cache.
-  *
-  * The back buffer is the plane set that is not shown (a pending flip is waited for, as gfx_draw_bg). It holds the picture
-  * of the redraw two flips ago with the actors of then: the records of that buffer say where. A bg redraw
-  * (gfx_window_copy) made the buffer clean: actor_drawn is 0.
-  */
-void gfx_restore_actors(void)
-{
-  while (display_flip_request) {
-  }
-  draw_buffer = display_shown_buffer ^ 1;
-  pending = 0;
-  canvas_open = 0;
-  uint8_t buffer = draw_buffer;
-  uint8_t room_drawn = actor_drawn[buffer];
-  uint16_t buffer_base = buffer ? 0x8000U : 0x4000U;
-  uint16_t row_stride = (uint16_t)room_strips << 3;
-
-  for (uint8_t l = 0; l < LOCALS; ++l) {
-    if (!drawn_valid[buffer][l]) {
-      continue;
-    }
-    drawn_valid[buffer][l] = 0;
-    if (room_drawn && room_strips != 0) {
-      uint8_t col0 = drawn_col0[buffer][l];
-      uint8_t cells = drawn_col1[buffer][l] - col0 + 1;
-      uint8_t strip = (uint8_t)(camera_x - 20) + col0;
-      uint8_t row0 = drawn_row0[buffer][l];
-      uint8_t row1 = drawn_row1[buffer][l];
-      uint16_t count = (uint16_t)cells * 8;
-      uint16_t strip_offset = (uint16_t)strip << 3;
-
-      for (uint8_t plane = 0; plane < 4; ++plane) {
-        uint16_t slot = buffer_base + (plane >> 1) * 0x2000U + ROOM_OFFSET + (uint16_t)col0 * 8;
-        uint8_t bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
-        uint16_t plane_offset = (uint16_t)room_strips * 128 * plane;
-
-        for (uint8_t row = row0; row <= row1; ++row) {
-          uint16_t src = plane_offset + (uint16_t)row * row_stride + strip_offset;
-          uint16_t dst = slot + (uint16_t)row * 320;
-
-          dma_job(DMA_COPY, count, src, actor_bank_cache, dst, bank, 0, 0);
-        }
-      }
-    }
-  }
-  actor_drawn[draw_buffer] = 0;
-}
-
-/**
   * @brief Starts composing the pose of an actor.
   *
-  * The actor before it is drawn first. Returns 0 if the box is outside the window: the actor stays dirty.
+  * Returns 0 if the box is outside the window: the actor stays dirty.
   *
   * @param rrb_idx The actor's local id.
   * @param pos_x Left edge of the box in the room, in pixels.
@@ -458,8 +401,8 @@ uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t pos_x, int16_t pos_y,
   uint8_t box_cells;
   uint8_t box_rows;
   uint8_t global_id;
+  uint16_t plane_size;
 
-  actor_flush();
   if (window_x >= 320 || window_x + width < 0 || pos_y + height < 0) {
     return 0;
   }
@@ -480,6 +423,8 @@ uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t pos_x, int16_t pos_y,
   }
   canvas_open = 1;
   box_cells = ((width + 7) >> 3) + 1;
+  plane_size = (uint16_t)box_cells * height;
+  pose_make_room(plane_size * 5);
   box_rows = ((height - 1) >> 3) + 1;
   scratch_clear(box_cells, box_rows);
   return 1;
@@ -517,11 +462,11 @@ void gfx_draw_actor_cel(uint8_t xpos, uint8_t ypos, struct costume_cel *cel_data
   row_bytes = ((width + 7) >> 3) + 1;
   xy = (uint16_t)ypos << 7;
   xy |= xpos >> 3;
-  blit_image(cel_get_addr, row_bytes, height, xy, xpos & 7, 1);
+  blit_planes(cel_get_addr, row_bytes, height, xy, xpos & 7, BLIT_SCRATCH);
 }
 
 /** The composed pose in the scratch planes becomes the actor's pose in the cache: per plane
- *  and chunk of rows one XY source COPY of the cells into S x H linear bytes. */
+ *  and chunk of rows one XY source COPY of the cells into S x H linear bytes. pose_make_room has made the place. */
 void gfx_store_actor_to_cache(void)
 {
   uint8_t row_bytes = ((canvas_w + 7) >> 3) + 1;
@@ -533,47 +478,32 @@ void gfx_store_actor_to_cache(void)
     return;
   }
   canvas_open = 0;
-  if (size > POSE_SIZE) {
-    fatal_error(ERR_GFXMEM_ALLOC_FAILED);
-  }
-  if (pose_ring + size > POSE_SIZE) {
-    pose_ring = 0;
-  }
-  uint16_t new_end = pose_ring + size;
-
-  for (uint8_t l = 0; l < LOCALS; ++l) {
-    if (!pose_valid[l]) {
-      continue;
-    }
-    uint16_t old_start = pose_addr[l];
-    uint16_t old_end = old_start + pose_size[l];
-
-    if (old_start < new_end && old_end > pose_ring) {
-      pose_valid[l] = 0;
-    }
-  }
   pose_valid[canvas_local] = 1;
+  ++pose_serial[canvas_local];
   pose_flags[canvas_local] = canvas_table + 1;
   pose_w[canvas_local] = canvas_w;
   pose_h[canvas_local] = canvas_h;
   pose_addr[canvas_local] = pose_ring;
   pose_size[canvas_local] = size;
+  dma_series_list.command = DMA_COPY;
+  dma_series_list.count = row_bytes;
+  dma_series_list.src_bank = actor_bank_scratch;
+  dma_series_list.dst_bank = actor_bank_scratch;
+  dma_series_list.command_hi = XY_SRC;
+  dma_series_rows = per;
+  dma_series_step_src = (uint16_t)per << 7;
+  dma_series_step_dst = (uint16_t)per * row_bytes;
+  uint16_t dst = POSE_BASE + pose_ring;
+  uint8_t modulo_lo = 129 - row_bytes;
+
   for (uint8_t plane = 0; plane < 5; ++plane) {
-    uint16_t dst = POSE_BASE + pose_ring + plane * plane_size;
-    uint16_t xy = 0;
     uint8_t block = plane << 4;
-    uint8_t modulo_lo = 129 - row_bytes;
-    uint16_t modulo = ((uint16_t)block << 8) | modulo_lo;
 
-    for (uint8_t left = canvas_h, rows; left != 0; left -= rows) {
-      uint16_t count;
-
-      rows = (left < per) ? left : per;
-      count = ((uint16_t)rows << 8) | row_bytes;
-      dma_job(DMA_COPY, count, xy, actor_bank_scratch, dst, actor_bank_scratch, XY_SRC, modulo);
-      dst += (uint16_t)rows * row_bytes;
-      xy += (uint16_t)rows << 7;
-    }
+    dma_series_list.src = 0;                 // XY: row 0, column 0 of the block
+    dma_series_list.dst = dst;
+    dma_series_list.modulo = ((uint16_t)block << 8) | modulo_lo;
+    dma_series_chunked(canvas_h);
+    dst += plane_size;
   }
   pose_ring += size;
 }
@@ -581,19 +511,18 @@ void gfx_store_actor_to_cache(void)
 /**
   * @brief Draws the actor's cached pose at a place.
   *
-  * The actor before it is drawn first; the draw itself comes with the masking call, the next actor or finalize.
+  * The draw is only listed: gfx_picture_end makes it, if the back set does not hold the actor just so.
   *
   * @param local_id The actor's local id.
   * @param pos_x Left edge of the pose's box in the room, in pixels.
   * @param pos_y Top edge of the box.
   * @param masking The walk box has a mask.
-  * @return 0 the box is outside the window, 1 drawn, 2 the pose is not in the cache.
+  * @return 0 the box is outside the window, 1 listed, 2 the pose is not in the cache.
   */
 uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y, uint8_t masking)
 {
   int16_t window_x = pos_x - (int16_t)((camera_x - 20) << 3);
 
-  actor_flush();
   if (cmap_changed != 0) {
     cache_drop_tables();
   }
@@ -606,22 +535,18 @@ uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y
   if (window_x >= 320 || pose_right < 0 || pose_bottom < 0) {
     return 0;
   }
-  pending = 1;
-  pending_local = local_id;
-  pending_masking = masking;
-  pending_x = window_x;
-  pending_y = pos_y;
+  picture_add_actor(local_id, window_x, pos_y, masking);
   return 1;
 }
 
-/** The actor's pose is placed (gfx.c:1478): the draw is made, the room's mask is applied by it (pending_masking). */
+/** The room's mask (gfx.c:1478): actor_blit applies it, the list has the masking of the actor. */
 void gfx_apply_actor_masking(int16_t xpos, int8_t ypos, uint8_t masking)
 {
-  actor_flush();
 }
 
-/** All actors are drawn (gfx.c:1524): the last one is. */
+/** All actors are listed (gfx.c:1524): the picture is made. */
 void gfx_finalize_actor_drawing(void)
 {
-  actor_flush();
+  canvas_open = 0;
+  gfx_picture_end();
 }

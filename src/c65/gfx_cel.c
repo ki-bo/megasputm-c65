@@ -17,7 +17,6 @@
 #define CEL_END_PAGE   0xe0          // cel.s: rows of a cel in the pages below it
 #define STAGE_SIZE     512           // cel.s cel_stage
 
-#define DMA_COPY       0x00
 #define DMA_MIX        0x01
 #define DMA_FILL       0x03
 #define MIN_OR         0xe0          // destination OR source
@@ -130,11 +129,7 @@ static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_
   uint8_t columns = row_bytes * 5;
   uint16_t stage = (uint16_t)cel_stage;
   uint8_t per;
-  uint8_t rows;
-  uint8_t left;
-  uint16_t count;
-  uint16_t row_offset;
-  uint16_t modulo;
+  uint16_t step;                                                      // bytes of a full job in the cache
 
   dma_job(DMA_COPY, STAGE_SIZE, card, cel_bank_heap, stage, 0, 0, 0);
   cel_width = width;
@@ -143,61 +138,65 @@ static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_
   cel_mirror = mirror;
   cel_table = canvas_table;
   // the work area: 5 planes of S bytes in each of the row pages
-  per = (row_bytes <= 8) ? 8 : 4;
   dma_unshift();
-  modulo = 257 - columns;
-  for (left = height; left != 0; left -= rows) {
-    rows = (left < per) ? left : per;
-    count = ((uint16_t)rows << 8) | columns;
-    row_offset = (uint16_t)(height - left) * 256;
-    dma_job(DMA_FILL, count, 0, 0, work + row_offset, cel_bank_work, 4, modulo);
-  }
+  per = (row_bytes <= 8) ? 8 : 4;
+  dma_series_list.command = DMA_FILL;
+  dma_series_list.count = columns;
+  dma_series_list.src = 0;
+  dma_series_list.src_bank = 0;
+  dma_series_list.dst = work;
+  dma_series_list.dst_bank = cel_bank_work;
+  dma_series_list.command_hi = DMA_DST_MODULO;
+  dma_series_list.modulo = 257 - columns;
+  dma_series_rows = per;
+  dma_series_step_src = 0;                                            // the fill byte stays
+  dma_series_step_dst = (uint16_t)per << 8;
+  dma_series_chunked(height);
   cel_decode();
   // planes 0-3: S bytes of each row page (source modulo 256), packed S x H
   per = rows_of_128[row_bytes];
-  modulo = 257 - row_bytes;
+  step = (uint16_t)per * row_bytes;
+  dma_series_list.command = DMA_COPY;
+  dma_series_list.count = row_bytes;
+  dma_series_list.src_bank = cel_bank_work;
+  dma_series_list.dst_bank = cel_bank_scratch;
+  dma_series_list.command_hi = DMA_SRC_MODULO;
+  dma_series_list.modulo = 257 - row_bytes;
+  dma_series_rows = per;
+  dma_series_step_src = (uint16_t)per << 8;
+  dma_series_step_dst = step;
+  uint16_t src = work;
+  uint16_t dst = addr;
+
   for (uint8_t plane = 0; plane < 4; ++plane) {
-    uint16_t dst = addr + plane * plane_size;
-    uint16_t plane_offset = plane * row_bytes;
-
-    for (left = height; left != 0; left -= rows) {
-      rows = (left < per) ? left : per;
-      count = ((uint16_t)rows << 8) | row_bytes;
-      row_offset = (uint16_t)(height - left) * 256;
-      uint16_t src = work + row_offset + plane_offset;
-      uint16_t dst_row = dst + (uint16_t)(height - left) * row_bytes;
-
-      dma_job(DMA_COPY, count, src, cel_bank_work, dst_row, cel_bank_scratch, 1, modulo);
-    }
+    dma_series_list.src = src;
+    dma_series_list.dst = dst;
+    dma_series_chunked(height);
+    src += row_bytes;
+    dst += plane_size;
   }
   // the mask: plane 0, then OR planes 1-3 (colour 0 is transparent: the mask is the OR of the planes)
-  uint16_t mask_addr = addr + 4 * plane_size;
+  uint16_t mask_addr = dst;
 
   dma_job(DMA_COPY, plane_size, addr, cel_bank_scratch, mask_addr, cel_bank_scratch, 0, 0);
-  for (uint8_t plane = 1; plane < 4; ++plane) {
-    uint16_t plane_addr = addr + plane * plane_size;
-
-    for (uint16_t done = 0; done < plane_size; done += 96) {
-      uint16_t n = plane_size - done;
-      if (n > 96) {
-        n = 96;
-      }
-      dma_job(DMA_MIX, n, plane_addr + done, cel_bank_scratch, mask_addr + done, cel_bank_scratch, MIN_OR, 0);
-    }
-  }
   if (cel_black_used) {                      // opaque black: the 5th work plane
-    per = 96 / row_bytes;
-    uint16_t black_offset = 4 * row_bytes;
-
-    for (left = height; left != 0; left -= rows) {
-      rows = (left < per) ? left : per;
-      count = ((uint16_t)rows << 8) | row_bytes;
-      row_offset = (uint16_t)(height - left) * 256;
-      uint16_t src = work + row_offset + black_offset;
-      uint16_t dst_row = mask_addr + (uint16_t)(height - left) * row_bytes;
-
-      dma_job(DMA_MIX, count, src, cel_bank_work, dst_row, cel_bank_scratch, MIN_OR | 1, modulo);
-    }
+    dma_series_list.command = DMA_MIX;
+    dma_series_list.command_hi = MIN_OR | DMA_SRC_MODULO;
+    dma_series_list.src = src;
+    dma_series_list.dst = mask_addr;
+    dma_series_chunked(height);
+  }
+  dma_series_list.command = DMA_MIX;
+  dma_series_list.src_bank = cel_bank_scratch;
+  dma_series_list.command_hi = MIN_OR | DMA_SRC_MODULO | DMA_DST_MODULO;
+  dma_series_list.modulo = 1;                // rows of S bytes without a gap: chunks by rows as the others
+  dma_series_step_src = step;
+  src = addr;
+  for (uint8_t plane = 1; plane < 4; ++plane) {
+    src += plane_size;
+    dma_series_list.src = src;
+    dma_series_list.dst = mask_addr;
+    dma_series_chunked(height);
   }
 }
 

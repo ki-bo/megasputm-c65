@@ -85,7 +85,7 @@ void gfx_flashlight_irq_update(uint8_t enable);
 uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t screen_pos_x, int16_t screen_pos_y, uint8_t width, uint8_t height, uint8_t palette);
 void gfx_store_actor_to_cache(void);
 uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y, uint8_t masking);  // 0 off screen, 1 drawn, 2 not cached
-void gfx_restore_actors(void);
+void gfx_picture_begin(void);                      // C65: starts the picture of the actor pass
 #else
 uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t screen_pos_x, int8_t screen_pos_y, uint8_t width, uint8_t height, uint8_t palette);
 #endif

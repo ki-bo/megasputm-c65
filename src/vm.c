@@ -427,7 +427,7 @@ __task void vm_mainloop(void)
         objects_drawn++;
         redraw_screen();
 #ifdef C65
-        vm_update_actors();   // the redraw copied the window over the actors
+        vm_update_actors();   // the actor pass makes the picture
 #endif
       }
       if (screen_update_needed & SCREEN_UPDATE_ACTORS) {
@@ -435,6 +435,11 @@ __task void vm_mainloop(void)
         actor_sort_and_draw_all();
       }
 
+#ifdef C65
+      if (screen_update_needed & (SCREEN_UPDATE_BG | SCREEN_UPDATE_ACTORS)) {
+        gfx_update_main_screen();   // the wait ends behind the flip: the picture is shown, the next cycle need not wait for it
+      }
+#endif
       //VICIV.bordercol = 0x00;
       irq_wait_vsync();
       //VICIV.bordercol = 0x03;
@@ -454,7 +459,9 @@ __task void vm_mainloop(void)
           MAP_CS_GFX
           need_fadein = 0;
         }
+#ifndef C65
         gfx_update_main_screen();
+#endif
       }
 
       if (screen_update_needed & SCREEN_UPDATE_VERBS) {
@@ -1170,15 +1177,24 @@ void vm_draw_object(uint8_t local_id, uint8_t x, uint8_t y)
     
   int8_t screen_x = (int8_t)x - camera_x + 20;
 
+#ifdef C65
+  if (y >= 16) {   // the object is queued: the next redraw tests the window, with the camera it has then
+    return;
+  }
+#else
   if (screen_x >= 40 || screen_x + width <= 0 || y >= 16) {
     return;
   }
+#endif
   
   UNMAP_DS
   MAP_CS_GFX
   gfx_draw_object(local_id, x, y, screen_x);
 
   vm_update_actors();
+#ifdef C65
+  vm_update_bg();
+#endif
 }
 
 void vm_set_camera_follow_actor(uint8_t actor_id)

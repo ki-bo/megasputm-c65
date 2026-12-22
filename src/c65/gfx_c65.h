@@ -1,4 +1,5 @@
-/* MEGASPUTM on the C65: what the units of the gfx module share (gfx_bg.c: room cache; gfx_obj.c: objects).
+/* MEGASPUTM on the C65: what the units of the gfx module share (gfx_bg.c: room cache; gfx_obj.c: objects;
+ * gfx_picture.c: the picture).
  * Not part of MEGASPUTM's headers.
  */
 #pragma once
@@ -17,6 +18,24 @@
 #define DMA_COPY       0x00
 #define DMA_SRC_MODULO 0x01
 #define DMA_DST_MODULO 0x04
+
+// dma.s (zdata, runtime: every bank reaches them): a series of DMA jobs that differ only by constant steps
+struct dma_series_list {             // the F018B list; the caller writes every field, the jobs move count and addresses
+  uint8_t command;
+  uint16_t count;                    // bytes; dma_series_chunked: only the columns, its rows come from the runner
+  uint16_t src;                      // FILL: the fill byte
+  uint8_t src_bank;
+  uint16_t dst;
+  uint8_t dst_bank;
+  uint8_t command_hi;
+  uint16_t modulo;
+};
+extern struct dma_series_list dma_series_list;
+extern uint16_t dma_series_step_src; // added to the addresses after each job
+extern uint16_t dma_series_step_dst;
+extern uint8_t dma_series_rows;      // rows of a full job of dma_series_chunked
+void dma_series(uint8_t jobs);
+void dma_series_chunked(uint8_t rows);
 
 // strip.s
 void strip_decode_image(uint8_t seeded, uint8_t *entry);
@@ -46,13 +65,10 @@ void gfx_dma_copy(uint16_t count, uint16_t src, uint8_t src_bank, uint16_t dst, 
                   uint16_t modulo);
 void gfx_strip_restore(uint8_t strip);
 void gfx_strip_mask_update(uint8_t strip);
-void gfx_strip_show(uint8_t strip);
 
 // gfx_obj.c: the objects
 void objects_room_start(void);
 void objects_begin_pass(uint8_t lights);
-uint8_t objects_pass_is_full(void);
-void gfx_window_copy(void);
 extern uint8_t objects_full_redraw;
 
 // gfx_cmap.c: the actors' colour tables, zdata
@@ -62,5 +78,33 @@ extern uint8_t cmap_custom[CMAP_TABLES];
 extern uint16_t cmap_changed;
 void gfx_actor_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx);
 
-// gfx_actor.c (zdata): per back buffer, actors were drawn into it since the last window copy
-extern uint8_t actor_drawn[2];
+// gfx_picture.c (zdata): the picture in the back set
+extern uint8_t picture_set;
+extern uint8_t picture_open;
+extern uint8_t picture_whole[2];
+extern uint8_t canvas_stale[MAX_STRIPS];
+// a new room, no room, a lights op: what the plane sets hold is not of this canvas
+#define PICTURE_INVALIDATE() do { picture_whole[0] = 1; picture_whole[1] = 1; } while (0)
+void gfx_picture_end(void);
+void picture_add_actor(uint8_t local_id, int16_t window_x, int16_t window_y, uint8_t masking);
+uint8_t picture_lists_actor(uint8_t local_id);
+void picture_draw_all(void);
+
+// Checks of the drawing's rules, in development and PICTURE_CHECK builds: a broken rule stops the
+// engine with its number in picture_fault (irq.s)
+#if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
+#define PICTURE_DEBUG
+#define FAULT_SET      1             // a plane set written outside a picture, or the shown one
+#define FAULT_CANVAS   2             // the canvas changed within a picture
+#define FAULT_RECORD   3             // PICTURE_CHECK: the picture made by the records is not the whole one
+#define FAULT_FLIP     6             // a flip requested within a picture
+#define FAULT_PASS     7             // after a pass: the queue not empty, or strip flags left that it should have worked off
+#define FAULT_BOX      8             // an actor's box out of the window
+extern volatile uint8_t display_shown_buffer;
+void picture_stop(uint8_t rule);     // irq.s; does not return
+#define PICTURE_GUARD() do { if (!picture_open || picture_set == display_shown_buffer) { picture_stop(FAULT_SET); } } while (0)
+#define CANVAS_GUARD() do { if (picture_open) { picture_stop(FAULT_CANVAS); } } while (0)
+#else
+#define PICTURE_GUARD()
+#define CANVAS_GUARD()
+#endif

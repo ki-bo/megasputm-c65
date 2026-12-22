@@ -1,6 +1,6 @@
 /* Level 2 of the resource heap on the C65: see res_cache.h.
  *
- * The cache is a ring of 256-byte pages in REC half 1 (512 KB, DMA only); an entry starts on a page. A new
+ * The cache is a ring of 256-byte pages in REC half 1 (472 KB, DMA only); an entry starts on a page. A new
  * entry that does not fit up to the end of the ring starts at its beginning; entries it overlaps are dropped.
  * The REC places come from the memory map file (res_cache.s).
  */
@@ -14,7 +14,7 @@
 #pragma clang section text="code_diskio" rodata="cdata_diskio" data="data_diskio" bss="bss_diskio"
 
 #define CACHE_ENTRIES 128
-#define CACHE_PAGES 2048      // 512 KB
+#define CACHE_PAGES 1888      // 472 KB, the block rec_heap_level2 (c65-sputm.scm)
 #define ENTRY_FREE 0xff
 
 // res_cache.s: the DMA addresses of the heap level 1 and 2 blocks (bits 16-23)

@@ -40,15 +40,17 @@
 
 #ifdef C65
 // The F011 layer (src/c65/f011.s) reads a sector into the buffer by the CPU; the MEGA65's FDC.data
-// becomes the layer's read pointer on that buffer, the sector cache is the heap's level 2 (res_cache.c).
+// becomes the layer's read pointer on that buffer, the sector cache is the heap's level 2 (res_cache.c) and
+// the track buffer (track_buffer.c).
 #include "c65/res_cache.h"
+#include "c65/track_buffer.h"
 extern uint8_t fdc_data(void);
 extern void fdc_set_block(uint8_t odd);
 extern uint16_t fdc_take_decoded(uint8_t count);
 extern void f011_motor_on(void);
 extern void f011_motor_off(void);
 extern void f011_home(void);
-extern uint8_t f011_read_sector(uint16_t block);
+extern uint8_t f011_read_sector(uint16_t location);
 #define FDC_DATA fdc_data()
 #else
 #define FDC_DATA FDC.data
@@ -56,6 +58,7 @@ extern uint8_t f011_read_sector(uint16_t block);
 
 //-----------------------------------------------------------------------------------------------
 
+#ifndef C65
 #pragma clang section bss="bss_init"
 
 /**
@@ -86,6 +89,7 @@ static struct {
   uint8_t sound_room[NUM_SOUNDS];
   uint16_t sound_offset[NUM_SOUNDS];
 } lfl_index_file_contents;
+#endif
 
   struct directory_entry {
     uint8_t  next_track;
@@ -108,6 +112,31 @@ static struct {
 
 #pragma clang section data="data_diskio" bss="bss_diskio"
 
+#ifdef C65
+/*
+  * The index of the C65 version, 00.LFL as the conversion tool writes it (c65/tools/make_disks.py):
+  * this struct is read as one block behind the header (INDEX_HEADER_SIZE) and the global game objects.
+  * Every LFL file is one unbroken row of blocks from room_track, room_block on (locate_resource).
+  *
+  * BSS section: bss_diskio
+  */
+#define INDEX_HEADER_SIZE 4 // "C5", version, language
+#define INDEX_VERSION 1
+static struct {
+  uint8_t room_disk_num[NUM_ROOMS]; // 0, 1
+  uint8_t room_track[NUM_ROOMS];    // 0: no such file
+  uint8_t room_block[NUM_ROOMS];
+
+  uint8_t costume_room[NUM_COSTUMES];
+  uint16_t costume_offset[NUM_COSTUMES];
+
+  uint8_t script_room[NUM_SCRIPTS];
+  uint16_t script_offset[NUM_SCRIPTS];
+
+  uint8_t sound_room[NUM_SOUNDS];
+  uint16_t sound_offset[NUM_SOUNDS]; // 0: no such sound
+} lfl_index;
+#else
 /*
   * The index is in file 00.lfl and contains room numbers (=file numbers) and
   * offsets for each resource within that file. We cache this in memory to
@@ -131,6 +160,7 @@ static struct {
 
   uint16_t sound_sid_offset[NUM_SOUNDS];
 } lfl_index;
+#endif
 
 struct bam_entry {
   uint8_t num_free_blocks;
@@ -155,18 +185,20 @@ static uint8_t times_6[40];
 #endif
 static uint8_t current_disk;
 static uint8_t enable_prompt_for_disk_change;
+#ifdef C65
+static uint8_t file_disk_num; // disk of the LFL file being read (load_next_file_block)
+#else
 static uint8_t room_list_disk_num;
 static uint8_t room_track_list[NUM_ROOMS];
 static uint8_t room_block_list[NUM_ROOMS];
 
-#ifndef C65
 static uint8_t current_track;
 #endif
 static uint8_t last_disk;
 static uint8_t last_physical_track;
 static uint8_t last_physical_sector;
-static uint8_t last_side;
 #ifndef C65
+static uint8_t last_side;
 static uint8_t dir_cache_sectors;
 #endif
 static uint8_t next_track;
@@ -177,6 +209,7 @@ static uint16_t cur_chunk_size;
 static uint16_t cached_resource_size; // not 0: the resource of diskio_start_resource_loading comes from the cache
 static uint8_t cache_type;
 static uint8_t cache_id;
+static uint8_t directory_disk_num; // disk whose directory search_file reads, 0xff: whatever disk is in the drive
 #define FDC_BUFFER_BANK 1 // the F011 sector buffer lies at chip $10000
 #endif
 static uint8_t drive_spinning;
@@ -201,10 +234,8 @@ static dmalist_two_options_t   dmalist_copy_to_cache;
 // Private init functions
 #ifndef C65
 static void init_dma_lists(void);
-#endif
 static uint8_t read_next_directory_block(uint8_t disk_num);
 static uint8_t read_lfl_file_entry(uint8_t disk_num);
-#ifndef C65
 static void invalidate_disk_cache(void);
 #endif
 
@@ -215,10 +246,15 @@ static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index);
 #endif
 static void check_and_prompt_for_disk(uint8_t disk_num);
 static uint8_t check_disk(uint8_t disk_num);
-static void read_directory(uint8_t disk_num);
 static void search_file(const char *filename, uint8_t file_type);
+#ifdef C65
+static void open_index(void);
+static void locate_resource(uint8_t room_id, uint16_t offset);
+static void load_next_file_block(void);
+static void read_decoded(uint8_t *target, uint16_t size);
+#else
+static void read_directory(uint8_t disk_num);
 static void seek_to(uint16_t offset);
-#ifndef C65
 static void step_to_track(uint8_t track);
 static int8_t __far *get_cache_ptr(uint8_t disk_num, uint8_t track, uint8_t sector);
 static void copy_sector_buf_to_cache(int8_t __far *cache_ptr);
@@ -280,20 +316,26 @@ void diskio_init(void)
 #endif
 
   current_disk                            = 0xff;
+#ifndef C65
   room_list_disk_num                      = 0xff;
+#endif
   last_physical_track                     = 0xff;
   drive_spinning                          = 0;
   drive_in_use                            = 0;
   enable_prompt_for_disk_change           = 0;
   jiffies_elapsed_since_last_drive_access = 0;
 
+#ifndef C65
   memset(room_track_list, 0, sizeof(room_track_list));
   memset(room_block_list, 0, sizeof(room_block_list));
+#endif
 
   prepare_drive();
 #ifdef C65
   f011_home();
   res_cache_init();
+  track_buffer_init();
+  directory_disk_num = 0xff;
 #else
   while (!(FDC.status & FDC_TK0_MASK)) {
     // not yet on track 0, so step outwards
@@ -314,6 +356,30 @@ void diskio_init(void)
   *
   * Code section: code_init
   */
+#ifdef C65
+uint8_t diskio_load_index(void)
+{
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_DISKIO
+
+  // at this point, gfx should be initialised, so we can enable prompt for disk change
+  enable_prompt_for_disk_change = 1;
+
+  uint8_t header[INDEX_HEADER_SIZE];
+  open_index();
+  read_decoded(header, INDEX_HEADER_SIZE);
+  if (header[0] != 0x43 || header[1] != 0x35 || header[2] != INDEX_VERSION) {
+    release_drive();
+    return 0;
+  }
+  lang = header[3];
+  read_decoded(vm_state.global_game_objects, NUM_GAME_OBJECTS);
+  read_decoded((uint8_t *)&lfl_index, sizeof(lfl_index));
+
+  release_drive();
+  return 1;
+}
+#else
 uint8_t diskio_load_index(void)
 {
   SAVE_CS_AUTO_RESTORE
@@ -359,9 +425,7 @@ uint8_t diskio_load_index(void)
 
   // Room 54 is a special file containing both the index for the sid sounds at the beginning and resources after that.
   // The index format is just a list of 16-bit offsets to the sid sounds within the file.
-#ifndef C65
   use_sid_sounds = 0;
-#endif
   next_track = room_track_list[ROOM_SID_SOUNDS];
   next_block = room_block_list[ROOM_SID_SOUNDS];
   num_bytes_expected = NUM_SOUNDS * 2;
@@ -369,9 +433,7 @@ uint8_t diskio_load_index(void)
   uint16_t offset = 0;
 
   if (next_track != 0) {
-#ifndef C65
     use_sid_sounds = 1;
-#endif
     load_block(0, next_track, next_block);
     next_track = FDC_DATA;
     next_block = FDC_DATA;
@@ -464,7 +526,6 @@ uint8_t diskio_load_index(void)
   return 1;
 }
 
-#ifndef C65
 static void init_dma_lists(void)
 {
   dmalist_copy_from_cache = (dmalist_two_options_t){
@@ -621,7 +682,13 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
 {
   check_and_prompt_for_disk(disk_num);
 
+#ifdef C65
+  directory_disk_num = disk_num;
+#endif
   search_file(filename, 0x82);
+#ifdef C65
+  directory_disk_num = 0xff;
+#endif
   
   if (next_track == 0) {
     disk_error(ERR_FILE_NOT_FOUND);
@@ -669,6 +736,12 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
   */
 void diskio_load_game_objects(void)
 {
+#ifdef C65
+  uint8_t header[INDEX_HEADER_SIZE];
+  open_index();
+  read_decoded(header, INDEX_HEADER_SIZE);
+  read_decoded(vm_state.global_game_objects, NUM_GAME_OBJECTS);
+#else
   uint8_t bytes_left_in_block;
   int16_t num_bytes_left;
   read_directory(0);
@@ -714,6 +787,7 @@ void diskio_load_game_objects(void)
     }
   }
   while (next_track != 0 && num_bytes_left > 0);
+#endif
 
   release_drive();
 }
@@ -761,6 +835,13 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
       offset = lfl_index.script_offset[id];
       break;
     case RES_TYPE_SOUND:
+#ifdef C65
+      room_id = lfl_index.sound_room[id];
+      offset = lfl_index.sound_offset[id];
+      if (offset == 0) {
+        return 0;
+      }
+#else
       if (use_sid_sounds) {
         room_id = ROOM_SID_SOUNDS;
         offset = lfl_index.sound_sid_offset[id];
@@ -774,6 +855,7 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
         room_id = lfl_index.sound_mod_room[id];
         offset = lfl_index.sound_mod_offset[id];
       }
+#endif
       break;
   }
 
@@ -785,12 +867,18 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
   // level 2 of the heap: a resource read before comes from the REC, no disk access
   cached_resource_size = res_cache_find(type, id);
   if (cached_resource_size != 0) {
+    cur_chunk_size = cached_resource_size;
     return cached_resource_size;
   }
   cache_type = type;
   cache_id = id;
-#endif
 
+  locate_resource(room_id, offset);
+  uint8_t chunk_size_bytes[2];
+  read_decoded(chunk_size_bytes, 2);
+  cur_chunk_size = make16(chunk_size_bytes[0], chunk_size_bytes[1]);
+  res_cache_begin(cache_type, cache_id, cur_chunk_size);
+#else
   // debug_out("res t%d i%d r%d t%d b%d", type, id, room_id, room_track_list[room_id], room_block_list[room_id]);
   
   // check whether requested file is on current disk
@@ -824,10 +912,8 @@ uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id)
   uint8_t chunksize_high = FDC_DATA ^ 0xff;
   cur_chunk_size = make16(chunksize_low, chunksize_high);
   ++cur_block_read_ptr;
-
-#ifdef C65
-  res_cache_begin(cache_type, cache_id, cur_chunk_size);
 #endif
+
   return cur_chunk_size;
 }
 
@@ -896,10 +982,14 @@ void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
     cur_chunk_size -= bytes_to_read;
 
     if (cur_chunk_size != 0) {
+#ifdef C65
+      load_next_file_block();
+#else
       load_block(room_list_disk_num, next_track, next_block);
       next_track = FDC_DATA;
       next_block = FDC_DATA;
       cur_block_read_ptr = 0;
+#endif
     }
 
   }
@@ -1275,6 +1365,9 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
     last_physical_track = 0xff;
     disk_found = check_disk(disk_num);
     if (!disk_found) {
+#ifdef C65
+      track_buffer_init(); // the disk is changed
+#endif
       if (enable_prompt_for_disk_change) {
         uint8_t drive_in_use_save = drive_in_use;
         drive_in_use = 0;
@@ -1324,6 +1417,121 @@ static uint8_t check_disk(uint8_t disk_num)
   return 1;
 } 
 
+#ifdef C65
+/**
+  * @brief Opens the index file 00.LFL at its start
+  *
+  * It is the only game file that is searched in the directory: the index has the places of all others.
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static void open_index(void)
+{
+  directory_disk_num = 0;
+  search_file("00.LFL", FILE_TYPE_PRG);
+  directory_disk_num = 0xff;
+  if (next_track == 0) {
+    disk_error(ERR_LFL_FILE_NOT_FOUND);
+  }
+  file_disk_num = 0;
+  load_next_file_block();
+}
+
+/**
+  * @brief Loads the block of an LFL file that holds an offset and sets the read position to it
+  *
+  * The file is one unbroken row of blocks, so its block is computed from the start of the file in the index. Nothing in
+  * front of the resource is read.
+  *
+  * @param room_id Room number, the number of the LFL file
+  * @param offset Offset in the file
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static void locate_resource(uint8_t room_id, uint16_t offset)
+{
+  next_track = lfl_index.room_track[room_id];
+  if (next_track == 0) {
+    disk_error(ERR_LFL_FILE_NOT_FOUND);
+  }
+  file_disk_num = lfl_index.room_disk_num[room_id];
+
+  // offset / 254 without a division: 256 * n + low byte = 254 * n + (2 * n + low byte)
+  uint16_t block = MSB(offset);
+  uint16_t position = LSB(offset);
+  position += block;
+  position += block;
+  while (position >= 254) {
+    position -= 254;
+    ++block;
+  }
+
+  block += lfl_index.room_block[room_id];
+  while (block >= 40) {
+    block -= 40;
+    ++next_track;
+    if (next_track == 40) {
+      ++next_track;
+    }
+  }
+  next_block = (uint8_t)block;
+
+  load_next_file_block();
+  uint8_t skip = (uint8_t)position;
+  cur_block_read_ptr = skip;
+  while (skip != 0) {
+    FDC_DATA;
+    --skip;
+  }
+}
+
+/**
+  * @brief Loads the block next_track, next_block of an LFL file and sets both to the block behind it
+  *
+  * No link is followed: the next block is the next one on the disk, only track 40 (the directory) is left out.
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static void load_next_file_block(void)
+{
+  load_block(file_disk_num, next_track, next_block);
+  FDC_DATA; // the link
+  FDC_DATA;
+  cur_block_read_ptr = 0;
+
+  ++next_block;
+  if (next_block == 40) {
+    next_block = 0;
+    ++next_track;
+    if (next_track == 40) {
+      ++next_track;
+    }
+  }
+}
+
+/**
+  * @brief Reads bytes of an LFL file from the read position on and turns their coding back
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static void read_decoded(uint8_t *target, uint16_t size)
+{
+  while (size != 0) {
+    if (cur_block_read_ptr == 254) {
+      load_next_file_block();
+    }
+    uint8_t value = FDC_DATA;
+    *target = value ^ 0xff;
+    ++target;
+    ++cur_block_read_ptr;
+    --size;
+  }
+}
+#else
 static void read_directory(uint8_t disk_num)
 {
   memset(room_track_list, 0, sizeof(room_track_list));
@@ -1446,7 +1654,6 @@ static uint8_t read_lfl_file_entry(uint8_t disk_num)
   return i;
 }
 
-#ifndef C65
 /**
   * @brief Moves the floppy drive head to the provided track
   * 
@@ -1504,7 +1711,7 @@ static void search_file(const char *filename, uint8_t file_type)
   {
     // debug_out("sr %d dcs%d dcp%lx", sectors_read, dir_cache_sectors, (uint32_t)dir_cache_ptr);
 #ifdef C65
-    load_block(0xff, next_track, next_block);
+    load_block(directory_disk_num, next_track, next_block);
 #else
     if (sectors_read < dir_cache_sectors) {
       // debug_out("dir cache %d %d", next_track, next_block);
@@ -1583,6 +1790,7 @@ static void search_file(const char *filename, uint8_t file_type)
   // file not found, next_track is 0
 }
 
+#ifndef C65
 /**
   * @brief Seeks forward to a specific offset in the file
   *
@@ -1627,7 +1835,6 @@ static void seek_to(uint16_t offset)
   }
 }
 
-#ifndef C65
 static int8_t __far *get_cache_ptr(uint8_t disk_num, uint8_t track, uint8_t sector)
 {
   uint16_t cache_block = times_1600[disk_num];
@@ -1698,44 +1905,44 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
     disk_error(ERR_INVALID_DISK_LOCATION);
   }
 
-  uint8_t physical_sector = block / 2;
+  uint8_t physical_sector = block / 2; // 0-19, side 1 from 10 on
   --track; // logical track numbers are 1-80, physical track numbers are 0-79
 
-  // the sector, as the F011 layer counts them: cylinder * 20 + side * 10 + sector - 1
-  uint16_t sector_number = track;
-  sector_number *= 20;
-  sector_number += physical_sector;
-
-  ++physical_sector;
-  uint8_t side = 0;
-  if (physical_sector > 10) {
-    physical_sector -= 10;
-    side = 1;
-  }
-
-  // there is no sector cache (level 2 of the heap keeps resources): a disk number only says which disk to check
-  if (disk_num < MAX_DISKS) {
-    check_and_prompt_for_disk(disk_num);
-  }
-  prepare_drive();
-
-  if (track != last_physical_track || physical_sector != last_physical_sector || side != last_side) {
-    uint8_t status = f011_read_sector(sector_number);
-    if (status != 0) {
-      if (status & 0x10) { // RNF
-        disk_error(ERR_SECTOR_NOT_FOUND);
-      }
-      disk_error(ERR_SECTOR_DATA_CORRUPT);
+  if (disk_num != last_disk || track != last_physical_track || physical_sector != last_physical_sector) {
+    // the disk number 0xff reads the disk that is in the drive, past the track buffer (disk check, saves)
+    uint8_t use_buffer = disk_num < MAX_DISKS;
+    uint8_t found = 0;
+    if (use_buffer) {
+      found = track_buffer_get(disk_num, track, physical_sector);
     }
+    if (!found) {
+      uint8_t status;
+      if (use_buffer) {
+        check_and_prompt_for_disk(disk_num);
+      }
+      prepare_drive();
+      if (use_buffer) {
+        status = track_buffer_read(disk_num, track, physical_sector);
+      }
+      else {
+        uint16_t location = make16(physical_sector, track);
+        status = f011_read_sector(location);
+      }
+      if (status != 0) {
+        if (status & 0x10) { // RNF
+          disk_error(ERR_SECTOR_NOT_FOUND);
+        }
+        disk_error(ERR_SECTOR_DATA_CORRUPT);
+      }
 
-    // reset jiffy counter for drive access check
-    jiffies_elapsed_since_last_drive_access = 0;
+      // reset jiffy counter for drive access check
+      jiffies_elapsed_since_last_drive_access = 0;
+    }
   }
 
   last_disk = disk_num;
   last_physical_track = track;
   last_physical_sector = physical_sector;
-  last_side = side;
 
   fdc_set_block(block & 1);
 }

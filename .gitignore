@@ -20,5 +20,7 @@
 /gamedata/**/*.lfl
 /gamedata/**/*.LFL
 /gamedata/**/*.[bB][aA][kK]
+/gamedata/**/*.d64
+/gamedata/**/*.D64
 mm.sav.*
 __pycache__/

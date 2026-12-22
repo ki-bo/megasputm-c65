@@ -20,7 +20,7 @@
 ;;;   DMA $440000): bank A $40000 (even planes, text matrix $40800, fonts $43000 and $43800: $d018 reaches
 ;;;   16 KB only, strip table), bank B $50000 (odd planes,
 ;;;   colour data at $5f800, cels) | $60000 SID data | $70000 actor scratch
-;;;   half 1: $80000-$fffff heap level 2
+;;;   half 1: $80000-$f5fff heap level 2 | $f6000-$fffff track buffer of the disk
 ;;; Code takes places as `.sectionStart` of the blocks (card offset = address - $80000; half 1 blocks sit at $100000
 ;;; here, card offset $80000): c65/lib/far.s (rec_heap_level1, rec_char, fdc_buffer).
 
@@ -309,7 +309,8 @@
         (block rec_vic_b        (size #x10000))
         (block rec_sid_data     (size #x10000))
         (block rec_actor_scratch (size #x10000))
-        (block rec_heap_level2  (size #x80000))
+        (block rec_heap_level2  (size #x76000))
+        (block rec_track_buffer (size #x0a000))
         (memory rec_half0 (address (#x80000 . #xfffff))
                 (section
                         (rec_heap_level1   #x80000)
@@ -328,6 +329,7 @@
         (memory rec_half1 (address (#x100000 . #x17ffff))
                 (section
                         (rec_heap_level2   #x100000)
+                        (rec_track_buffer  #x176000)
                 )
         )
 ))

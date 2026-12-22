@@ -39,7 +39,7 @@ LINE_END:		.equ	236			; BPM on for the row after the last one
 VBLANK_LINE:		.equ	252			; flip and frame work
 PLANES_ON:		.equ	0x0f			; $d032: four bitplanes (display.s)
 ROOM_COLOURS:		.equ	0x10			; $d03b: room colours, palette entries 16-31
-LATE_TOLERANCE:		.equ	4			; lines a handler may start after its armed line (entry and catch-up)
+LATE_TOLERANCE:		.equ	5			; lines a handler may start after its armed line (entry and catch-up)
 FONT_SHIFTED:		.equ	0x2e			; $d018: matrix $0800, FONT_S $3800 of the VIC window (display.s)
 
 		.section	zzpage,bss

@@ -5,7 +5,7 @@
 ;;; The buffer is reached through the data window ($8000-$9fff) of the MAP, which is shown over it only while a routine
 ;;; here runs (map_regs shadow written first, restored on exit).
 ;;;
-;;; Sector = cylinder * 20 + side * 10 + sector - 1 = image offset / 512. TRACK = cylinder, SECTOR 1-10, SIDE,
+;;; A sector is given as cylinder * 256 + side * 10 + sector - 1. TRACK = cylinder, SECTOR 1-10, SIDE,
 ;;; CONTROL bit 3 = 1 - side. STEP 47 (3 ms), settle 24 ms after a seek, spin-up 500 ms if the motor was off, 4 tries
 ;;; (RNF, CRC, LOST, short read: CLB `$01`, repeat). Everything here is in the diskio bank (code window).
 
@@ -38,7 +38,6 @@ saved_y:	.space		1			; the data half of the MAP shadow while the buffer is shown
 saved_z:	.space		1
 
 		.section	zdata,bss
-block_number:	.space		2			; sector number: cylinder * 20 + side * 10 + sector - 1
 cylinder:	.space		1
 side:		.space		1
 sector:		.space		1			; 1-10
@@ -170,20 +169,27 @@ f011_home:	ldx		#90
 		sta		current_cylinder
 		rts
 
-;;; uint8_t f011_read_sector(uint16_t block);   block = cylinder * 20 + side * 10 + sector - 1 in _Zp[0-1]. The
-;;; 512 bytes land in the sector buffer; the read position is not changed (fdc_set_block). Motor on (f011_motor_on).
-;;; Returns 0 (A) or the status of the last try (RNF $10, CRC $08, LOST $04, short read $80).
-;;; Uses: A, X, Y, Z.  Cycles per byte taken: 30; per idle poll: 9.
-		.public		f011_read_sector
-f011_read_sector:
-		lda		zp:_Zp
-		sta		block_number
+;;; void f011_start_sector(uint16_t location);   location = cylinder * 256 + side * 10 + sector - 1 in _Zp[0-1]. Seeks
+;;; and starts the read of the sector into the F011's own 512 byte buffer; f011_finish_sector takes it from there. Up
+;;; to a sector's time (16 ms) may pass in between: the caller copies the sector before it out of the sector buffer
+;;; then, so that this command is not late for a sector that follows at once. Motor on (f011_motor_on).
+;;; Uses: A, X.
+		.public		f011_start_sector
+f011_start_sector:
 		lda		zp:_Zp+1
-		sta		block_number+1
-		jsr		set_block
+		sta		cylinder
+		lda		zp:_Zp
+		ldx		#0
+		cmp		#10
+		bcc		1$
+		sbc		#10
+		inx
+1$:		stx		side
+		inc		a
+		sta		sector
 		lda		#4
 		sta		tries
-again:		jsr		seek_to
+start_read:	jsr		seek_to
 		ldx		side
 		lda		control_table,x
 		cmp		control_current
@@ -197,9 +203,23 @@ same:		lda		cylinder
 		sta		FDC_SECTOR
 		lda		side
 		sta		FDC_SIDE
-		jsr		map_in
 		lda		#0x40			; RDS, buffered
 		sta		FDC_COMMAND
+		rts
+
+;;; uint8_t f011_read_sector(uint16_t location);   f011_start_sector and f011_finish_sector.
+		.public		f011_read_sector
+f011_read_sector:
+		jsr		f011_start_sector
+		; falls through
+
+;;; uint8_t f011_finish_sector(void);   the 512 bytes of the started sector land in the sector buffer; the read
+;;; position is not changed (fdc_set_block). Returns 0 (A) or the status of the last try (RNF $10, CRC $08, LOST $04,
+;;; short read $80).
+;;; Uses: A, X, Y, Z.  Cycles per byte taken: 30; per idle poll: 9.
+		.public		f011_finish_sector
+f011_finish_sector:
+		jsr		map_in
 		ldx		#0			; byte of the half
 		ldy		#2			; halves to do
 poll:		lda		FDC_STATA
@@ -239,7 +259,8 @@ err:		sta		last_error
 		jsr		clear_buffer_pointer
 		dec		tries
 		beq		1$			; given up
-		jmp		again
+		jsr		start_read
+		bra		f011_finish_sector
 1$:		lda		last_error
 		rts
 ok:		jsr		map_out
@@ -308,34 +329,4 @@ delay_lines:	lda		VIC_RASTER
 		bne		1$
 		ldx		delay+1
 		bne		1$
-		rts
-
-;;; set_block (private): cylinder, side, sector of block_number.  Clobbers: A, X, Y.
-set_block:	lda		block_number
-		sta		delay			; the remainder, in the delay variable (no delay runs here)
-		lda		block_number+1
-		sta		delay+1
-		ldx		#0
-1$:		lda		delay
-		sec
-		sbc		#20
-		tay
-		lda		delay+1
-		sbc		#0
-		bcc		2$
-		sta		delay+1
-		sty		delay
-		inx
-		bra		1$
-2$:		stx		cylinder
-		lda		delay
-		ldx		#0
-		cmp		#10
-		bcc		3$
-		sbc		#10
-		inx
-3$:		stx		side
-		clc
-		adc		#1
-		sta		sector
 		rts

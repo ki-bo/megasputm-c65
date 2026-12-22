@@ -499,6 +499,7 @@ __task void vm_mainloop(void)
     update_verb_highlighting();
     update_inventory_highlighting();
 
+#ifndef C65 // the C65 has its own drawing and loading times, a wait on top would make the intro slower than its scripts ask for
     //dengland Here we are going to try to emulate the A500's terrible time at drawing objects, playing music and 
     //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
     //for NTSC though.  PAL could be slightly different again...
@@ -527,6 +528,7 @@ __task void vm_mainloop(void)
         wait_for_jiffy();
       }
     }
+#endif
     //VICIV.bordercol = 0x00;
   }
 }

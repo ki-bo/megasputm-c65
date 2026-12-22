@@ -69,7 +69,7 @@ uint8_t actor_drawn[2];                      // per back buffer: actors were dra
 
 // the pose cache, per local actor: 5 planes of S x H bytes
 static uint8_t pose_valid[LOCALS];
-static uint8_t pose_flags[LOCALS];           // colour table id (0 default, else palette) it was composed with
+static uint8_t pose_flags[LOCALS];           // colour table + 1 it was composed with (a first change drops poses composed with the default)
 static uint8_t pose_w[LOCALS];               // the box, pixels
 static uint8_t pose_h[LOCALS];
 static uint16_t pose_addr[LOCALS];
@@ -127,9 +127,12 @@ static void dma_unshift(void)
 static void cache_drop_tables(void)
 {
   for (uint8_t table = 0; table < CMAP_TABLES; ++table) {
-    if (cmap_changed & ((uint16_t)1 << table)) {
+    uint16_t table_bit = (uint16_t)1 << table;
+    uint8_t table_flag = table + 1;
+
+    if (cmap_changed & table_bit) {
       for (uint8_t l = 0; l < LOCALS; ++l) {
-        if (pose_flags[l] == table + 1) {
+        if (pose_flags[l] == table_flag) {
           pose_valid[l] = 0;               // composed with the old table
         }
       }
@@ -165,13 +168,21 @@ static void blit_image(uint16_t src, uint8_t row_bytes, uint8_t height, uint16_t
     }
     for (uint8_t pass = (plane == 4) ? 1 : 0; pass < 2; ++pass) {
       // pass 0: the destination AND NOT the image's mask; pass 1: OR the plane (plane 4: the mask itself)
-      uint16_t from = src + (pass ? plane : 4) * plane_size;
+      uint8_t source_plane = pass ? plane : 4;
+      uint16_t from = src + source_plane * plane_size;
       uint16_t where = xy;
+      uint8_t command_hi = pass ? MIN_OR : MIN_AND_NOT;
+      uint8_t block_shift = (location << 4) | shift;
+      uint8_t modulo_lo = 129 - row_bytes;
+      uint16_t modulo = ((uint16_t)block_shift << 8) | modulo_lo;
 
+      command_hi |= XY_DST;
       for (uint8_t left = height, rows; left != 0; left -= rows) {
+        uint16_t count;
+
         rows = (left < per) ? left : per;
-        dma_job(DMA_MIX, ((uint16_t)rows << 8) | row_bytes, from, actor_bank_scratch, where, bank,
-                (pass ? MIN_OR : MIN_AND_NOT) | XY_DST, ((uint16_t)((location << 4) | shift) << 8) | (uint8_t)(129 - row_bytes));
+        count = ((uint16_t)rows << 8) | row_bytes;
+        dma_job(DMA_MIX, count, from, actor_bank_scratch, where, bank, command_hi, modulo);
         from += (uint16_t)rows * row_bytes;
         where += (uint16_t)rows << 7;
       }
@@ -185,14 +196,28 @@ static void region_job(uint8_t cmd_hi, uint16_t src, uint8_t src_bank, uint16_t 
                        uint8_t rows)
 {
   for (uint8_t c = 0; c < cells; c += 16) {
-    uint8_t n = (cells - c < 16) ? cells - c : 16;
-    uint8_t columns = n * 8;
-    uint8_t per = (n >= 16) ? 1 : (uint8_t)(16 / n);        // rows: 128 / (8 n)
+    uint8_t n = cells - c;
+    uint8_t columns;
+    uint8_t per = 1;                                        // rows: 128 / (8 n)
+    uint16_t modulo;
+    uint8_t command_hi = cmd_hi | MOD_BOTH;
+
+    if (n > 16) {
+      n = 16;
+    }
+    columns = n * 8;
+    if (n < 16) {
+      per = 16 / n;
+    }
+    modulo = 321 - columns;
     for (uint8_t r = 0; r < rows; r += per) {
       uint8_t k = (rows - r < per) ? rows - r : per;
       uint16_t offset = (uint16_t)r * 320 + (uint16_t)c * 8;
-      dma_job(DMA_MIX, ((uint16_t)k << 8) | columns, src + offset, src_bank, dst + offset, dst_bank, cmd_hi | MOD_BOTH,
-              321 - columns);
+      uint16_t count = ((uint16_t)k << 8) | columns;
+      uint16_t src_at = src + offset;
+      uint16_t dst_at = dst + offset;
+
+      dma_job(DMA_MIX, count, src_at, src_bank, dst_at, dst_bank, command_hi, modulo);
     }
   }
 }
@@ -200,11 +225,16 @@ static void region_job(uint8_t cmd_hi, uint16_t src, uint8_t src_bank, uint16_t 
 /** Does the room's mask have bits in the visible cells of the box? */
 static uint8_t mask_hit(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1)
 {
-  uint16_t rows = (uint16_t)(0xffffU << row0) & (uint16_t)(0xffffU >> (15 - row1));
+  uint16_t rows_from = 0xffffU << row0;
+  uint16_t rows_to = 0xffffU >> (15 - row1);
+  uint16_t rows = rows_from & rows_to;
   uint8_t strip = (uint8_t)(camera_x - 20) + col0;
 
   for (uint8_t c = col0; c <= col1 && strip < room_strips; ++c, ++strip) {
-    if (((uint16_t)mask_rows_lo[strip] | ((uint16_t)mask_rows_hi[strip] << 8)) & rows) {
+    uint16_t strip_rows = mask_rows_hi[strip];
+
+    strip_rows = (strip_rows << 8) | mask_rows_lo[strip];
+    if (strip_rows & rows) {
       return 1;
     }
   }
@@ -217,12 +247,23 @@ static void scratch_clear(uint8_t cells, uint8_t rows)
   dma_unshift();
   for (uint8_t plane = 0; plane < 5; ++plane) {
     for (uint8_t c = 0; c < cells; c += 16) {
-      uint8_t columns = ((cells - c < 16) ? cells - c : 16) * 8;
-      uint8_t per = 512 / columns;
+      uint8_t n = cells - c;
+      uint8_t columns;
+      uint8_t per;
+      uint16_t modulo;
+
+      if (n > 16) {
+        n = 16;
+      }
+      columns = n * 8;
+      per = 512 / columns;
+      modulo = 321 - columns;
       for (uint8_t r = 0; r < rows; r += per) {
         uint8_t k = (rows - r < per) ? rows - r : per;
-        dma_job(DMA_FILL, ((uint16_t)k << 8) | columns, 0, 0, plane * 0x2000U + (uint16_t)r * 320 + (uint16_t)c * 8,
-                actor_bank_scratch, 4, 321 - columns);
+        uint16_t count = ((uint16_t)k << 8) | columns;
+        uint16_t dst = plane * 0x2000U + (uint16_t)r * 320 + (uint16_t)c * 8;
+
+        dma_job(DMA_FILL, count, 0, 0, dst, actor_bank_scratch, 4, modulo);
       }
     }
   }
@@ -240,21 +281,33 @@ static void scratch_merge(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1
   if (hit) {
     uint8_t strip = (uint8_t)(camera_x - 20) + col0;
 
+    uint16_t count = (uint16_t)cells * 8;
+    uint16_t strip_offset = (uint16_t)strip << 3;
+    uint16_t row_stride = (uint16_t)room_strips << 3;
+    uint16_t staging = STAGING + relative;
+    uint8_t mask_bank = actor_bank_cache + 1;
+
     for (uint8_t r = 0; r < rows; ++r) {     // the room mask of the cells, to the places they have in the scratch planes
-      dma_job(DMA_COPY, (uint16_t)cells * 8, ((uint16_t)strip << 3) + (uint16_t)(row0 + r) * ((uint16_t)room_strips << 3),
-              actor_bank_cache + 1, STAGING + relative + (uint16_t)r * 320, actor_bank_work, 0, 0);
+      uint16_t src = strip_offset + (uint16_t)(row0 + r) * row_stride;
+      uint16_t dst = staging + (uint16_t)r * 320;
+
+      dma_job(DMA_COPY, count, src, mask_bank, dst, actor_bank_work, 0, 0);
     }
-    region_job(MIN_AND_NOT, STAGING + relative, actor_bank_work, 4 * 0x2000U + relative, actor_bank_scratch, cells, rows);
+    region_job(MIN_AND_NOT, staging, actor_bank_work, 4 * 0x2000U + relative, actor_bank_scratch, cells, rows);
     for (uint8_t plane = 0; plane < 4; ++plane) {
-      region_job(MIN_AND_NOT, STAGING + relative, actor_bank_work, plane * 0x2000U + relative, actor_bank_scratch, cells, rows);
+      uint16_t plane_dst = plane * 0x2000U + relative;
+
+      region_job(MIN_AND_NOT, staging, actor_bank_work, plane_dst, actor_bank_scratch, cells, rows);
     }
   }
   for (uint8_t plane = 0; plane < 4; ++plane) {
     uint16_t slot = (draw_buffer ? 0x8000U : 0x4000U) + (plane >> 1) * 0x2000U + buffer;
     uint8_t bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
+    uint16_t mask_src = 4 * 0x2000U + relative;
+    uint16_t plane_src = plane * 0x2000U + relative;
 
-    region_job(MIN_AND_NOT, 4 * 0x2000U + relative, actor_bank_scratch, slot, bank, cells, rows);
-    region_job(MIN_OR, plane * 0x2000U + relative, actor_bank_scratch, slot, bank, cells, rows);
+    region_job(MIN_AND_NOT, mask_src, actor_bank_scratch, slot, bank, cells, rows);
+    region_job(MIN_OR, plane_src, actor_bank_scratch, slot, bank, cells, rows);
   }
 }
 
@@ -268,6 +321,8 @@ static void actor_flush(void)
   int16_t col, row, col1, row1;
   uint8_t shift, prow, col0, colv, row0, rowv;
   uint8_t hit = 0;
+  uint16_t pose_src;
+  uint16_t xy;
 
   if (!pending) {
     return;
@@ -282,11 +337,26 @@ static void actor_flush(void)
   if (col1 < 0 || col > 39 || row1 < 0 || row > 15 || row1 - row >= SCRATCH_ROWS) {
     return;                                  // nothing of the actor in the room
   }
-  scratch_path = (col < 0 || col1 > 39 || row < 0 || row1 > 15) ? 1 : 0;
-  col0 = col < 0 ? 0 : (uint8_t)col;         // the visible cells
-  colv = col1 > 39 ? 39 : (uint8_t)col1;
-  row0 = row < 0 ? 0 : (uint8_t)row;
-  rowv = row1 > 15 ? 15 : (uint8_t)row1;
+  scratch_path = 0;
+  if (col < 0 || col1 > 39 || row < 0 || row1 > 15) {
+    scratch_path = 1;
+  }
+  col0 = (uint8_t)col;                       // the visible cells
+  if (col < 0) {
+    col0 = 0;
+  }
+  colv = (uint8_t)col1;
+  if (col1 > 39) {
+    colv = 39;
+  }
+  row0 = (uint8_t)row;
+  if (row < 0) {
+    row0 = 0;
+  }
+  rowv = (uint8_t)row1;
+  if (row1 > 15) {
+    rowv = 15;
+  }
   if (pending_masking && room_strips != 0) {
     hit = mask_hit(col0, colv, row0, rowv);
     if (hit) {
@@ -295,14 +365,21 @@ static void actor_flush(void)
   }
   box_col0 = (int8_t)col;
   box_row0 = (int8_t)row;
+  pose_src = POSE_BASE + pose_addr[l];
   if (scratch_path) {
-    scratch_clear(row_bytes, (uint8_t)(row1 - row + 1));
-    blit_image(POSE_BASE + pose_addr[l], row_bytes, height, (uint16_t)prow << 7, shift, 1);
+    uint8_t box_rows = (uint8_t)(row1 - row + 1);
+
+    xy = (uint16_t)prow << 7;
+    scratch_clear(row_bytes, box_rows);
+    blit_image(pose_src, row_bytes, height, xy, shift, 1);
     scratch_merge(col0, colv, row0, rowv, hit);
   }
   else {
-    blit_image(POSE_BASE + pose_addr[l], row_bytes, height, ((uint16_t)((uint8_t)(row * 8 + prow) + ROOM_ROW) << 7) | (uint8_t)col,
-               shift, 0);
+    uint8_t pixel_row = (uint8_t)(row * 8 + prow) + ROOM_ROW;
+
+    xy = (uint16_t)pixel_row << 7;
+    xy |= (uint8_t)col;
+    blit_image(pose_src, row_bytes, height, xy, shift, 0);
   }
   actor_drawn[draw_buffer] = 1;
   drawn_valid[draw_buffer][l] = 1;
@@ -328,23 +405,35 @@ void gfx_restore_actors(void)
   draw_buffer = display_shown_buffer ^ 1;
   pending = 0;
   canvas_open = 0;
+  uint8_t buffer = draw_buffer;
+  uint8_t room_drawn = actor_drawn[buffer];
+  uint16_t buffer_base = buffer ? 0x8000U : 0x4000U;
+  uint16_t row_stride = (uint16_t)room_strips << 3;
+
   for (uint8_t l = 0; l < LOCALS; ++l) {
-    if (drawn_valid[draw_buffer][l]) {
-      drawn_valid[draw_buffer][l] = 0;
-      if (actor_drawn[draw_buffer] && room_strips != 0) {
-        uint8_t col0 = drawn_col0[draw_buffer][l];
-        uint8_t cells = drawn_col1[draw_buffer][l] - col0 + 1;
-        uint8_t strip = (uint8_t)(camera_x - 20) + col0;
+    if (!drawn_valid[buffer][l]) {
+      continue;
+    }
+    drawn_valid[buffer][l] = 0;
+    if (room_drawn && room_strips != 0) {
+      uint8_t col0 = drawn_col0[buffer][l];
+      uint8_t cells = drawn_col1[buffer][l] - col0 + 1;
+      uint8_t strip = (uint8_t)(camera_x - 20) + col0;
+      uint8_t row0 = drawn_row0[buffer][l];
+      uint8_t row1 = drawn_row1[buffer][l];
+      uint16_t count = (uint16_t)cells * 8;
+      uint16_t strip_offset = (uint16_t)strip << 3;
 
-        for (uint8_t plane = 0; plane < 4; ++plane) {
-          uint16_t slot = (draw_buffer ? 0x8000U : 0x4000U) + (plane >> 1) * 0x2000U + ROOM_OFFSET + (uint16_t)col0 * 8;
-          uint8_t bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
+      for (uint8_t plane = 0; plane < 4; ++plane) {
+        uint16_t slot = buffer_base + (plane >> 1) * 0x2000U + ROOM_OFFSET + (uint16_t)col0 * 8;
+        uint8_t bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
+        uint16_t plane_offset = (uint16_t)room_strips * 128 * plane;
 
-          for (uint8_t row = drawn_row0[draw_buffer][l]; row <= drawn_row1[draw_buffer][l]; ++row) {
-            dma_job(DMA_COPY, (uint16_t)cells * 8,
-                    (uint16_t)room_strips * 128 * plane + (uint16_t)row * ((uint16_t)room_strips << 3) + ((uint16_t)strip << 3),
-                    actor_bank_cache, slot + (uint16_t)row * 320, bank, 0, 0);
-          }
+        for (uint8_t row = row0; row <= row1; ++row) {
+          uint16_t src = plane_offset + (uint16_t)row * row_stride + strip_offset;
+          uint16_t dst = slot + (uint16_t)row * 320;
+
+          dma_job(DMA_COPY, count, src, actor_bank_cache, dst, bank, 0, 0);
         }
       }
     }
@@ -366,6 +455,9 @@ void gfx_restore_actors(void)
 uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t pos_x, int16_t pos_y, uint8_t width, uint8_t height, uint8_t palette)
 {
   int16_t window_x = pos_x - (int16_t)((camera_x - 20) << 3);
+  uint8_t box_cells;
+  uint8_t box_rows;
+  uint8_t global_id;
 
   actor_flush();
   if (window_x >= 320 || window_x + width < 0 || pos_y + height < 0) {
@@ -380,10 +472,16 @@ uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t pos_x, int16_t pos_y,
   canvas_local = rrb_idx;
   canvas_w = width;
   canvas_h = height;
-  canvas_costume = actors.costume[local_actors.global_id[rrb_idx]];
-  canvas_table = (palette == 0 || palette > CMAP_TABLES) ? 0 : palette - 1;
+  global_id = local_actors.global_id[rrb_idx];
+  canvas_costume = actors.costume[global_id];
+  canvas_table = 0;
+  if (palette != 0 && palette <= CMAP_TABLES) {
+    canvas_table = palette - 1;
+  }
   canvas_open = 1;
-  scratch_clear(((width + 7) >> 3) + 1, ((height - 1) >> 3) + 1);
+  box_cells = ((width + 7) >> 3) + 1;
+  box_rows = ((height - 1) >> 3) + 1;
+  scratch_clear(box_cells, box_rows);
   return 1;
 }
 
@@ -402,14 +500,24 @@ void gfx_draw_actor_cel(uint8_t xpos, uint8_t ypos, struct costume_cel *cel_data
   uint16_t card = (uint16_t)cel_data + ((uint16_t)map_regs.y << 8);
   uint8_t width = (uint8_t)cel_data->width;
   uint8_t height = (uint8_t)cel_data->height;
+  uint16_t cel_offset;
+  uint8_t cel_mirror;
+  uint8_t row_bytes;
+  uint16_t xy;
+
   if (!canvas_open) {
     return;
   }
   if (width == 0 || width > CEL_MAX_WIDTH || height == 0 || height > CEL_MAX_HEIGHT) {
     fatal_error(ERR_GFXMEM_ALLOC_FAILED);
   }
-  cel_get_far(width, height, card, (uint16_t)cel_data - RES_MAPPED, mirror ? 0x80 : 0);
-  blit_image(cel_get_addr, ((width + 7) >> 3) + 1, height, ((uint16_t)ypos << 7) | (xpos >> 3), xpos & 7, 1);
+  cel_offset = (uint16_t)cel_data - RES_MAPPED;
+  cel_mirror = mirror ? 0x80 : 0;
+  cel_get_far(width, height, card, cel_offset, cel_mirror);
+  row_bytes = ((width + 7) >> 3) + 1;
+  xy = (uint16_t)ypos << 7;
+  xy |= xpos >> 3;
+  blit_image(cel_get_addr, row_bytes, height, xy, xpos & 7, 1);
 }
 
 /** The composed pose in the scratch planes becomes the actor's pose in the cache: per plane
@@ -431,13 +539,21 @@ void gfx_store_actor_to_cache(void)
   if (pose_ring + size > POSE_SIZE) {
     pose_ring = 0;
   }
+  uint16_t new_end = pose_ring + size;
+
   for (uint8_t l = 0; l < LOCALS; ++l) {
-    if (pose_valid[l] && pose_addr[l] < pose_ring + size && pose_addr[l] + pose_size[l] > pose_ring) {
+    if (!pose_valid[l]) {
+      continue;
+    }
+    uint16_t old_start = pose_addr[l];
+    uint16_t old_end = old_start + pose_size[l];
+
+    if (old_start < new_end && old_end > pose_ring) {
       pose_valid[l] = 0;
     }
   }
   pose_valid[canvas_local] = 1;
-  pose_flags[canvas_local] = cmap_custom[canvas_table] ? canvas_table + 1 : 0;
+  pose_flags[canvas_local] = canvas_table + 1;
   pose_w[canvas_local] = canvas_w;
   pose_h[canvas_local] = canvas_h;
   pose_addr[canvas_local] = pose_ring;
@@ -445,11 +561,16 @@ void gfx_store_actor_to_cache(void)
   for (uint8_t plane = 0; plane < 5; ++plane) {
     uint16_t dst = POSE_BASE + pose_ring + plane * plane_size;
     uint16_t xy = 0;
+    uint8_t block = plane << 4;
+    uint8_t modulo_lo = 129 - row_bytes;
+    uint16_t modulo = ((uint16_t)block << 8) | modulo_lo;
 
     for (uint8_t left = canvas_h, rows; left != 0; left -= rows) {
+      uint16_t count;
+
       rows = (left < per) ? left : per;
-      dma_job(DMA_COPY, ((uint16_t)rows << 8) | row_bytes, xy, actor_bank_scratch, dst, actor_bank_scratch, XY_SRC,
-              ((uint16_t)(plane << 4) << 8) | (uint8_t)(129 - row_bytes));
+      count = ((uint16_t)rows << 8) | row_bytes;
+      dma_job(DMA_COPY, count, xy, actor_bank_scratch, dst, actor_bank_scratch, XY_SRC, modulo);
       dst += (uint16_t)rows * row_bytes;
       xy += (uint16_t)rows << 7;
     }
@@ -479,7 +600,10 @@ uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y
   if (!pose_valid[local_id]) {
     return 2;
   }
-  if (window_x >= 320 || window_x + pose_w[local_id] < 0 || pos_y + pose_h[local_id] < 0) {
+  int16_t pose_right = window_x + pose_w[local_id];
+  int16_t pose_bottom = pos_y + pose_h[local_id];
+
+  if (window_x >= 320 || pose_right < 0 || pose_bottom < 0) {
     return 0;
   }
   pending = 1;

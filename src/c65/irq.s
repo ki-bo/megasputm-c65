@@ -1,7 +1,7 @@
 ;;; Interrupts of the C65: replaces irq.c, same names.
 ;;; Every handler saves A, X, Y, Z and B, sets B = 0, touches no `_Zp`, calls no C, and restores the MAP from the
-;;; `map_regs` shadow before RTI. The routines it calls (`input_update`, `gfx_update_cursor`, `c64_sound_update`) are
-;;; asm of ours with the same rule: no `_Zp`, no C; they are empty stubs until their units exist.
+;;; `map_regs` shadow before RTI. The routines it calls (`input_update`, `gfx_update_cursor` in the input bank;
+;;; `c64_sound_update`) are asm of ours with the same rule: no `_Zp`, no C; the sound one is an empty stub until its unit exists.
 ;;; Raster interrupts per frame: lines 244, 59, 187, 236 split the display (registers and the next line
 ;;; only), line 252 (vblank) flips the planes if asked and does the frame work. One vector, a state machine.
 ;;; Catch-up: a handler held back by a DMA job or an IRQ-off section can start after the next state's line; the
@@ -16,7 +16,7 @@
 
 		.rtmodel	cpu, "*"
 
-		.extern		input_update, gfx_update_cursor, c64_sound_update
+		.extern		input_update, gfx_update_cursor, input_ready, c64_sound_update
 		.extern		script_watchdog, ntsc, game_paused
 #ifdef IRQ_LATE_CHECK
 		.extern		dma_trigger, _Zp
@@ -315,23 +315,21 @@ split_vblank:
 4$:		clc
 		adc		jiffy_quarters
 		sta		jiffy_quarters
-3$:		jsr		input_update
-		lda		script_watchdog
+3$:		lda		script_watchdog
 		cmp		#WATCHDOG_TIMEOUT
 		bcs		5$
 		inc		script_watchdog
-5$:		lda		#0x20			; MAP: gfx module in the code window
-		ldx		#0x21
+5$:		lda		input_ready		; the input bank is there once input_init ran
+		beq		6$
+		lda		#0xe2			; MAP: input bank (chip $10200) in the code window
+		ldx		#0x20
 		ldy		#0
 		ldz		#0
 		map
 		eom
-		lda		#0			; gfx_update_cursor(script_watchdog == WATCHDOG_TIMEOUT)
-		ldx		script_watchdog
-		cpx		#WATCHDOG_TIMEOUT
-		bne		6$
-		lda		#1
-6$:		jsr		gfx_update_cursor
+		jsr		input_update
+		jsr		gfx_update_cursor
+6$:
 		lda		#0x40			; MAP: sound module
 		ldx		#0x21
 		ldy		#0

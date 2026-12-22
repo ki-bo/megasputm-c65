@@ -171,8 +171,11 @@ static void cache_init(uint8_t strips)
 /** Cell column s of plane p (0-3 image, 4 mask) of the cache gets the 128 bytes of LIN + 128 p / MLIN. */
 static void cache_put(uint8_t plane, uint8_t strip, uint16_t work_src)
 {
-  gfx_dma_copy(8 | (16 << 8), work_src, gfx_bank_decode, cache_base[plane] + ((uint16_t)strip << 3), cache_bank[plane],
-           DMA_DST_MODULO, cache_row_stride - 7);
+  uint16_t dst = cache_base[plane] + ((uint16_t)strip << 3);
+  uint16_t modulo = cache_row_stride - 7;
+  uint8_t bank = cache_bank[plane];
+
+  gfx_dma_copy(8 | (16 << 8), work_src, gfx_bank_decode, dst, bank, DMA_DST_MODULO, modulo);
 }
 
 /** Decodes the image of strip s into LIN (the four planes, 128 bytes each), from the RLE in the heap. seeded: the work
@@ -183,7 +186,9 @@ static void decode_image_strip_to_lin(uint8_t strip, uint8_t seeded)
   uint8_t *entry = &strip_table[(uint16_t)strip * ENTRY_SIZE];
   uint16_t offset = (uint16_t)entry[0] | ((uint16_t)entry[1] << 8);
 
-  gfx_dma_copy(SRCMAX, image_card + offset, gfx_bank_heap, WORK_SRCBUF, gfx_bank_decode, 0, 0);
+  uint16_t card = image_card + offset;
+
+  gfx_dma_copy(SRCMAX, card, gfx_bank_heap, WORK_SRCBUF, gfx_bank_decode, 0, 0);
   strip_image_limit = 128;
   strip_decode_image(seeded, entry);
   strip_gather();
@@ -196,7 +201,9 @@ static void decode_image_strip(uint8_t strip, uint8_t seeded)
   decode_image_strip_to_lin(strip, seeded);
   // the object images over the room's are stamped into the cache afterwards (gfx_obj.c)
   for (uint8_t p = 0; p < 4; ++p) {
-    cache_put(p, strip, WORK_LIN + 128 * p);
+    uint16_t work_src = WORK_LIN + 128 * p;
+
+    cache_put(p, strip, work_src);
   }
 }
 
@@ -205,7 +212,9 @@ static void decode_mask_strip(uint8_t strip)
   uint8_t *entry = &strip_table[(uint16_t)strip * ENTRY_SIZE];
   uint16_t offset = (uint16_t)entry[4] | ((uint16_t)entry[5] << 8);
 
-  gfx_dma_copy(MSRCMAX, mask_card + offset, gfx_bank_heap, WORK_MSRC, gfx_bank_decode, 0, 0);
+  uint16_t card = mask_card + offset;
+
+  gfx_dma_copy(MSRCMAX, card, gfx_bank_heap, WORK_MSRC, gfx_bank_decode, 0, 0);
   strip_mask_limit = 128;
   strip_decode_mask(entry);
   cache_put(4, strip, WORK_MLIN);
@@ -218,23 +227,33 @@ static void decode_mask_strip(uint8_t strip)
 void gfx_strip_restore(uint8_t strip)
 {
   uint8_t first = strip;
+  uint8_t seeded;
 
-  while (first != 0 && strip_table[(uint16_t)first * ENTRY_SIZE + 7] != 0) {
+  while (first != 0) {
+    uint16_t flag_index = (uint16_t)first * ENTRY_SIZE + 7;
+
+    if (strip_table[flag_index] == 0) {
+      break;
+    }
     --first;
   }
   while (first != strip) {
-    decode_image_strip_to_lin(first, first != 0);
+    seeded = (first != 0);
+    decode_image_strip_to_lin(first, seeded);
     ++first;
   }
-  decode_image_strip(strip, strip != 0);
+  seeded = (strip != 0);
+  decode_image_strip(strip, seeded);
   decode_mask_strip(strip);
 }
 
 /** The mask column of strip s in the cache changed (object masks stamped): its cell rows with mask bits again. */
 void gfx_strip_mask_update(uint8_t strip)
 {
-  gfx_dma_copy(8 | (16 << 8), cache_base[4] + ((uint16_t)strip << 3), cache_bank[4], WORK_MLIN, gfx_bank_decode,
-               DMA_SRC_MODULO, cache_row_stride - 7);
+  uint16_t src = cache_base[4] + ((uint16_t)strip << 3);
+  uint16_t modulo = cache_row_stride - 7;
+
+  gfx_dma_copy(8 | (16 << 8), src, cache_bank[4], WORK_MLIN, gfx_bank_decode, DMA_SRC_MODULO, modulo);
   strip_mask_cells();
   mask_rows_lo[strip] = (uint8_t)strip_mask_rows;
   mask_rows_hi[strip] = (uint8_t)(strip_mask_rows >> 8);
@@ -263,7 +282,9 @@ void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width)
   cache_init(strips);
   objects_room_start();
   for (uint8_t s = 0; s < strips; ++s) {
-    decode_image_strip(s, s != 0);
+    uint8_t seeded = (s != 0);
+
+    decode_image_strip(s, seeded);
   }
 }
 
@@ -279,8 +300,10 @@ void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width)
   */
 void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width)
 {
+  uint8_t strips = (uint8_t)(width >> 3);
+
   mask_card = ((uint16_t)room_res_slot << 8) + bg_masking_offset;
-  for (uint8_t s = 0; s < (uint8_t)(width >> 3); ++s) {
+  for (uint8_t s = 0; s < strips; ++s) {
     decode_mask_strip(s);
   }
 }
@@ -323,7 +346,10 @@ void gfx_draw_bg(uint8_t lights)
   draw_buffer = display_shown_buffer ^ 1;
   if (room_strips == 0) {
     for (uint8_t p = 0; p < 4; ++p) {
-      dma_fill(5120, 0, plane_slot(p) + ROOM_OFFSET, (p & 1) ? gfx_bank_win_b : gfx_bank_win_a);
+      uint16_t dst = plane_slot(p) + ROOM_OFFSET;
+      uint8_t bank = (p & 1) ? gfx_bank_win_b : gfx_bank_win_a;
+
+      dma_fill(5120, 0, dst, bank);
     }
     return;
   }
@@ -380,11 +406,14 @@ void gfx_strip_show(uint8_t strip)
   }
   draw_buffer = display_shown_buffer ^ 1;
   for (uint8_t p = 0; p < 4; ++p) {
-    gfx_dma_copy(8 | (16 << 8), cache_base[p] + ((uint16_t)strip << 3), cache_bank[p], WORK_LIN + 128 * p,
-                 gfx_bank_decode, DMA_SRC_MODULO, cache_row_stride - 7);
-    gfx_dma_copy(8 | (16 << 8), WORK_LIN + 128 * p, gfx_bank_decode,
-                 plane_slot(p) + ROOM_OFFSET + ((uint16_t)column << 3), (p & 1) ? gfx_bank_win_b : gfx_bank_win_a,
-                 DMA_DST_MODULO, 320 - 7);
+    uint16_t src = cache_base[p] + ((uint16_t)strip << 3);
+    uint16_t modulo = cache_row_stride - 7;
+    uint16_t work = WORK_LIN + 128 * p;
+    uint16_t dst = plane_slot(p) + ROOM_OFFSET + ((uint16_t)column << 3);
+    uint8_t bank = (p & 1) ? gfx_bank_win_b : gfx_bank_win_a;
+
+    gfx_dma_copy(8 | (16 << 8), src, cache_bank[p], work, gfx_bank_decode, DMA_SRC_MODULO, modulo);
+    gfx_dma_copy(8 | (16 << 8), work, gfx_bank_decode, dst, bank, DMA_DST_MODULO, 320 - 7);
   }
 }
 

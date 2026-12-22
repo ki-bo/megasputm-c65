@@ -34,6 +34,18 @@ enum text_color {
 
 extern uint8_t num_objects_drawn;
 
+#ifdef C65
+// C65: the text functions are in their own bank (src/c65/text.c). The callers reach them
+// through forwarders in the runtime (src/c65/text_bank.s) that map the bank and restore the code window.
+#define gfx_print_dialog fwd_gfx_print_dialog
+#define gfx_print_interface_text fwd_gfx_print_interface_text
+#define gfx_change_interface_text_style fwd_gfx_change_interface_text_style
+#define gfx_clear_dialog fwd_gfx_clear_dialog
+#define gfx_clear_sentence fwd_gfx_clear_sentence
+#define gfx_clear_verbs fwd_gfx_clear_verbs
+#define gfx_clear_inventory fwd_gfx_clear_inventory
+#endif
+
 
 // code_init functions
 void gfx_init(void);

@@ -3,7 +3,8 @@
 ;;;
 ;;; The VIC window of the REC (blocks rec_vic_a, rec_vic_b of c65-sputm.scm; `$d0a0` set by start.s): bank A is what the
 ;;; VIC sees at $0000-$ffff for even planes and text, bank B for odd planes and colour data. DMA banks WIN_A, WIN_B.
-;;;   A: $0800 text matrix (40 x 25) | $3000 font normal | $3800 font shifted a line | plane 0 and 2 slots
+;;;   A: $0800 text matrix (40 x 25) | $3000 font normal | $3800 font shifted a line | plane 0 and 2 slots | $e000 char RAM
+;;;      (the 4 KB block rec_char: charset.c's `0xff7e000`, made by charset_init through far.s and charset_copy_rom)
 ;;;   B: plane 1 and 3 slots | $f800 colour data
 ;;;   plane slots (8 KB): buffer 0 $4000 (planes 0, 1), $6000 (planes 2, 3); buffer 1 $8000, $a000
 ;;;   the room is bytes 960-6079 of a slot (128 lines of 40 bytes), the rest is zero: black lines.
@@ -18,6 +19,7 @@ win_a_dma:	.equ		.sectionStart rec_vic_a - 0x80000 + 0x400000	; DMA addresses of
 win_b_dma:	.equ		.sectionStart rec_vic_b - 0x80000 + 0x400000
 
 FONT_TMP:	.equ		0x6000			; chip RAM of bss_init, free during start-up: both fonts are built here
+CHAR_RAM:	.equ		0xe000			; window A: char RAM, the set charset_init makes (2 KB of it are the normal font)
 FONT_N:		.equ		0x3000			; window A: ROM lower-case set; $d018 $2c
 FONT_S:		.equ		0x3800			; the same shifted down a line; $d018 $2e
 MATRIX:		.equ		0x0800			; window A: 40 x 25 screen codes
@@ -39,7 +41,12 @@ display_top_font: .space	1			; $d018 of rows 0-1 (line 244 handler)
 ;;; every job whole (splits off). Uses: A, X, Y, Z, _Zp 0-1.
 		.section	code_init
 		.public		gfx_init
-gfx_init:	jsr		make_fonts
+gfx_init:	lda		#.byte0 char_job	; the char RAM (charset.c made it) to FONT_TMP
+		sta		zp:_Zp
+		lda		#.byte1 char_job
+		sta		zp:_Zp+1
+		jsr		dma_trigger
+		jsr		make_fonts
 		ldx		#0			; the jobs of init_jobs, 12 bytes each
 1$:		phx
 		lda		#.byte0 init_jobs
@@ -96,36 +103,16 @@ gfx_init:	jsr		make_fonts
 		sta		0xd011
 		rts
 
-;;; make_fonts (private): FONT_N = the ROM lower-case set (2 KB), FONT_S the same shifted down a line (the blank
-;;; line 0 is the black line above rows 18-23), both built at FONT_TMP, copied to the window by init_jobs.
-;;; The CPU sees the character ROM at $d000 with $01 = $33: no variable above $e000 is touched meanwhile (ROM reads).
+;;; make_fonts (private): FONT_S = FONT_N (at FONT_TMP, from the char RAM) shifted down a line (the blank line 0 is the
+;;; black line above rows 18-23), built behind it at FONT_TMP + $800; init_jobs copies both to the window.
 ;;; Interrupts off. Uses: A, X, Z, font_src, font_dst.
-make_fonts:	lda		#0x33
-		sta		0x01
-		lda		#0
+make_fonts:	lda		#0			; shifted: 256 glyphs of 8 lines
 		sta		zp:font_src
 		sta		zp:font_dst
-		lda		#0xd8
-		sta		zp:font_src+1
 		lda		#.byte1 FONT_TMP
-		sta		zp:font_dst+1
-		ldx		#8			; normal: 8 pages
-		ldz		#0
-1$:		lda		(zp:font_src),z
-		sta		(zp:font_dst),z
-		inz
-		bne		1$
-		inc		zp:font_src+1
-		inc		zp:font_dst+1
-		dex
-		bne		1$
-		lda		#0xd8			; shifted: 256 glyphs of 8 lines to $6800
 		sta		zp:font_src+1
 		lda		#.byte1 FONT_TMP + 8
 		sta		zp:font_dst+1
-		lda		#0
-		sta		zp:font_src
-		sta		zp:font_dst
 		ldx		#0
 2$:		ldz		#6			; lines 6..0 of the glyph to lines 7..1
 3$:		lda		(zp:font_src),z
@@ -147,9 +134,64 @@ make_fonts:	lda		#0x33
 		inc		zp:font_dst+1
 4$:		inx
 		bne		2$
+		rts
+
+;;; void charset_copy_rom(uint16_t rom_offset, uint16_t char_ram_offset, uint16_t num_bytes);   (charset.c copy_chars)
+;;; Bytes of the character ROM's lower case set ($d800 + rom_offset; the CPU sees the ROM at $d000 with $01 = $33) to the
+;;; char RAM (window A $e000 + char_ram_offset): read into FONT_TMP, then one DMA job. Arguments _Zp[0-1], [2-3], [4-5].
+;;; Interrupts off (the ROM covers $e000 and up meanwhile). Uses: A, Z, _Zp 0-5, font_src, font_dst, charset_list.
+		.public		charset_copy_rom
+charset_copy_rom:
+		lda		zp:_Zp+4		; the job: COPY num_bytes from FONT_TMP to the char RAM
+		sta		charset_list+1
+		lda		zp:_Zp+5
+		sta		charset_list+2
+		lda		zp:_Zp+2
+		sta		charset_list+6
+		lda		zp:_Zp+3
+		clc
+		adc		#.byte1 CHAR_RAM
+		sta		charset_list+7
+		lda		#0			; COPY, source bank 0, no hold, no modulo
+		sta		charset_list
+		sta		charset_list+3
+		sta		charset_list+5
+		sta		charset_list+9
+		sta		charset_list+10
+		sta		charset_list+11
+		lda		#.byte1 FONT_TMP
+		sta		charset_list+4
+		lda		#.byte2 win_a_dma
+		sta		charset_list+8
+		lda		zp:_Zp			; font_src = $d800 + rom_offset, font_dst = FONT_TMP
+		sta		zp:font_src
+		lda		zp:_Zp+1
+		clc
+		adc		#0xd8
+		sta		zp:font_src+1
+		lda		#0
+		sta		zp:font_dst
+		lda		#.byte1 FONT_TMP
+		sta		zp:font_dst+1
+		lda		#0x33			; character ROM at $d000
+		sta		0x01
+		ldz		#0
+1$:		lda		(zp:font_src),z
+		sta		(zp:font_dst),z
+		inw		zp:font_src
+		inw		zp:font_dst
+		dew		zp:_Zp+4
+		bne		1$			; (dew sets N and Z from the word)
 		lda		#0x35			; RAM and I/O again
 		sta		0x01
-		rts
+		lda		#.byte0 charset_list
+		sta		zp:_Zp
+		lda		#.byte1 charset_list
+		sta		zp:_Zp+1
+		jmp		dma_trigger
+
+		.section	zdata,bss
+charset_list:	.space		12			; the job of charset_copy_rom
 
 ;;; Tables of gfx_init (cdata_init). The jobs: F018B lists, each 12 bytes.
 		.section	cdata_init
@@ -163,6 +205,7 @@ LIST:		.macro		cmd, count, src, srcbank, dst, dstbank
 		.byte		0
 		.word		0
 		.endm
+char_job:	LIST		0, 0x0800, CHAR_RAM, .byte2 win_a_dma, FONT_TMP, 0			; char RAM to FONT_TMP (gfx_init)
 init_jobs:
 		LIST		0, 0x1000, FONT_TMP, 0, FONT_N, .byte2 win_a_dma		; both fonts to the window
 		LIST		3, 0x8000, 0, 0, 0x4000, .byte2 win_a_dma			; planes 0 and 2 of both buffers: zero

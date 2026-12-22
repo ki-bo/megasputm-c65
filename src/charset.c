@@ -270,6 +270,20 @@ void charset_init(void)
   * @param char_idx_dst Index of the first character to copy to (0-255)
   * @param num_chars Number of characters to copy
   */
+#ifdef C65
+// The character ROM is read by the CPU and copied to the char RAM block of the VIC window (display.s):
+// the C65 ROM's lower case set, as the MEGA65's at 0x2d800.
+extern void charset_copy_rom(uint16_t rom_offset, uint16_t char_ram_offset, uint16_t num_bytes);
+
+void copy_chars(uint8_t char_idx_src, uint8_t char_idx_dst, uint16_t num_chars)
+{
+  uint16_t rom_offset = (uint16_t)char_idx_src * 8;
+  uint16_t char_ram_offset = (uint16_t)char_idx_dst * 8;
+  uint16_t num_bytes = num_chars * 8;
+
+  charset_copy_rom(rom_offset, char_ram_offset, num_bytes);
+}
+#else
 void copy_chars(uint8_t char_idx_src, uint8_t char_idx_dst, uint16_t num_chars)
 {
   static dmalist_single_option_t dmalist_charset_copy = {
@@ -288,6 +302,7 @@ void copy_chars(uint8_t char_idx_src, uint8_t char_idx_dst, uint16_t num_chars)
   dmalist_charset_copy.dst_addr = 0xe000 + char_idx_dst * 8;
   dma_trigger(&dmalist_charset_copy);
 }
+#endif
 
 /** @} */ // charset_init_private
 

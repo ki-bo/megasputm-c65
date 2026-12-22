@@ -153,18 +153,26 @@ static void object_decode(uint8_t id, uint8_t x, uint8_t y)
 #endif
     strip_gather();
     for (uint8_t p = 0; p < 4; ++p) {
-      gfx_dma_copy(rows, WORK_LIN + 128 * p, gfx_bank_decode, base + ((uint16_t)strip * 4 + p) * rows,
-                   gfx_bank_objects, 0, 0);
+      uint16_t work = WORK_LIN + 128 * p;
+      uint16_t dst = base + ((uint16_t)strip * 4 + p) * rows;
+
+      gfx_dma_copy(rows, work, gfx_bank_decode, dst, gfx_bank_objects, 0, 0);
     }
   }
   strip_image_limit = 128;
   mask_card = object_card[id] + strip_pad_used;      // the mask RLE follows the image RLE
   strip_mask_limit = rows;
   for (uint8_t column = 0; column < width; ++column) {
-    gfx_dma_copy(MSRCMAX, mask_card + ((uint16_t)object_entry[4] | ((uint16_t)object_entry[5] << 8)), gfx_bank_heap,
-                 WORK_MSRC, gfx_bank_decode, 0, 0);
+    uint16_t entry_offset = object_entry[5];
+    uint16_t src;
+    uint16_t dst;
+
+    entry_offset = (entry_offset << 8) | object_entry[4];
+    src = mask_card + entry_offset;
+    gfx_dma_copy(MSRCMAX, src, gfx_bank_heap, WORK_MSRC, gfx_bank_decode, 0, 0);
     strip_decode_mask(object_entry);
-    gfx_dma_copy(rows, WORK_MLIN, gfx_bank_decode, mask_base + (uint16_t)column * rows, gfx_bank_objects, 0, 0);
+    dst = mask_base + (uint16_t)column * rows;
+    gfx_dma_copy(rows, WORK_MLIN, gfx_bank_decode, dst, gfx_bank_objects, 0, 0);
     object_entry[4] = object_entry[12];
     object_entry[5] = object_entry[13];
     object_entry[6] = object_entry[14];
@@ -187,14 +195,21 @@ static void stamp_column(uint8_t id, uint8_t column, uint8_t strip, uint8_t y)
   if (y + cells > 16) {
     cells = 16 - y;                                  // the rest is below the picture
   }
+  uint16_t count = 8 | ((uint16_t)cells << 8);
+  uint16_t modulo = cache_row_stride - 7;
+  uint16_t dst;
+  uint16_t mask_offset;
+
   for (uint8_t p = 0; p < 4; ++p) {
-    gfx_dma_copy(8 | ((uint16_t)cells << 8), src + p * rows, gfx_bank_objects, cache_base[p] + offset, cache_bank[p],
-                 DMA_DST_MODULO, cache_row_stride - 7);
+    uint16_t plane_src = src + p * rows;
+
+    dst = cache_base[p] + offset;
+    gfx_dma_copy(count, plane_src, gfx_bank_objects, dst, cache_bank[p], DMA_DST_MODULO, modulo);
   }
-  src = gfx_addr_objects + object_block[id] + (uint16_t)object_width[id] * object_height[id] * 32
-        + (uint16_t)column * rows;
-  gfx_dma_copy(8 | ((uint16_t)cells << 8), src, gfx_bank_objects, cache_base[4] + offset, cache_bank[4],
-               DMA_DST_MODULO, cache_row_stride - 7);
+  mask_offset = (uint16_t)object_width[id] * object_height[id] * 32;
+  src = gfx_addr_objects + object_block[id] + mask_offset + (uint16_t)column * rows;
+  dst = cache_base[4] + offset;
+  gfx_dma_copy(count, src, gfx_bank_objects, dst, cache_bank[4], DMA_DST_MODULO, modulo);
 }
 
 /** The object of the pass is not in the picture at that place yet. */
@@ -243,7 +258,12 @@ static void strip_refresh(uint8_t strip, uint8_t restore)
 /** The strips of object id at x get a flag. */
 static void mark_strips(uint8_t id, uint8_t x, uint8_t flag)
 {
-  for (uint8_t s = x; s < x + object_width[id] && s < room_strips; ++s) {
+  uint8_t end = x + object_width[id];
+
+  if (end > room_strips) {
+    end = room_strips;
+  }
+  for (uint8_t s = x; s < end; ++s) {
     strip_flags[s] |= flag;
   }
 }
@@ -299,7 +319,8 @@ void gfx_draw_object(uint8_t local_id, uint8_t x, uint8_t y, int8_t screen_x)
   if (pass_active) {
     drawn_x[local_id] = x;
     drawn_y[local_id] = y;
-    draw_order[draw_count++] = local_id;
+    draw_order[draw_count] = local_id;
+    ++draw_count;
     return;
   }
   if (!object_decoded[local_id]) {
@@ -351,9 +372,9 @@ void gfx_end_redraw(void)
   }
   pass_active = 0;
   for (uint8_t k = 0; k < draw_count; ++k) {
-    if (!object_decoded[draw_order[k]]) {
-      uint8_t id = draw_order[k];
+    uint8_t id = draw_order[k];
 
+    if (!object_decoded[id]) {
       object_decode(id, drawn_x[id], drawn_y[id]);   // before a strip: the decoders share the work area
     }
   }

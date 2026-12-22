@@ -20,21 +20,25 @@ static uint8_t cmap_ready;
 
 static void cmap_reset_table(uint8_t table)
 {
-  uint8_t *value = &cmap_value[(uint16_t)table * 16];
+  uint16_t base = (uint16_t)table * 16;
+  uint8_t *value = &cmap_value[base];
+  uint16_t table_bit = (uint16_t)1 << table;
 
   for (uint8_t colour = 0; colour < 16; ++colour) {
     value[colour] = colour;
   }
   value[1] = 0;                              // entry 1 is black (colour 1 opaque, drawn in colour 0)
   cmap_custom[table] = 0;
-  cmap_changed |= (uint16_t)1 << table;
+  cmap_changed |= table_bit;
 }
 
 /** Resets the colour table of an actor palette to the default (gfx.c:870). palette_idx is actor_id + 1 (1-15). */
 void gfx_reset_actor_palette(uint8_t palette_idx)
 {
   if (palette_idx != 0 && palette_idx <= CMAP_TABLES) {
-    cmap_reset_table(palette_idx - 1);
+    uint8_t table = palette_idx - 1;
+
+    cmap_reset_table(table);
   }
 }
 
@@ -44,9 +48,23 @@ void gfx_actor_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_id
   if (dst_palette != 0 && dst_palette <= CMAP_TABLES) {
     uint8_t value = src_idx & 15;            // first: cc6502 -O2 reuses the argument's base page byte for the index and stores the wrong value
 
-    cmap_value[(uint16_t)(dst_palette - 1) * 16 + (dst_idx & 15)] = value;
-    cmap_custom[dst_palette - 1] = 1;
-    cmap_changed |= (uint16_t)1 << (dst_palette - 1);
+    uint8_t table = dst_palette - 1;
+    uint8_t colour = dst_idx & 15;
+    uint16_t index = (uint16_t)table * 16;
+    uint16_t table_bit = (uint16_t)1 << table;
+
+    index += colour;
+    cmap_value[index] = value;
+    cmap_custom[table] = 1;
+    cmap_changed |= table_bit;
+  }
+}
+
+/** Resets the colour tables of the 13 actor palettes (gfx.c:835); the dark room's table 15 is not touched. */
+void gfx_reset_palettes(void)
+{
+  for (uint8_t palette_idx = 1; palette_idx < 14; ++palette_idx) {
+    gfx_reset_actor_palette(palette_idx);
   }
 }
 
@@ -54,8 +72,7 @@ void gfx_actor_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_id
   * @brief Starts a drawing pass of the actors.
   *
   * The C resets the RRB write positions here. The C65 has nothing to reset: the actors are blitted into the back buffer
-  * when they are drawn. The first call sets up the colour tables of every palette (gfx_reset_palettes is a stub until
-  * the palette unit).
+  * when they are drawn. The first call sets up the colour tables of every palette.
   */
 void gfx_reset_actor_drawing(void)
 {

@@ -95,14 +95,26 @@ static uint8_t cache_alloc(uint16_t size, uint16_t *addr)
   }
   start = ring_next;
   ring_next += size;
+  uint16_t new_start = CACHE_BASE + start;
+  uint16_t new_end = new_start + size;
+
   for (uint8_t e = 0; e < NENT; ++e) {
-    if (ent_costume[e] != 0 && ent_addr[e] < CACHE_BASE + start + size && ent_addr[e] + ent_size[e] > CACHE_BASE + start) {
+    if (ent_costume[e] == 0) {
+      continue;
+    }
+    uint16_t old_start = ent_addr[e];
+    uint16_t old_end = old_start + ent_size[e];
+
+    if (old_start < new_end && old_end > new_start) {
       ent_costume[e] = 0;
     }
   }
   slot = ent_next;
-  ent_next = (ent_next + 1 == NENT) ? 0 : ent_next + 1;
-  *addr = CACHE_BASE + start;
+  ++ent_next;
+  if (ent_next == NENT) {
+    ent_next = 0;
+  }
+  *addr = new_start;
   return slot;
 }
 
@@ -113,11 +125,18 @@ static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_
 {
   uint8_t row_bytes = ((width + 7) >> 3) + 1;
   uint16_t plane_size = (uint16_t)row_bytes * height;
-  uint16_t work = (uint16_t)(CEL_END_PAGE - height - 0x80) << 8;     // row 0 in the decode area
+  uint8_t work_page = CEL_END_PAGE - height - 0x80;
+  uint16_t work = (uint16_t)work_page << 8;                           // row 0 in the decode area
   uint8_t columns = row_bytes * 5;
+  uint16_t stage = (uint16_t)cel_stage;
   uint8_t per;
+  uint8_t rows;
+  uint8_t left;
+  uint16_t count;
+  uint16_t row_offset;
+  uint16_t modulo;
 
-  dma_job(DMA_COPY, STAGE_SIZE, card, cel_bank_heap, (uint16_t)cel_stage, 0, 0, 0);
+  dma_job(DMA_COPY, STAGE_SIZE, card, cel_bank_heap, stage, 0, 0, 0);
   cel_width = width;
   cel_height = height;
   cel_row_bytes = row_bytes;
@@ -126,37 +145,58 @@ static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_
   // the work area: 5 planes of S bytes in each of the row pages
   per = (row_bytes <= 8) ? 8 : 4;
   dma_unshift();
-  for (uint8_t left = height, rows; left != 0; left -= rows) {
+  modulo = 257 - columns;
+  for (left = height; left != 0; left -= rows) {
     rows = (left < per) ? left : per;
-    dma_job(DMA_FILL, ((uint16_t)rows << 8) | columns, 0, 0, work + (uint16_t)(height - left) * 256, cel_bank_work, 4, 257 - columns);
+    count = ((uint16_t)rows << 8) | columns;
+    row_offset = (uint16_t)(height - left) * 256;
+    dma_job(DMA_FILL, count, 0, 0, work + row_offset, cel_bank_work, 4, modulo);
   }
   cel_decode();
   // planes 0-3: S bytes of each row page (source modulo 256), packed S x H
   per = rows_of_128[row_bytes];
+  modulo = 257 - row_bytes;
   for (uint8_t plane = 0; plane < 4; ++plane) {
     uint16_t dst = addr + plane * plane_size;
-    for (uint8_t left = height, rows; left != 0; left -= rows) {
+    uint16_t plane_offset = plane * row_bytes;
+
+    for (left = height; left != 0; left -= rows) {
       rows = (left < per) ? left : per;
-      dma_job(DMA_COPY, ((uint16_t)rows << 8) | row_bytes, work + (uint16_t)(height - left) * 256 + plane * row_bytes,
-              cel_bank_work, dst + (uint16_t)(height - left) * row_bytes, cel_bank_scratch, 1, 257 - row_bytes);
+      count = ((uint16_t)rows << 8) | row_bytes;
+      row_offset = (uint16_t)(height - left) * 256;
+      uint16_t src = work + row_offset + plane_offset;
+      uint16_t dst_row = dst + (uint16_t)(height - left) * row_bytes;
+
+      dma_job(DMA_COPY, count, src, cel_bank_work, dst_row, cel_bank_scratch, 1, modulo);
     }
   }
   // the mask: plane 0, then OR planes 1-3 (colour 0 is transparent: the mask is the OR of the planes)
-  dma_job(DMA_COPY, plane_size, addr, cel_bank_scratch, addr + 4 * plane_size, cel_bank_scratch, 0, 0);
+  uint16_t mask_addr = addr + 4 * plane_size;
+
+  dma_job(DMA_COPY, plane_size, addr, cel_bank_scratch, mask_addr, cel_bank_scratch, 0, 0);
   for (uint8_t plane = 1; plane < 4; ++plane) {
+    uint16_t plane_addr = addr + plane * plane_size;
+
     for (uint16_t done = 0; done < plane_size; done += 96) {
-      uint16_t n = (plane_size - done < 96) ? plane_size - done : 96;
-      dma_job(DMA_MIX, n, addr + plane * plane_size + done, cel_bank_scratch, addr + 4 * plane_size + done,
-              cel_bank_scratch, MIN_OR, 0);
+      uint16_t n = plane_size - done;
+      if (n > 96) {
+        n = 96;
+      }
+      dma_job(DMA_MIX, n, plane_addr + done, cel_bank_scratch, mask_addr + done, cel_bank_scratch, MIN_OR, 0);
     }
   }
   if (cel_black_used) {                      // opaque black: the 5th work plane
     per = 96 / row_bytes;
-    for (uint8_t left = height, rows; left != 0; left -= rows) {
+    uint16_t black_offset = 4 * row_bytes;
+
+    for (left = height; left != 0; left -= rows) {
       rows = (left < per) ? left : per;
-      dma_job(DMA_MIX, ((uint16_t)rows << 8) | row_bytes, work + (uint16_t)(height - left) * 256 + 4 * row_bytes,
-              cel_bank_work, addr + 4 * plane_size + (uint16_t)(height - left) * row_bytes, cel_bank_scratch,
-              MIN_OR | 1, 257 - row_bytes);
+      count = ((uint16_t)rows << 8) | row_bytes;
+      row_offset = (uint16_t)(height - left) * 256;
+      uint16_t src = work + row_offset + black_offset;
+      uint16_t dst_row = mask_addr + (uint16_t)(height - left) * row_bytes;
+
+      dma_job(DMA_MIX, count, src, cel_bank_work, dst_row, cel_bank_scratch, MIN_OR | 1, modulo);
     }
   }
 }
@@ -165,12 +205,18 @@ static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_
  *  The result is cel_get_addr (the caller is in the other bank, map.s cel_get_far). */
 void cel_get(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint8_t mirror)
 {
-  uint8_t flags = mirror | (cmap_custom[canvas_table] ? canvas_table + 1 : 0);
-  uint8_t slot = cache_find(canvas_costume, offset, flags);
+  uint8_t flags = mirror;
+  uint8_t slot;
   uint16_t addr;
 
+  if (cmap_custom[canvas_table]) {
+    flags |= canvas_table + 1;
+  }
+  slot = cache_find(canvas_costume, offset, flags);
   if (slot == NONE) {
-    uint16_t size = (uint16_t)(((width + 7) >> 3) + 1) * height * 5;
+    uint8_t row_bytes = ((width + 7) >> 3) + 1;
+    uint16_t size = (uint16_t)row_bytes * height * 5;
+
     slot = cache_alloc(size, &addr);
     cel_decode_into(width, height, card, mirror, addr);
     ent_costume[slot] = canvas_costume;
@@ -187,9 +233,14 @@ void cel_get(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint
 void cel_drop_tables(void)
 {
   for (uint8_t table = 0; table < CMAP_TABLES; ++table) {
-    if (cmap_changed & ((uint16_t)1 << table)) {
+    uint16_t table_bit = (uint16_t)1 << table;
+    uint8_t table_flag = table + 1;
+
+    if (cmap_changed & table_bit) {
       for (uint8_t e = 0; e < NENT; ++e) {
-        if ((ent_flags[e] & 15) == table + 1) {
+        uint8_t flags = ent_flags[e] & 15;
+
+        if (flags == table_flag) {
           ent_costume[e] = 0;
         }
       }

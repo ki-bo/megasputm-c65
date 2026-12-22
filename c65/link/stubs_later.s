@@ -6,9 +6,7 @@
 		.extern		_Zp
 
 		.section	zdata,bss
-		.public		input_cursor_x, input_cursor_y, num_objects_drawn
-input_cursor_x:	.space		2
-input_cursor_y:	.space		2
+		.public		num_objects_drawn
 num_objects_drawn: .space	1
 
 		.section	code, noreorder
@@ -20,32 +18,14 @@ gfx2_fade_in:
 gfx2_fade_out:
 		.public		gfx2_update_flashlight
 gfx2_update_flashlight:
-		.public		gfx_change_interface_text_style
-gfx_change_interface_text_style:
-		.public		gfx_clear_dialog
-gfx_clear_dialog:
-		.public		gfx_clear_inventory
-gfx_clear_inventory:
-		.public		gfx_clear_sentence
-gfx_clear_sentence:
-		.public		gfx_clear_verbs
-gfx_clear_verbs:
 		.public		gfx_disable_flashlight
 gfx_disable_flashlight:
 		.public		gfx_enable_flashlight
 gfx_enable_flashlight:
 		.public		gfx_helpscreen
 gfx_helpscreen:
-		.public		gfx_print_dialog
-gfx_print_dialog:
-		.public		gfx_print_interface_text
-gfx_print_interface_text:
-		.public		gfx_reset_palettes
-gfx_reset_palettes:
 		.public		gfx_start
 gfx_start:
-		.public		gfx_update_cursor
-gfx_update_cursor:
 		rts
 
 ;;; SID
@@ -69,17 +49,6 @@ c64_stop_all_sounds:
 c64_stop_music:
 		.public		c64_stop_sound
 c64_stop_sound:
-		rts
-
-;;; input
-		.public		input_button_pressed
-input_button_pressed:
-		.public		input_init
-input_init:
-		.public		input_key_pressed
-input_key_pressed:
-		.public		input_update
-input_update:
 		rts
 
 ;;; diskio on the F011

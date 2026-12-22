@@ -8,6 +8,7 @@
 		.extern		raster_irq_counter
 
 		.section	zdata,bss
+		.public		random_state		; stirred by the first input event (input.s)
 random_state:	.space		2
 
 ;;; uint8_t random_byte(void);  Uses: A, X.

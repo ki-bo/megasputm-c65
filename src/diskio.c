@@ -123,17 +123,18 @@ static struct {
 /*
   * The index of the C65 version, 00.LFL as the conversion tool writes it (c65/tools/make_disks.py):
   * this struct is read as one block behind the header (INDEX_HEADER_SIZE) and the global game objects.
-  * Every LFL file is one unbroken row of blocks from room_track, room_block on (locate_resource).
+  * Every LFL file is one unbroken row of blocks from room_track, room_block on (find_file_block). A file may be on both disks.
+  * The same files always give the same disks, so all this also fits a disk that was made again.
   *
   * BSS section: bss_diskio
   */
 #define INDEX_HEADER_SIZE 4 // "C5", version, language
-#define INDEX_VERSION 2
+#define INDEX_VERSION 3
 #define SIDES_PER_DISK 160
 static struct {
-  uint8_t room_disk_num[NUM_ROOMS]; // 0, 1
-  uint8_t room_track[NUM_ROOMS];    // 0: no such file
-  uint8_t room_block[NUM_ROOMS];
+  uint8_t room_disk_num[NUM_ROOMS]; // 0, 1: the disk to ask for
+  uint8_t room_track[MAX_DISKS][NUM_ROOMS]; // 0: the file is not on this disk
+  uint8_t room_block[MAX_DISKS][NUM_ROOMS];
 
   uint8_t costume_room[NUM_COSTUMES];
   uint16_t costume_offset[NUM_COSTUMES];
@@ -196,7 +197,9 @@ static uint8_t times_6[40];
 static uint8_t current_disk;
 static uint8_t enable_prompt_for_disk_change;
 #ifdef C65
-static uint8_t file_disk_num; // disk of the LFL file being read (load_next_file_block)
+#define NO_ROOM 0xff
+static uint8_t file_room;     // the LFL file being read (load_next_file_block); NO_ROOM: a file found by its name, on disk 1
+static uint16_t file_block_number; // the next block of it, counted from its start
 #else
 static uint8_t room_list_disk_num;
 static uint8_t room_track_list[NUM_ROOMS];
@@ -220,7 +223,20 @@ static uint16_t cached_resource_size; // not 0: the resource of diskio_start_res
 static uint8_t cache_type;
 static uint8_t cache_id;
 static uint8_t disk_unverified; // the motor stood since the disk was checked: it may be another one now
-static uint8_t directory_disk_num; // disk whose directory search_file reads, 0xff: whatever disk is in the drive
+static uint8_t disk_checked;       // the header was read, but no side since
+static uint8_t index_known;        // lfl_index is loaded
+static uint8_t directory_disk_num; // disk whose directory search_file reads
+#define NO_GAME_DISK 0xff          // current_disk: another disk, or nobody has looked
+#define STAMP_SIZE 4
+static uint8_t game_stamp[STAMP_SIZE]; // in the header of both disks: the same for disks made of the same files
+static uint8_t stamp_known;
+// what read_sector returns besides 0 and the status bits of the F011 layer (f011.s)
+#define STATUS_OTHER_DISK 0x01
+#define STATUS_BAD_SIDE 0x08       // as a CRC error
+#define STATUS_NO_DISK 0x20
+#define SIDE_NOT_KNOWN 0           // check_side
+#define SIDE_GOOD 1
+#define SIDE_WRONG 2
 #define FDC_BUFFER_BANK 1 // the F011 sector buffer lies at chip $10000
 #endif
 static uint8_t drive_spinning;
@@ -255,19 +271,25 @@ static void invalidate_disk_cache(void);
 static void wait_for_busy_clear(void);
 static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index);
 #endif
+#ifndef C65
 static void check_and_prompt_for_disk(uint8_t disk_num);
 static uint8_t check_disk(uint8_t disk_num);
+#endif
 static void search_file(const char *filename, uint8_t file_type);
 #ifdef C65
 static void open_index(void);
 static void locate_resource(uint8_t room_id, uint16_t offset);
 static void load_next_file_block(void);
 static void read_bytes(uint8_t *target, uint16_t size);
-static uint8_t side_is_known(uint8_t disk_num, uint8_t track, uint8_t physical_sector);
+static uint8_t room_track_on(uint8_t disk_num, uint8_t room_id);
+static uint8_t find_file_block(uint8_t disk_num);
+static uint8_t check_side(uint8_t disk_num, uint8_t track, uint8_t physical_sector);
+static uint8_t read_disk_header(void);
+static uint8_t game_disk_number(void);
 static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sector);
 static uint8_t load_file_blocks(uint8_t disk_num, uint8_t __far *address);
 static void prompt_for_disk(uint8_t disk_num);
-static void wait_and_retry(void);
+static void ask_player(uint8_t disk_num);
 #else
 static void read_directory(uint8_t disk_num);
 static void seek_to(uint16_t offset);
@@ -278,7 +300,11 @@ static void copy_cache_to_sector_buf(int8_t __far *cache_ptr);
 static void set_fdc_swap(uint8_t block);
 static void read_whole_track(uint8_t track);
 #endif
+#ifdef C65
+static uint8_t load_block(uint8_t disk_num, uint8_t track, uint8_t block);
+#else
 static void load_block(uint8_t disk_num, uint8_t track, uint8_t block);
+#endif
 static void prepare_drive(void);
 static void acquire_drive(void);
 static void release_drive(void);
@@ -351,7 +377,9 @@ void diskio_init(void)
   f011_home();
   res_cache_init();
   track_buffer_init();
-  directory_disk_num = 0xff;
+  index_known = 0;
+  stamp_known = 0;
+  disk_checked = 0;
 #else
   while (!(FDC.status & FDC_TK0_MASK)) {
     // not yet on track 0, so step outwards
@@ -388,6 +416,7 @@ uint8_t diskio_load_index(void)
   lang = header[3];
   read_bytes(vm_state.global_game_objects, NUM_GAME_OBJECTS);
   read_bytes((uint8_t *)&lfl_index, sizeof(lfl_index));
+  index_known = 1;
 
   release_drive();
   return 1;
@@ -696,14 +725,18 @@ uint8_t diskio_file_exists(const char *filename)
 void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *address)
 {
 #ifdef C65
+  file_room = NO_ROOM;
+  directory_disk_num = disk_num;
   while (1) {
-    directory_disk_num = disk_num;
     search_file(filename, 0x82);
-    directory_disk_num = 0xff;
-    if (next_track != 0 && load_file_blocks(disk_num, address)) {
+    if (next_track == 0) {
+      ask_player(disk_num + 1); // not the right disk
+      continue;
+    }
+    if (load_file_blocks(disk_num, address)) {
       break;
     }
-    wait_and_retry(); // no such file, or its chain is broken: a disk that is not good
+    ask_player(0); // its chain is broken
   }
 #else
   check_and_prompt_for_disk(disk_num);
@@ -1416,6 +1449,7 @@ static struct bam_entry *get_bam_entry(struct bam_block *bam, uint8_t index)
 
 #endif // !C65
 
+#ifndef C65
 static void check_and_prompt_for_disk(uint8_t disk_num)
 {
   // if drive is already spinning with confirmed correct disk, we're done
@@ -1429,11 +1463,6 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
     last_physical_track = 0xff;
     disk_found = check_disk(disk_num);
     if (!disk_found) {
-#ifdef C65
-      track_buffer_init(); // the disk is changed
-      prompt_for_disk(disk_num + 1);
-      prepare_drive();     // the motor stopped meanwhile
-#else
       if (enable_prompt_for_disk_change) {
         uint8_t drive_in_use_save = drive_in_use;
         drive_in_use = 0;
@@ -1443,25 +1472,23 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
       else {
         disk_error(ERR_WRONG_DISK);
       }
-#endif
     }
   }
 
   current_disk = disk_num;
-#ifdef C65
-  disk_unverified = 0;
-#endif
 }
+#endif
 
 #ifdef C65
 #define KEYBOARD_COLUMN (*(volatile uint8_t *)0xdc00)
 #define KEYBOARD_ROWS (*(volatile uint8_t *)0xdc01)
 #define KEY_RETURN_ROW 0x02          // in column 0
 #define DIALOG_CHARS 40
-#define DISKIO_BANK_OFFSET 0x10000UL // this bank runs at $2000 and lies at chip $12000
 
 // screen codes, in English: the language comes with the index
-static const char start_up_texts[3][DIALOG_CHARS + 1] = {
+#define START_UP_DISK_DIGIT 19       // in the second one
+#pragma clang section text="code" data="data"    // in the runtime: this bank is full
+static char start_up_texts[3][DIALOG_CHARS + 1] = {
   "Disk error.  Press RETURN to try again. ",
   "Please Insert Disk 1.  Press RETURN     ",
   "                                        "
@@ -1471,7 +1498,7 @@ static const char start_up_texts[3][DIALOG_CHARS + 1] = {
 static void start_up_text(uint8_t number)
 {
   const char *text = start_up_texts[number];
-  uint32_t src = (uint16_t)text + DISKIO_BANK_OFFSET;
+  uint32_t src = (uint16_t)text;
   dma_copy_job(src, dialog_matrix, DIALOG_CHARS);
 }
 
@@ -1489,6 +1516,7 @@ static void start_up_wait_for_return(void)
   }
   while (!(rows & KEY_RETURN_ROW));
 }
+#pragma clang section text="code_diskio" data="data_diskio"
 
 /**
   * @brief Shows a message in the dialog line and waits for RETURN
@@ -1505,49 +1533,125 @@ static void prompt_for_disk(uint8_t disk_num)
     vm_handle_error_wrong_disk(disk_num);
     return;
   }
-  // start-up (global_init, main): only disk 1 is asked for
+  // start-up (global_init, main)
   led_and_motor_off();
-  start_up_text(disk_num);
+  uint8_t text = 0;
+  if (disk_num != 0) {
+    text = 1;
+    start_up_texts[1][START_UP_DISK_DIGIT] = '0' + disk_num;
+  }
+  start_up_text(text);
   start_up_wait_for_return();
   start_up_text(2);
 }
 
 /**
-  * @brief Reports a read error to the player; when it returns the drive starts afresh
+  * @brief Asks the player for a disk, or to try again; when it returns the drive starts afresh
   *
   * The disk may be another one now. The head goes back to track 0, all disk sides held are dropped and the next read
-  * checks the disk.
+  * looks which disk it is.
+  *
+  * @param disk_num 1, 2: the disk to insert; 0: the disk could not be read
   *
   * Code section: code_diskio
   * Private function
   */
-static void wait_and_retry(void)
+static void ask_player(uint8_t disk_num)
 {
-  prompt_for_disk(0);
+  prompt_for_disk(disk_num);
   led_and_motor_off();
   prepare_drive();
   f011_home();
   track_buffer_init();
-  current_disk = 0xff;
+  current_disk = NO_GAME_DISK;
   last_disk = 0xff;
 }
 
-/** @brief wait_and_retry for c65/save_disk.c, through map.s */
+/** @brief The message of a read error for c65/save_disk.c, through map.s */
 void save_drive_retry(void)
 {
-  wait_and_retry();
+  ask_player(0);
 }
-#endif
 
+/**
+  * @brief Looks which disk is in the drive: current_disk is its number, or NO_GAME_DISK
+  *
+  * @return 0 or the F011 status
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static uint8_t read_disk_header(void)
+{
+  prepare_drive();
+  current_disk = NO_GAME_DISK;
+  last_physical_track = 0xff;
+  uint16_t location = make16(0, 39); // block 40, 0
+  uint8_t status = f011_read_sector(location);
+  if (status == 0) {
+    fdc_set_block(0);
+    current_disk = game_disk_number();
+    disk_unverified = 0;
+    disk_checked = 1;
+  }
+  return status;
+}
+
+/**
+  * @brief The number (0, 1) of the game disk whose header is in the F011 sector buffer
+  *
+  * A disk of another version has another stamp. The first disk 1 seen, which the engine is loaded from, gives the stamp.
+  *
+  * @return NO_GAME_DISK if it is none, or one of another version
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static uint8_t game_disk_number(void)
+{
+  uint8_t disk_num = 0;
+  for (uint8_t i = 0; i < sizeof(disk_header); ++i) {
+    uint8_t read_byte = FDC_DATA;
+    if (i == 23) {
+      // disk number is stored as ASCII value in disk index
+      disk_num = read_byte - 0x31;
+      if (disk_num >= MAX_DISKS) {
+        return NO_GAME_DISK;
+      }
+    }
+    else if (i == 25) {
+      // DOS version can be either '1' or '3'
+      if (read_byte != 0x31 && read_byte != 0x33) {
+        return NO_GAME_DISK;
+      }
+    }
+    else if (read_byte != disk_header[i]) {
+      return NO_GAME_DISK;
+    }
+  }
+  uint8_t take_stamp = !stamp_known && disk_num == 0;
+  for (uint8_t i = 0; i < STAMP_SIZE; ++i) {
+    uint8_t read_byte = FDC_DATA;
+    if (take_stamp) {
+      game_stamp[i] = read_byte;
+    }
+    else if (stamp_known && read_byte != game_stamp[i]) {
+      return NO_GAME_DISK;
+    }
+  }
+  if (take_stamp) {
+    stamp_known = 1;
+  }
+  return disk_num;
+}
+#else
 static uint8_t check_disk(uint8_t disk_num)
 {
-#ifndef C65
   if (!diskio_is_real_drive() && current_disk != disk_num && disk_num < MAX_DISKS) {
     // we try to automatically mount the requested disk
     disk_image[DISK_ID_POS] = '1' + disk_num;
     hyppo_mount(disk_image);
   }
-#endif
 
   load_block(0xff, 40, 0);
   for (uint8_t i = 0; i < sizeof(disk_header); ++i) {
@@ -1572,6 +1676,7 @@ static uint8_t check_disk(uint8_t disk_num)
   }
   return 1;
 } 
+#endif
 
 #ifdef C65
 /**
@@ -1584,16 +1689,15 @@ static uint8_t check_disk(uint8_t disk_num)
   */
 static void open_index(void)
 {
+  file_room = NO_ROOM;
+  directory_disk_num = 0;
   while (1) {
-    directory_disk_num = 0;
     search_file("00.LFL", FILE_TYPE_PRG);
-    directory_disk_num = 0xff;
     if (next_track != 0) {
       break;
     }
-    wait_and_retry();
+    ask_player(1);
   }
-  file_disk_num = 0;
   load_next_file_block();
 }
 
@@ -1611,12 +1715,6 @@ static void open_index(void)
   */
 static void locate_resource(uint8_t room_id, uint16_t offset)
 {
-  next_track = lfl_index.room_track[room_id];
-  if (next_track == 0) {
-    disk_error(ERR_LFL_FILE_NOT_FOUND);
-  }
-  file_disk_num = lfl_index.room_disk_num[room_id];
-
   // offset / 254 without a division: 256 * n + low byte = 254 * n + (2 * n + low byte)
   uint16_t block = MSB(offset);
   uint16_t position = LSB(offset);
@@ -1627,16 +1725,8 @@ static void locate_resource(uint8_t room_id, uint16_t offset)
     ++block;
   }
 
-  block += lfl_index.room_block[room_id];
-  while (block >= 40) {
-    block -= 40;
-    ++next_track;
-    if (next_track == 40) {
-      ++next_track;
-    }
-  }
-  next_block = (uint8_t)block;
-
+  file_room = room_id;
+  file_block_number = block;
   load_next_file_block();
   uint8_t skip = (uint8_t)position;
   cur_block_read_ptr = skip;
@@ -1646,9 +1736,53 @@ static void locate_resource(uint8_t room_id, uint16_t offset)
   }
 }
 
+/** @brief Start track of an LFL file on a disk; 0: it is not there, or no game disk is in the drive */
+static uint8_t room_track_on(uint8_t disk_num, uint8_t room_id)
+{
+  if (disk_num == 0) {
+    return lfl_index.room_track[0][room_id];
+  }
+  if (disk_num == 1) {
+    return lfl_index.room_track[1][room_id];
+  }
+  return 0;
+}
+
 /**
-  * @brief Loads the block next_track, next_block of an LFL file and sets both to the block behind it
+  * @brief Sets next_track, next_block to the block file_block_number of the LFL file file_room on a disk
   *
+  * @return 0 if the file is not on that disk
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static uint8_t find_file_block(uint8_t disk_num)
+{
+  next_track = room_track_on(disk_num, file_room);
+  if (next_track == 0) {
+    return 0;
+  }
+  uint16_t block = lfl_index.room_block[0][file_room];
+  if (disk_num != 0) {
+    block = lfl_index.room_block[1][file_room];
+  }
+  block += file_block_number;
+  while (block >= 40) {
+    block -= 40;
+    ++next_track;
+    if (next_track == 40) {
+      ++next_track; // the directory
+    }
+  }
+  next_block = (uint8_t)block;
+  return 1;
+}
+
+/**
+  * @brief Loads the next block of the file being read
+  *
+  * An LFL file (file_room, file_block_number) is taken from the disk in the drive if it is there, else from the disk of the index,
+  * which the player is asked for. This is decided for every block, as the disk may be changed at a message.
   * No link is followed: the next block is the next one on the disk, only track 40 (the directory) is left out.
   *
   * Code section: code_diskio
@@ -1656,19 +1790,36 @@ static void locate_resource(uint8_t room_id, uint16_t offset)
   */
 static void load_next_file_block(void)
 {
-  load_block(file_disk_num, next_track, next_block);
+  if (file_room == NO_ROOM) {
+    load_block(directory_disk_num, next_track, next_block);
+    ++next_block;
+    if (next_block == 40) {
+      next_block = 0;
+      ++next_track;
+      if (next_track == 40) {
+        ++next_track;
+      }
+    }
+  }
+  else {
+    uint8_t loaded = 0;
+    while (!loaded) {
+      uint8_t disk_num = current_disk;
+      if (room_track_on(disk_num, file_room) == 0) {
+        disk_num = lfl_index.room_disk_num[file_room];
+      }
+      if (find_file_block(disk_num)) {
+        loaded = load_block(disk_num, next_track, next_block);
+      }
+      else {
+        ask_player(disk_num + 1); // on neither disk, which make_disks.py does not let happen
+      }
+    }
+    ++file_block_number;
+  }
   FDC_DATA; // the link
   FDC_DATA;
   cur_block_read_ptr = 0;
-
-  ++next_block;
-  if (next_block == 40) {
-    next_block = 0;
-    ++next_track;
-    if (next_track == 40) {
-      ++next_track;
-    }
-  }
 }
 
 /**
@@ -2061,7 +2212,13 @@ static void set_fdc_swap(uint8_t block)
   * Private function
   */
 #ifdef C65
-static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
+/**
+  * The player is asked for the disk if it is not in the drive, and to try again if it cannot be read, as often as needed.
+  *
+  * @param disk_num 0, 1
+  * @return 1; 0 if nothing is loaded, as another disk is in the drive that has the file file_room too (current_disk)
+  */
+static uint8_t load_block(uint8_t disk_num, uint8_t track, uint8_t block)
 {
   if (track == 0 || track > 80 || block > 39) {
     disk_error(ERR_INVALID_DISK_LOCATION); // search_file and load_file_blocks have checked what comes from the disk
@@ -2071,8 +2228,28 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
   --track; // logical track numbers are 1-80, physical track numbers are 0-79
 
   if (disk_num != last_disk || track != last_physical_track || physical_sector != last_physical_sector) {
-    while (read_sector(disk_num, track, physical_sector) != 0) {
-      wait_and_retry(); // after 4 tries of the F011 layer: the player is asked, as often as it fails
+    while (1) {
+      uint8_t status = read_sector(disk_num, track, physical_sector);
+      if (status == 0) {
+        break;
+      }
+      if (status == STATUS_OTHER_DISK) {
+        status = read_disk_header();
+        if (status == 0) {
+          if (current_disk == disk_num) {
+            continue;
+          }
+          if (file_room != NO_ROOM && room_track_on(current_disk, file_room) != 0) {
+            return 0;
+          }
+          status = STATUS_NO_DISK;
+        }
+      }
+      uint8_t wanted = 0;
+      if (status & STATUS_NO_DISK) {
+        wanted = disk_num + 1;
+      }
+      ask_player(wanted);
     }
   }
 
@@ -2081,64 +2258,63 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
   last_physical_sector = physical_sector;
 
   fdc_set_block(block & 1);
+  return 1;
 }
 
 /**
   * @brief Reads a sector of a disk into the F011 sector buffer, from the track buffer if it is held there
   *
-  * @param disk_num The disk is checked and asked for; 0xff: the disk that is in the drive, past the track buffer (disk check)
-  * @return 0 or the F011 status; no part of what was read counts as valid then
+  * Every side that comes from the drive is checked against the index, so a changed disk is seen even while the motor runs.
+  *
+  * @return 0; STATUS_OTHER_DISK: somebody has to look which disk it is (read_disk_header); else the F011 status.
+  *         No part of what was read counts as valid then
   *
   * Code section: code_diskio
   * Private function
   */
 static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sector)
 {
-  uint8_t status;
-  uint8_t use_buffer = disk_num < MAX_DISKS;
-
-  if (use_buffer) {
-    if (track_buffer_get(disk_num, track, physical_sector)) {
-      return 0;
-    }
+  if (track_buffer_get(disk_num, track, physical_sector)) {
+    return 0;
   }
   prepare_drive();
   jiffies_elapsed_since_last_drive_access = 0;
-  if (!use_buffer) {
-    uint16_t location = make16(physical_sector, track);
-    return f011_read_sector(location);
+  if (current_disk != disk_num) {
+    return STATUS_OTHER_DISK;
   }
 
-  if (current_disk != disk_num) {
-    check_and_prompt_for_disk(disk_num);
-    prepare_drive(); // the prompt lets the motor stop
+  uint8_t status = track_buffer_read(disk_num, track, physical_sector);
+  if (status != 0) {
+    return status;
   }
-  status = track_buffer_read(disk_num, track, physical_sector);
-  if (status == 0 && disk_unverified) {
-    // the first read since the motor stood: the side itself tells if this is still the disk, without a way to track 40
-    uint8_t known = side_is_known(disk_num, track, physical_sector);
+  uint8_t side = check_side(disk_num, track, physical_sector);
+  if (side == SIDE_GOOD || (side == SIDE_NOT_KNOWN && !disk_unverified)) {
     disk_unverified = 0;
-    if (!known) {
-      track_buffer_init();
-      current_disk = 0xff;
-      check_and_prompt_for_disk(disk_num);
-      prepare_drive();
-      status = track_buffer_read(disk_num, track, physical_sector);
-    }
+    disk_checked = 0;
+    return 0;
   }
-  return status;
+  track_buffer_init();
+  if (side == SIDE_WRONG && disk_checked) {
+    return STATUS_BAD_SIDE; // the right disk, but not what was written on it
+  }
+  current_disk = NO_GAME_DISK;
+  return STATUS_OTHER_DISK;
 }
 
 /**
   * @brief Checks a side in the track buffer against the checksum that the index has for it
   *
-  * @return 1 if the side is of that disk; 0 if it is not, or if the index does not know
+  * @return SIDE_NOT_KNOWN: no checksum (the sides of the index itself; the directory, as a DOS may write there), or the
+  *         side has a bad sector and is not held
   *
   * Code section: code_diskio
   * Private function
   */
-static uint8_t side_is_known(uint8_t disk_num, uint8_t track, uint8_t physical_sector)
+static uint8_t check_side(uint8_t disk_num, uint8_t track, uint8_t physical_sector)
 {
+  if (!index_known || track == 39) {
+    return SIDE_NOT_KNOWN;
+  }
   uint8_t side = track * 2;
   uint8_t first_sector = 0;
   if (physical_sector >= 10) {
@@ -2147,12 +2323,17 @@ static uint8_t side_is_known(uint8_t disk_num, uint8_t track, uint8_t physical_s
   }
   uint16_t wanted = lfl_index.side_checksum[disk_num][side];
   if (wanted == 0) {
-    return 0;
+    return SIDE_NOT_KNOWN;
   }
-  track_buffer_get(disk_num, track, first_sector);
+  if (!track_buffer_get(disk_num, track, first_sector)) {
+    return SIDE_NOT_KNOWN;
+  }
   uint16_t sum = fdc_sector_sum();
   track_buffer_get(disk_num, track, physical_sector);
-  return sum == wanted;
+  if (sum != wanted) {
+    return SIDE_WRONG;
+  }
+  return SIDE_GOOD;
 }
 
 /**
@@ -2190,7 +2371,7 @@ void save_drive_open(uint8_t keep_sides)
   else if (!drive_spinning) {
     track_buffer_init();
   }
-  current_disk = 0xff;                // the next read of the game checks its disk
+  current_disk = NO_GAME_DISK;        // the next read of the game checks its disk
   last_physical_track = 0xff;
   prepare_drive();
 }

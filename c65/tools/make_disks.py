@@ -16,17 +16,20 @@ The LFL files keep their format, but
 - 00.LFL is an index of our own, which the engine reads as one block (diskio.c, lfl_index):
     "C5", version, language (index.h LANG_*)        4
     objects: owner and state                        1 per object
-    rooms: disk (0, 1) | track | block of the LFL   1 | 1 | 1 per room
+    rooms: disk to ask for (0, 1)                   1 per room
+    rooms: track of the LFL on disk 1 | on disk 2   1 | 1 per room
+    rooms: block of the LFL on disk 1 | on disk 2   1 | 1 per room
     costumes: room | offset in the LFL              1 | 2 per costume
     scripts, sounds: as costumes
     disk sides: checksum of the first sector        2 per side, 160 of disk 1, then 160 of disk 2 (side_checksums)
-  Track 0: no such LFL. Room 0: no such resource. The columns lie one behind the other.
+  Track 0: the LFL is not on this disk; it may be on both. Room 0: no such resource. The columns lie one behind the other.
 
 Every file is one unbroken row of blocks, only track 40 is left out, so the engine computes a block from the start and the
 offset. The engine reads whole disk sides, so an LFL file starts at a side's first block where that saves one. check_unbroken reads each image again and stops with an error if that is not so. The disks are normal 1581 disks.
 """
 import argparse
 import glob
+import hashlib
 import os
 import re
 import struct
@@ -43,7 +46,7 @@ IMAGE_SIZE = TRACKS * BLOCKS_PER_TRACK * 256
 
 INDEX_FILE = b"00.LFL"
 INDEX_MAGIC = b"C5"
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 
 
 class Game:
@@ -72,7 +75,7 @@ def lfl_name(room):
 # --- the index ----------------------------------------------------------------------------------------------------------
 
 class Index:
-    """Our index: objects (bytes), language, room_disk, room_start [(track, block)], and per kind [(room, offset)]."""
+    """Our index: objects (bytes), language, room_disk, room_places [disk][room] (track, block), and per kind [(room, offset)]."""
 
     KINDS = ("costumes", "scripts", "sounds")
 
@@ -81,14 +84,20 @@ class Index:
         self.language = 0
         self.objects = bytes(game.objects)
         self.room_disk = [0] * game.rooms
-        self.room_start = [(0, 0)] * game.rooms
+        self.room_places = [[(0, 0)] * game.rooms, [(0, 0)] * game.rooms]
         for kind in self.KINDS:
             setattr(self, kind, [(0, 0)] * getattr(game, kind))
         self.sides = [[0] * (2 * TRACKS), [0] * (2 * TRACKS)]
 
+    @property
+    def room_start(self):
+        """Track, block of each LFL on the disk that is asked for."""
+        return [self.room_places[disk][room] for room, disk in enumerate(self.room_disk)]
+
     def pack(self):
         out = INDEX_MAGIC + bytes((INDEX_VERSION, self.language)) + self.objects + bytes(self.room_disk)
-        out += bytes(t for t, b in self.room_start) + bytes(b for t, b in self.room_start)
+        out += bytes(track for places in self.room_places for track, block in places)
+        out += bytes(block for places in self.room_places for track, block in places)
         for kind in self.KINDS:
             places = getattr(self, kind)
             out += bytes(room for room, offset in places)
@@ -112,8 +121,8 @@ class Index:
 
         self.objects = take(game.objects)
         self.room_disk = list(take(game.rooms))
-        tracks = take(game.rooms)
-        self.room_start = list(zip(tracks, take(game.rooms)))
+        tracks = [take(game.rooms) for disk in range(2)]
+        self.room_places = [list(zip(tracks[disk], take(game.rooms))) for disk in range(2)]
         for kind in cls.KINDS:
             n = getattr(game, kind)
             rooms = take(n)
@@ -407,10 +416,10 @@ def room_blocks(data):
     return blocks_needed(data[:struct.unpack_from("<H", data)[0]])
 
 
-def make_d81(files, name, disk_id):
+def make_d81(files, name, disk_id, stamp=b""):
     """A D81 with the files [(name, data)] in this order from track 1 on, LFL files at the start of a disk side if their room is
     read from fewer sides so. Returns the image, the start of each file
-    {name: (track, block)} and the number of free blocks."""
+    {name: (track, block)} and the number of free blocks. stamp: bytes behind the header, which a DOS does not use."""
     image = bytearray(IMAGE_SIZE)
     used = [set() for _ in range(TRACKS + 1)]
     entries = []
@@ -443,7 +452,7 @@ def make_d81(files, name, disk_id):
         image[at:at + 256] = link + b"".join(entries[8 * i:8 * i + 8]).ljust(256, b"\0")[2:]
 
     at = block_at(DIRECTORY_TRACK, 0)
-    header = bytes((DIRECTORY_TRACK, 3, 0x44, 0)) + name.ljust(16, b"\xa0") + b"\xa0\xa0" + disk_id + b"\xa03D\xa0\xa0"
+    header = bytes((DIRECTORY_TRACK, 3, 0x44, 0)) + name.ljust(16, b"\xa0") + b"\xa0\xa0" + disk_id + b"\xa03D\xa0\xa0" + stamp
     image[at:at + len(header)] = header
     for half in (0, 1):
         at = block_at(DIRECTORY_TRACK, 1 + half)
@@ -498,31 +507,59 @@ def side_checksums(image):
     return [sum(image[side * 5120:side * 5120 + 512]) & 0xffff for side in range(2 * TRACKS)]
 
 
+def check_index(index):
+    """Stops with an error if a costume, script or sound is in an LFL file that is on none of the disks (the engine's error 39)."""
+    for kind in index.KINDS:
+        for number, (room, offset) in enumerate(getattr(index, kind)):
+            if room and index.room_start[room][0] == 0:
+                error("%s: number %d is in %s, which is on no disk" % (kind, number, lfl_name(room).decode()))
+
+
+def game_stamp(files, index):
+    """Four bytes for the header of both disks, from all that is on them: the engine takes no disk of another version, language or
+    layout (diskio.c, game_disk_number)."""
+    digest = hashlib.sha256(index.pack())
+    for disk_files in files:
+        for name, data in disk_files:
+            if name != INDEX_FILE:
+                digest.update(name + struct.pack("<I", len(data)) + data)
+        digest.update(b"/")
+    return digest.digest()[:4]
+
+
 def make_game_disks(files, index):
     """The images of the disks. files: per disk [(name, data)], the index file 00.LFL among them; its contents are made here,
-    when the places of all LFL files are known. Returns [(image, free blocks)]."""
+    when the places of all LFL files are known. An LFL file may be on both disks. The images depend on nothing but the files and
+    their order. Returns [(image, free blocks)]."""
     game = index.game
-    index.room_disk = [0] * game.rooms
-    index.room_start = [(0, 0)] * game.rooms
+    index.room_places = [[(0, 0)] * game.rooms, [(0, 0)] * game.rooms]
+    index.sides = [[0] * (2 * TRACKS), [0] * (2 * TRACKS)]
     for disk, disk_files in enumerate(files):
         starts = make_d81(disk_files, game.disk_name, game.disk_ids[disk])[1]
         for room in range(game.rooms):
             if lfl_name(room) in starts:
-                index.room_disk[room] = disk
-                index.room_start[room] = starts[lfl_name(room)]
+                index.room_places[disk][room] = starts[lfl_name(room)]
+    for room in range(game.rooms):
+        if index.room_places[index.room_disk[room]][room][0] == 0:
+            other = 1 - index.room_disk[room]
+            index.room_disk[room] = other if index.room_places[other][room][0] else 0
+    check_index(index)
+    stamp = game_stamp(files, index)
+
+    def images():
+        for disk, disk_files in enumerate(files):
+            complete = [(name, index.pack() if name == INDEX_FILE else data) for name, data in disk_files]
+            yield make_d81(complete, game.disk_name, game.disk_ids[disk], stamp)
+
     # the index holds the checksums of all sides, its own among them: those stay 0 and are not used
-    for disk, disk_files in enumerate(files):
-        complete = [(name, index.pack() if name == INDEX_FILE else data) for name, data in disk_files]
-        image, starts, free = make_d81(complete, game.disk_name, game.disk_ids[disk])
+    for disk, (image, starts, free) in enumerate(list(images())):
         checksums = side_checksums(image)
         if INDEX_FILE in starts:
             for track, block in read_d81(image)[INDEX_FILE][1]:
                 checksums[(track - 1) * 2 + block // BLOCKS_PER_SIDE] = 0
         index.sides[disk] = checksums
     out = []
-    for disk, disk_files in enumerate(files):
-        complete = [(name, index.pack() if name == INDEX_FILE else data) for name, data in disk_files]
-        image, starts, free = make_d81(complete, game.disk_name, game.disk_ids[disk])
+    for image, starts, free in images():
         check_unbroken(image)
         out.append((image, free))
     return out

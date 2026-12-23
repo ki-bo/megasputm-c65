@@ -31,6 +31,7 @@ NUM_SOUND_SLOTS: .equ	6
 NUM_RES_SLOTS:	.equ	9
 SID_QUEUE_SIZE:	.equ	255
 MAX_MISSED_FRAMES: .equ	3		; more are dropped
+SNORES:		.equ	81		; the sound of the title: the intro is paced by it and by its music (intro_timing.c)
 CATCH_UP_LINE:	.equ	285		; no second frame in one handler from this line on: it has to end before line 60
 
 		.section rec_sid_data
@@ -141,6 +142,16 @@ c64_mute_sounds: ldx	#CALL_MUTE
 c64_get_music_timer: ldx #CALL_MUSIC_TIMER
 		bra	sound_call
 
+;;; uint16_t c64_get_intro_position(void);   (intro_timing.h) The frames played so far of the music or, without one, of the
+;;; snores; 0xffff: neither plays.
+		.public	c64_get_intro_position
+c64_get_intro_position: ldx #CALL_INTRO_POSITION
+		jsr	sound_call
+		ldx	sound_call_flags
+		sta	zp:_Zp
+		stx	zp:_Zp+1
+		rts
+
 ;;; void c64_sound_update(void);   Called by the line 252 handler (irq.s) only, every frame, the I/O visible: maps the
 ;;; bank and the file and leaves them so, the handler restores the MAP from map_regs.  Uses: A, X, Y, Z.
 ;;; Cycles: 7300 on average with music, up to 15600.
@@ -217,6 +228,7 @@ chansWithLowerPrioCount: .space 1
 minChanPrio:	.space	1
 minChanPrioIndex: .space 1
 music_timer:	.space	1
+intro_position:	.space	2		; frames since a music or the snores began (ours)
 ;;; arrays by channel (7)
 soundQueue:	.space	7		; _soundQueue (-1 = empty; set by sound_init)
 channelMap:	.space	7
@@ -327,11 +339,11 @@ sound_context_object_id: .space 2	; else the object whose script runs
 
 ;;; --- the bank -------------------------------------------------------------------------------------------
 
-		.section code_sound_sid
+		.section cdata_sound_sid	; not in the code: check4510.py decodes that
 
 ;;; The entries sound_call jumps to; CALL_* are the offsets.
 sound_calls:	.word	sound_init, sound_start, sound_stop, sound_is_playing, sound_stop_music, stop_all_sounds
-		.word	sound_handle_triggers, sound_mute, sound_music_timer
+		.word	sound_handle_triggers, sound_mute, sound_music_timer, sound_intro_position
 CALL_INIT:	.equ	0
 CALL_START:	.equ	2
 CALL_STOP:	.equ	4
@@ -341,6 +353,7 @@ CALL_STOP_ALL:	.equ	10
 CALL_HANDLE_TRIGGERS: .equ 12
 CALL_MUTE:	.equ	14
 CALL_MUSIC_TIMER: .equ	16
+CALL_INTRO_POSITION: .equ 18
 
 BITMASK:	.byte	0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40
 BITMASK_INV:	.byte	0xfe, 0xfd, 0xfb, 0xf7, 0xef, 0xdf, 0xbf
@@ -377,6 +390,8 @@ freq_table_hi:
 		.byte	0x3f, 0x43, 0x47, 0x4b, 0x4f, 0x54, 0x59, 0x5f, 0x64, 0x6a, 0x71, 0x77
 		.byte	0x7e, 0x86, 0x8e, 0x96, 0x9f, 0xa9, 0xb3, 0xbe, 0xc9, 0xd5, 0xe2, 0xef
 		.byte	0xfd
+
+		.section code_sound_sid
 
 ; --- SID queue ---------------------------------------------------------------------------------------------------
 ;;; sid_write: X = register, A = value. Keeps X, Y.
@@ -1756,6 +1771,8 @@ init_music:
 		lda	#0
 		sta	soundInQueue
 		sta	isMusicPlaying
+		sta	intro_position
+		sta	intro_position+1
 		jsr	reset_player_state
 		lda	resID_song
 		jsr	lock_resource
@@ -2082,7 +2099,13 @@ init_sound:
 ;;; start_sound: A = id (sound room mapped).
 start_sound:
 		sta	start_sound_nr
-		ldx	#NUM_RES_SLOTS-1
+		cmp	#SNORES
+		bne	8$
+		lda	isMusicPlaying
+		bne	8$
+		sta	intro_position	; 0: the count begins (not started again while it plays: map_sound_id)
+		sta	intro_position+1
+8$:		ldx	#NUM_RES_SLOTS-1
 1$:		lda	res_id,x
 		cmp	start_sound_nr
 		beq	4$
@@ -2395,6 +2418,22 @@ sound_music_timer:
 		dec	music_timer
 1$:		rts
 
+;;; sound_intro_position (c64_get_intro_position).  Out: A = the low byte, sound_call_flags = the high byte.
+sound_intro_position:
+		lda	isMusicPlaying
+		bne	1$
+		lda	#SNORES
+		jsr	get_sound_status
+		cmp	#0
+		bne	1$
+		lda	#0xff
+		sta	sound_call_flags
+		rts
+1$:		lda	intro_position+1
+		sta	sound_call_flags
+		lda	intro_position
+		rts
+
 ;;; sound_mute (c64_mute_sounds): sound_call_id = 0: on. The handler writes the volume also while the game is paused.
 sound_mute:
 		ldx	#24
@@ -2411,7 +2450,10 @@ sound_mute:
 sound_step:
 		lda	initializing
 		lbne	10$
-		lda	soundInQueue
+		inc	intro_position
+		bne	11$
+		inc	intro_position+1
+11$:		lda	soundInQueue
 		beq	3$
 		ldx	#6
 1$:		lda	soundQueue,x

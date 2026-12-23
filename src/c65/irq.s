@@ -10,7 +10,8 @@
 ;;; arming, a handler that finds the armed line passed runs the next state at once: every state, the frame counter
 ;;; too, runs once a frame as long as no hold lasts a frame.
 ;;; Late-IRQ trap (IRQ_LATE_CHECK, development builds; `make c65 RELEASE=1` leaves it out): a handler that
-;;; starts more than LATE_TOLERANCE lines after its armed line fills `irq_late`, turns the border red and spins.
+;;; starts more than LATE_TOLERANCE lines after its armed line fills `irq_late`, turns the border red, says "error: late irq n" and
+;;; spins.
 ;;; Work map: the strip decoders map the REC over $8000-$dfff with interrupts on (strip.s); block 6 then hides the I/O.
 ;;; A handler that finds block 6 in map_regs (bit 6 of its Z byte) maps the upper region out on entry (code, vector,
 ;;; zdata and stack stay visible: $0000-$7fff and $e000-$ffff are not in the work map) and maps it back on leaving.
@@ -24,6 +25,7 @@
 #endif
 #if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
 		.extern		picture_open, picture_flip_waits
+		.extern		error_stop, error_show, error_frame, ERROR_TEXT_LATE_IRQ, ERROR_TEXT_PICTURE
 #endif
 #ifdef PICTURE_CHECK
 		.extern		picture_checks, picture_check_skipped
@@ -388,7 +390,7 @@ split_vblank:
 ;;; A handler started more than LATE_TOLERANCE lines late. A = lines late, X = state. No trap while irq_check_skip is
 ;;; set (the host poked it before a stop's resume). Record irq_late: +1 armed line, +2 line seen (low 8 bits), +3 lines
 ;;; late, +4 P, +5 PCL, +6 PCH of the interrupted code (the stack under the 5 bytes this handler pushed), +7 SP, +0
-;;; handler state + 1, the last store (the host's watchpoint). Then the border is red and the CPU spins with I set.
+;;; handler state + 1, the last store (the host's watchpoint). Then the text (error_screen.s), and the CPU spins with I set.
 irq_late_trap:	ldy		irq_check_skip
 		lbne		irq_go
 		sta		irq_late+3
@@ -412,12 +414,18 @@ irq_late_trap:	ldy		irq_check_skip
 		sta		0xd020
 		sty		irq_late
 		sei
+		tya
+		ldx		#ERROR_TEXT_LATE_IRQ	; "error: late irq", the state + 1 (error_screen.s)
+		jsr		error_show
 		.public		irq_late_spin
-irq_late_spin:	bra		irq_late_spin
-;;; Host only (a test that goes on after a trap jumps here from the spin, registers as the trap left them,
-;;; Y = state + 1): clears the record and the border and goes on with the handler.
+irq_late_spin:	jsr		error_frame
+		bra		irq_late_spin
+;;; Host only (a test that goes on after a trap jumps here from the watchpoint's stop, before the text ends a suspended
+;;; job; Y = state + 1): clears the record and the border and goes on with the handler.
 		.public		irq_late_resume
-irq_late_resume: dey
+irq_late_resume: ldx		irq_late+7
+		txs
+		dey
 		tya
 		tax
 		lda		#0
@@ -428,14 +436,13 @@ irq_late_resume: dey
 
 #if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
 ;;; void picture_stop(uint8_t rule);   (gfx_c65.h) A rule of the drawing is broken: its
-;;; number (A) to picture_fault, red border, spin with I set, as the late-IRQ trap. In the runtime: every bank calls it.
+;;; number (A) to picture_fault, red border and text, I set, as the late-IRQ trap. In the runtime: every bank calls it.
 		.section	code
 		.public		picture_stop
 picture_stop:	sei
 		sta		picture_fault
-		lda		#2
-		sta		0xd020
-1$:		bra		1$
+		ldx		#ERROR_TEXT_PICTURE
+		jmp		error_stop		; "error: picture", the number (error_screen.s)
 #endif
 
 #ifdef IRQ_LATE_CHECK

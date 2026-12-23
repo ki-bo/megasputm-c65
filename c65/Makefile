@@ -51,8 +51,8 @@ clib: $(CLIB)
 # the whole engine: every C unit MEGASPUTM's main needs, our start-up, irq.s and random.s (src/c65/), the memory map
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
 FULL_C   = actor charset diskio index init inventory main resource script ui_strings util vm walk_box map
-FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache save_disk sound
-FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_light.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/save_disk.o $(OUT)/full/savegame.o $(OUT)/full/sound_c65.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
+FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache save_disk sound error_screen
+FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_light.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/save_disk.o $(OUT)/full/savegame.o $(OUT)/full/sound_c65.o $(OUT)/full/intro_timing.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
@@ -80,6 +80,8 @@ $(OUT)/full/savegame.o: $(SRC)/c65/savegame.c $(SRC)/c65/save_disk.h $(wildcard 
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/sound_c65.o: $(SRC)/c65/sound_c65.c $(SRC)/c65/sound_c65.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/intro_timing.o: $(SRC)/c65/intro_timing.c $(SRC)/c65/intro_timing.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
 $(OUT)/full/sprintf.o: $(SRC)/c65/sprintf.c $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
 $(OUT)/full/text.o: $(SRC)/c65/text.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py

@@ -61,6 +61,7 @@ wk_save:	.space		4			; the caller's MAP while the work area is mapped
 mask_run_count:	.space		1
 mask_fill_flag:	.space		1
 mask_temp:	.space		2
+mask_any:	.space		1			; all bytes of the column ORed
 pad_rows:	.space		1			; strip_pad_*: rows of an object column (h * 8) and the pad to 128
 pad_pad:	.space		1
 pad_columns_left: .space	1
@@ -375,7 +376,7 @@ done:		lda		#0
 ;;; void strip_decode_mask(uint8_t *entry);   One mask column (128 bytes) into MLIN. In: MSRC = mask bytes from the strip's offset;
 ;;; entry +4-6 (offset, count byte left: bit 7 fill; a fill left over: the offset points at its data byte). Out: MLIN;
 ;;; entry +12-14 (the next strip's mask offset and count byte); strip_mask_rows (cell rows with a set bit). Uses: A, X, Y, Z,
-;;; strip_mask_ptr. Cycles: about 100 + 40 per run + 14 per fill byte, 22 per literal byte.
+;;; strip_mask_ptr. Cycles: about 400 + 65 per run + 9 per fill byte, 25 per literal byte + 930 if a mask bit is set.
 		.public		strip_decode_mask
 strip_decode_mask:
 		ldy		#6			; the entry of the strip: mask offset and count byte left (ENT+4-6)
@@ -391,6 +392,7 @@ strip_decode_mask:
 		sta		zp:strip_mask_ptr+1
 		ldy		#0			; Y stays 0: (strip_mask_ptr),y reads at the pointer
 		ldx		#0			; X = row in MLIN, 0-127
+		stx		mask_any
 		lda		ENT+6			; count byte left over from the strip before:
 		and		#0x80
 		sta		mask_fill_flag		; bit 7 = it is a fill
@@ -410,6 +412,7 @@ mgo:		bit		mask_fill_flag
 		bmi		mfill
 mlit:		lda		(zp:strip_mask_ptr),y	; literal: one data byte per row
 		sta		MLIN,x
+		tsb		mask_any
 		inw		zp:strip_mask_ptr
 		dec		mask_run_count		; one byte of the run less
 		inx				; next row
@@ -418,16 +421,27 @@ mlit:		lda		(zp:strip_mask_ptr),y	; literal: one data byte per row
 		lda		mask_run_count
 		bne		mlit			; run goes on
 		bra		mrun			; run over: next count byte
-mfill:		lda		(zp:strip_mask_ptr),y	; fill: the one data byte ...
-mf:		sta		MLIN,x			; ... into n rows
-		dec		mask_run_count
-		beq		mfe			; fill over
-		inx				; next row
-		cpx		strip_mask_limit
-		bcc		mf
-		bra		mend			; fill left over: the pointer stays at its data byte
-mfe:		inw		zp:strip_mask_ptr	; fill over: skip its data byte
-		inx				; next row
+mfill:		stx		mask_temp
+		lda		strip_mask_limit	; fill: rows left in the column ...
+		sec
+		sbc		mask_temp
+		cmp		mask_run_count
+		bcc		mfpart
+		lda		mask_run_count		; ... or the run, if it ends in the column
+mfpart:		taz				; Z = rows to fill (1-128)
+		eor		#0xff			; the run less these rows
+		sec
+		adc		mask_run_count
+		sta		mask_run_count
+		lda		(zp:strip_mask_ptr),y	; the one data byte into all of them
+		tsb		mask_any
+mf:		sta		MLIN,x
+		inx
+		dez
+		bne		mf
+		lda		mask_run_count
+		bne		mend			; fill left over: the pointer stays at its data byte
+		inw		zp:strip_mask_ptr	; fill over: skip its data byte
 		cpx		strip_mask_limit
 		bcc		mrun			; column not full: next count byte
 mend:		sec				; bytes used = pointer - MSRC (16 bit)
@@ -447,8 +461,13 @@ mend:		sec				; bytes used = pointer - MSRC (16 bit)
 		lda		mask_run_count		; and its count byte: bit 7 = fill left over
 		ora		mask_fill_flag
 		sta		ENT+14
-		jsr		mask_cells		; cell rows with a set bit
-		workunmap
+		lda		mask_any
+		bne		3$
+		sta		strip_mask_rows		; an empty column
+		sta		strip_mask_rows+1
+		bra		4$
+3$:		jsr		mask_cells		; cell rows with a set bit
+4$:		workunmap
 		ldy		#12			; the next strip's mask offset and count byte (entry +8 + 4-6) back to the table
 1$:		lda		ENT,y
 		sta		(zp:_Zp),y
@@ -694,7 +713,8 @@ pkeeplong:	pha				; 128 rows: 0x80, then the rows
 		rts
 
 ;;; By the RLE byte: run length (0 = in the next byte), routine index (generated: colour run = 2 * colour, keep run 32).
-		.section	cdata_gfx
+;;; In the runtime ($0200-$1fff, always mapped): the gfx bank is full.
+		.section	cdata
 strip_length_table:
 		.byte	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 		.byte	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1

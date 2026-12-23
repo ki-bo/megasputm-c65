@@ -13,7 +13,7 @@
 
 		.rtmodel	cpu, "*"
 
-		.extern		ui_state, vm_state, random_state, raster_irq_counter
+		.extern		ui_state, vm_state, random_state, raster_irq_counter, display_picture_shown
 		.extern		dma_trigger, _Zp
 
 VAR_OVERRIDE_KEY_AT:	.equ		780 + 40		; vm_state.variables_lo[VAR_OVERRIDE_KEY]: NUM_GAME_OBJECTS + 40 (index.h, vm.h)
@@ -463,14 +463,16 @@ cursor_flags:	lda		ui_state
 		rts
 
 ;;; void gfx_update_cursor(uint8_t snail_override);   (gfx.c:1654) Sprite 0 at the cursor, off without
-;;; UI_FLAGS_ENABLE_CURSOR; the colour goes on every 8 frames as in gfx.c, but fades grey and white (cursor_color). The snail
+;;; UI_FLAGS_ENABLE_CURSOR and before the first picture; the colour goes on every 8 frames as in gfx.c, but fades grey and white (cursor_color). The snail
 ;;; cursor is not ported (the argument is ignored).  Uses: A, X.
 		.public		gfx_update_cursor
 gfx_update_cursor:
 		jsr		cursor_flags
 		and		#UI_FLAGS_ENABLE_CURSOR
+		beq		3$
+		lda		display_picture_shown	; black until the first picture: the engine starts with the cursor on
 		bne		1$
-		sta		VIC_SPRITE_ENABLE
+3$:		sta		VIC_SPRITE_ENABLE
 		rts
 1$:		lda		input_cursor_x
 		clc

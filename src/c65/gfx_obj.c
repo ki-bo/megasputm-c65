@@ -17,6 +17,8 @@
  *   gfx_end_redraw stamps the queue on top of all, with the final camera; images left at other places stay as copies
  *   (FLAG_LOOSE) until their strip is made again: by a state op on an object whose last place covers it, when it leaves the
  *   window, or by a full redraw.
+ * A new room starts with every strip marked FLAG_RESTORE: none is decoded yet. The pass makes those in the window as any other
+ * strip to restore; gfx_decode_ahead makes the others, one a call, while the main loop waits.
  * The rules of the queue and the strip flags are checked in development builds (pass_check).
  * No plane set is written here: a strip that changed is marked for both sets (canvas_stale), the picture unit copies it
  * to the display (gfx_picture.c).
@@ -74,6 +76,7 @@ static uint8_t draw_count;
 static uint8_t strip_flags[MAX_STRIPS];
 static uint8_t loose_strips;                  // 0: no strip is LOOSE (saves the search in every pass)
 static uint8_t queue[QUEUE_SIZE];             // the objects of drawObject since the last pass, each once, in their order ...
+static uint8_t strips_waiting;                // 0: no strip out of the window is to be restored (saves gfx_decode_ahead's search)
 static uint8_t queue_count;                   // ... at placed_x, placed_y
 static uint8_t object_entry[16];              // table entry for the decoders (strip.s): the image and mask state
 
@@ -103,7 +106,7 @@ void objects_room_start(void)
     drawn_x[i] = NONE;
   }
   for (uint8_t s = 0; s < MAX_STRIPS; ++s) {
-    strip_flags[s] = 0;
+    strip_flags[s] = FLAG_STAMPED | FLAG_RESTORE;    // not decoded yet: made as a strip with stamps to remove
   }
 }
 
@@ -611,9 +614,64 @@ void gfx_end_redraw(void)
   }
   draw_count = 0;
   queue_flush();
+  strips_waiting = 1;
 #ifdef PICTURE_DEBUG
   pass_check(left);
 #endif
+}
+
+/** Strip s waits for its restore and nothing in it is to go with the view: gfx_decode_ahead may make it. */
+static uint8_t strip_waits(uint8_t strip)
+{
+  return (strip_flags[strip] & (FLAG_RESTORE | FLAG_LOOSE)) == FLAG_RESTORE;
+}
+
+/**
+  * @brief Makes one strip out of the window that waits for its restore: the next one to the right, else to the left.
+  *
+  * The main loop calls it while it waits for its next turn. The strip becomes what a pass would have made of it: the room,
+  * and the objects in the picture that reach over it, in the order of a pass. So a scroll finds it done.
+  *
+  * Code section: code_gfx
+  */
+void gfx_decode_ahead(void)
+{
+  if (!strips_waiting || queue_count || room_strips == 0) {
+    return;
+  }
+  uint8_t left = (uint8_t)(camera_x - 20);
+  uint8_t strip = left + WINDOW_STRIPS;
+
+  while (strip < room_strips && !strip_waits(strip)) {
+    ++strip;
+  }
+  if (strip >= room_strips) {
+    strip = left;
+    do {
+      if (strip == 0) {
+        strips_waiting = 0;
+        return;
+      }
+      --strip;
+    }
+    while (!strip_waits(strip));
+  }
+  for (uint8_t id = object_count; id != 0; ) {
+    --id;
+    if (placed_y[id] & PLACED_ON) {
+      drawn_x[id] = placed_x[id];
+      drawn_y[id] = placed_y[id] & ~PLACED_ON;
+      draw_order[draw_count] = id;
+      ++draw_count;
+    }
+  }
+  strip_refresh(strip, FLAG_RESTORE);
+  while (draw_count != 0) {
+    --draw_count;
+    uint8_t id = draw_order[draw_count];
+
+    drawn_x[id] = NONE;
+  }
 }
 
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"

@@ -29,7 +29,7 @@
 		.extern		picture_checks, picture_check_skipped
 #endif
 		.extern		palette_write, room_palette_changed
-		.extern		dma_splits_on, display_flip_request, display_shown_buffer
+		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_picture_shown
 		.extern		display_blank_request
 
 WATCHDOG_TIMEOUT:	.equ	30			; vm.h
@@ -332,6 +332,7 @@ split_vblank:
 		sta		0xd032
 		lda		#ROOM_COLOURS
 		sta		0xd03b
+		sta		display_picture_shown	; not 0: the mouse cursor may show
 		lda		#0
 		sta		display_flip_request
 		asl		room_palette_changed	; 1 to 2: the room colours of this picture, written below

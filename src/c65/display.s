@@ -31,10 +31,11 @@ font_src:	.space		2			; charset_copy_rom's pointers
 font_dst:	.space		2
 
 		.section	zdata,bss
-		.public		display_flip_request, display_shown_buffer, display_blank_request
+		.public		display_flip_request, display_shown_buffer, display_blank_request, display_picture_shown
 display_flip_request: .space	1			; non-zero: the line 252 handler shows the other plane set (irq.s)
 display_blank_request: .space	1			; non-zero: the line 252 handler blanks the room (gfx2_fade_out)
 display_shown_buffer: .space	1			; 0 or 1
+display_picture_shown: .space	1			; 0 until the first flip: no mouse cursor on the black screen (input.s)
 
 ;;; void gfx2_fade_out(void);   (gfx.c:620) A plain blank: the planes and the complement off ($d032, $d03b), so the
 ;;; bitplane rows show entry 0 and fetch nothing (80 more CPU cycles a line). The next flip ends it. A flip still
@@ -86,6 +87,7 @@ gfx_init:	ldx		#0			; the jobs of init_jobs, 12 bytes each
 		lda		0xdd00
 		ora		#0x03
 		sta		0xdd00
+		jsr		wait_blanking		; a palette write shows as a pixel (palette.s)
 		ldx		#15			; the 16 colours of the engine as palette entries 16-31
 2$:		lda		palette_red,x
 		sta		0xd110,x
@@ -105,6 +107,7 @@ gfx_init:	ldx		#0			; the jobs of init_jobs, 12 bytes each
 		sta		display_blank_request
 		sta		room_palette_changed
 		sta		display_shown_buffer
+		sta		display_picture_shown
 		lda		#TEXT_TOP
 		sta		0xd018
 		lda		#0xc8			; 40 columns
@@ -124,6 +127,23 @@ gfx_init:	ldx		#0			; the jobs of init_jobs, 12 bytes each
 		lda		#0x1c			; display on, text, YSCROLL 4
 		sta		0xd011
 		rts
+
+;;; wait_blanking: private, called by c65_start and gfx_init. Returns at the start of the next vertical blanking (line 296,
+;;; about 12 lines nothing shows), up to a frame later. NTSC: at the end of the frame. I/O visible.
+;;; In, out: -.  Clobbers: A.
+BLANK_LINE_LO:	.equ		0x28			; line 296 - 256 (palette.s)
+		.public		wait_blanking
+wait_blanking:
+1$:		lda		0xd011			; line bit 8: a blanking that has begun may be too short
+		bmi		1$
+2$:		lda		0xd011
+		bpl		2$
+3$:		lda		0xd011			; 256 and up
+		bpl		4$			; the next frame has begun (NTSC)
+		lda		0xd012
+		cmp		#BLANK_LINE_LO
+		bcc		3$
+4$:		rts
 
 ;;; void charset_copy_rom(uint16_t rom_offset, uint16_t char_ram_offset, uint16_t num_bytes);   (charset.c copy_chars)
 ;;; Bytes of the character ROM's lower case set ($d800 + rom_offset; the CPU sees the ROM at $d000 with $01 = $33) to the

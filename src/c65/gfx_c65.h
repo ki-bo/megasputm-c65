@@ -70,6 +70,7 @@ void gfx_strip_mask_update(uint8_t strip);
 // gfx_obj.c: the objects
 void objects_room_start(void);
 void objects_begin_pass(uint8_t lights);
+void gfx_decode_ahead(void);
 extern uint8_t objects_full_redraw;
 
 // palette.s: the room colours, engine colours 0-15 of the VIC's entries 16-31 (zdata)

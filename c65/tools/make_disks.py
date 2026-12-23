@@ -6,19 +6,23 @@
 DIR holds the files of the user's own game: the Amiga LFL files in disk1/ and disk2/ (ADF images are not read yet) and
 the disk images of the C64 version (*.d64). --file puts a further file in front on disk 1 (boot program, code banks).
 
-The LFL files keep their format (each byte ^ 0xff), but
+The LFL files keep their format, but
+- the bytes are plain: the original's ^ 0xff is undone here, the engine copies them by DMA;
 - the Amiga sounds are cut out of them. What lies behind moves up, and the index follows;
+- a room resource ends with its strip table (strip_table), so the engine can decode any strip of the room first. The word at
+  offset 8 of the room header, 0 in the original, is the table's offset;
 - 60.LFL has the sounds of the C64 version, as src/setup/room54.c makes it: u32 size, u16 offset per sound, the sounds;
-- 00.LFL is an index of our own, which the engine reads as one block (diskio.c, lfl_index), each byte ^ 0xff:
+- 00.LFL is an index of our own, which the engine reads as one block (diskio.c, lfl_index):
     "C5", version, language (index.h LANG_*)        4
     objects: owner and state                        1 per object
     rooms: disk (0, 1) | track | block of the LFL   1 | 1 | 1 per room
     costumes: room | offset in the LFL              1 | 2 per costume
     scripts, sounds: as costumes
+    disk sides: checksum of the first sector        2 per side, 160 of disk 1, then 160 of disk 2 (side_checksums)
   Track 0: no such LFL. Room 0: no such resource. The columns lie one behind the other.
 
 Every file is one unbroken row of blocks, only track 40 is left out, so the engine computes a block from the start and the
-offset. check_unbroken reads each image again and stops with an error if that is not so. The disks are normal 1581 disks.
+offset. The engine reads whole disk sides, so an LFL file starts at a side's first block where that saves one. check_unbroken reads each image again and stops with an error if that is not so. The disks are normal 1581 disks.
 """
 import argparse
 import glob
@@ -31,13 +35,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 DATA_PER_BLOCK = 254
 BLOCKS_PER_TRACK = 40
+BLOCKS_PER_SIDE = 20
 DIRECTORY_TRACK = 40
 TRACKS = 80
 IMAGE_SIZE = TRACKS * BLOCKS_PER_TRACK * 256
 
 INDEX_FILE = b"00.LFL"
 INDEX_MAGIC = b"C5"
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 
 
 class Game:
@@ -78,6 +83,7 @@ class Index:
         self.room_start = [(0, 0)] * game.rooms
         for kind in self.KINDS:
             setattr(self, kind, [(0, 0)] * getattr(game, kind))
+        self.sides = [[0] * (2 * TRACKS), [0] * (2 * TRACKS)]
 
     def pack(self):
         out = INDEX_MAGIC + bytes((INDEX_VERSION, self.language)) + self.objects + bytes(self.room_disk)
@@ -86,12 +92,13 @@ class Index:
             places = getattr(self, kind)
             out += bytes(room for room, offset in places)
             out += struct.pack("<%dH" % len(places), *(offset for room, offset in places))
-        return coded(out)
+        for checksums in self.sides:
+            out += struct.pack("<%dH" % len(checksums), *checksums)
+        return out
 
     @classmethod
     def unpack(cls, data, game=Game):
         self = cls(game)
-        data = coded(data)
         if data[:3] != INDEX_MAGIC + bytes((INDEX_VERSION,)):
             error("00.LFL is not our index")
         self.language = data[3]
@@ -110,6 +117,7 @@ class Index:
             n = getattr(game, kind)
             rooms = take(n)
             setattr(self, kind, list(zip(rooms, struct.unpack("<%dH" % n, take(2 * n)))))
+        self.sides = [list(struct.unpack("<%dH" % (2 * TRACKS), take(4 * TRACKS))) for disk in range(2)]
         if position != len(data):
             error("00.LFL has the wrong size")
         return self
@@ -175,6 +183,90 @@ def cut_sounds(room, data, kept, sounds):
     if end < len(data) and not after_sound:
         error("%02d.LFL: bytes from %d on belong to no resource" % (room, end))
     return out, moved
+
+
+# --- the strip table of a room --------------------------------------------------------------------------------------------
+
+ROWS = 128                                  # pixel rows of a room
+STRIP_PIXELS = 8 * ROWS
+KEEP_RUN = 32                               # routine index of a keep run (strip.s); a colour run: 2 * colour
+WIDTH_AT, TABLE_AT, IMAGE_AT, MASK_AT = 4, 8, 10, 12    # words of the room header (vm.c, struct room_header)
+
+
+def image_strips(data, strips):
+    """Per strip of a room image: offset of its first RLE byte, rows left and routine index of the run that crosses into it, 1 if
+    pixels of its column 0 are kept from the strip to the left. As strip_decode_image (src/c65/strip.s) leaves them."""
+    out = []
+    position = left = routine = 0
+    for strip in range(strips):
+        entry = position, left, routine
+        pixels = STRIP_PIXELS
+        keeps = 0
+        while pixels:
+            if left == 0:
+                code = data[position]
+                position += 1
+                if code & 0x80:
+                    routine, left = KEEP_RUN, code & 0x7f
+                else:
+                    routine, left = 2 * (code & 0x0f), code >> 4
+                if left == 0:
+                    left = data[position] or 256
+                    position += 1
+            if routine == KEEP_RUN and pixels > STRIP_PIXELS - ROWS:
+                keeps = 1
+            part = min(left, pixels)
+            left -= part
+            pixels -= part
+        out.append(entry + (keeps,))
+    return out
+
+
+def mask_strips(data, strips):
+    """Per strip of a room mask: offset, and the count byte left of the run that crosses into it (bit 7: a fill, whose data byte
+    is at the offset). As strip_decode_mask leaves them."""
+    out = []
+    position = count = fill = 0
+    for strip in range(strips):
+        out.append((position, fill | count))
+        rows = ROWS
+        while rows:
+            if count == 0:
+                fill, count = data[position] & 0x80, data[position] & 0x7f
+                position += 1
+            part = min(count, rows)
+            count -= part
+            rows -= part
+            if not fill:
+                position += part
+            elif count == 0:
+                position += 1
+    return out
+
+
+def strip_table(room):
+    """The strip table of a room resource (gfx_bg.c), 8 bytes per strip: u16 offset in the image RLE | rows left | routine index |
+    u16 offset in the mask RLE | mask count byte | keep flag."""
+    width, = struct.unpack_from("<H", room, WIDTH_AT)
+    image, mask = struct.unpack_from("<HH", room, IMAGE_AT)
+    strips = width // 8
+    table = b""
+    for (offset, left, routine, keeps), (mask_offset, count) in zip(image_strips(room[image:], strips), mask_strips(room[mask:], strips)):
+        table += struct.pack("<HBBHBB", offset, left, routine, mask_offset, count, keeps)
+    return table
+
+
+def add_strip_table(data):
+    """An LFL file with the strip table behind its room resource, and the number of bytes that the resources behind it move."""
+    size, = struct.unpack_from("<H", data)
+    if data[TABLE_AT:TABLE_AT + 2] != b"\0\0":
+        error("a room header has a value where the place of the strip table goes")
+    room = data[:size]
+    table = strip_table(room)
+    if size + len(table) > 0xffff:
+        error("a room is over 64 KB")
+    room = struct.pack("<H", size + len(table)) + room[2:TABLE_AT] + struct.pack("<H", size) + room[TABLE_AT + 2:]
+    return room + table + data[size:], len(table)
 
 
 # --- the sounds of the C64 version (src/setup/room54.c) -----------------------------------------------------------------
@@ -259,14 +351,15 @@ def convert(folder, game=Game):
             kept = {offset for r, offset in costumes + scripts if r == room} | {0}
             cut = {offset for r, offset in sounds if r == room}
             data, moved = cut_sounds(room, read_lfl(folder, room), kept, cut)
+            data, longer = add_strip_table(data)
             for new, old in ((index.costumes, costumes), (index.scripts, scripts)):
                 for i, (r, offset) in enumerate(old):
                     if r == room:
-                        new[i] = (room, moved[offset])
+                        new[i] = (room, moved[offset] + longer)
         if len(data) > 0xffff:
             error("%02d.LFL is over 64 KB" % room)
         index.room_disk[room] = disk
-        files[disk].append((lfl_name(room), coded(data)))
+        files[disk].append((lfl_name(room), data))
     return files, index
 
 
@@ -294,8 +387,28 @@ def blocks_needed(data):
 FREE_BLOCKS = (TRACKS - 1) * BLOCKS_PER_TRACK
 
 
+def sides_read(place, blocks):
+    """Disk sides that hold the blocks of a file (track 40 plays no part: a file goes on behind it in the same block)."""
+    first = place[1] % BLOCKS_PER_SIDE
+    return (first + blocks + BLOCKS_PER_SIDE - 1) // BLOCKS_PER_SIDE
+
+
+def aligned_place(place, blocks):
+    """The place for an LFL file: the next free block, or the start of the next side if the file is on fewer sides then."""
+    aligned = place
+    while aligned[1] % BLOCKS_PER_SIDE:
+        aligned = next_place(*aligned)
+    return aligned if sides_read(aligned, blocks) < sides_read(place, blocks) else place
+
+
+def room_blocks(data):
+    """The blocks of the room resource at the start of an LFL file."""
+    return blocks_needed(data[:struct.unpack_from("<H", data)[0]])
+
+
 def make_d81(files, name, disk_id):
-    """A D81 with the files [(name, data)] in this order from track 1 on. Returns the image, the start of each file
+    """A D81 with the files [(name, data)] in this order from track 1 on, LFL files at the start of a disk side if their room is
+    read from fewer sides so. Returns the image, the start of each file
     {name: (track, block)} and the number of free blocks."""
     image = bytearray(IMAGE_SIZE)
     used = [set() for _ in range(TRACKS + 1)]
@@ -303,6 +416,8 @@ def make_d81(files, name, disk_id):
     starts = {}
     place = (1, 0)
     for file_name, data in files:
+        if file_name.endswith(b".LFL") and file_name != INDEX_FILE:
+            place = aligned_place(place, room_blocks(data))
         starts[file_name] = place
         n = blocks_needed(data)
         entries.append(bytes((0, 0, 0x82)) + bytes(place) + file_name.ljust(16, b"\xa0") + bytes(9) + struct.pack("<H", n))
@@ -376,6 +491,12 @@ def check_unbroken(image):
                 error("%s is broken at %d/%d" % (name.decode(), *place))
 
 
+def side_checksums(image):
+    """Per disk side the 16 bit sum of the bytes of its first sector. The engine knows by them that the disk in the drive is the
+    one it knew before the motor stopped, without a way to track 40 (diskio.c, side_is_known)."""
+    return [sum(image[side * 5120:side * 5120 + 512]) & 0xffff for side in range(2 * TRACKS)]
+
+
 def make_game_disks(files, index):
     """The images of the disks. files: per disk [(name, data)], the index file 00.LFL among them; its contents are made here,
     when the places of all LFL files are known. Returns [(image, free blocks)]."""
@@ -388,6 +509,15 @@ def make_game_disks(files, index):
             if lfl_name(room) in starts:
                 index.room_disk[room] = disk
                 index.room_start[room] = starts[lfl_name(room)]
+    # the index holds the checksums of all sides, its own among them: those stay 0 and are not used
+    for disk, disk_files in enumerate(files):
+        complete = [(name, index.pack() if name == INDEX_FILE else data) for name, data in disk_files]
+        image, starts, free = make_d81(complete, game.disk_name, game.disk_ids[disk])
+        checksums = side_checksums(image)
+        if INDEX_FILE in starts:
+            for track, block in read_d81(image)[INDEX_FILE][1]:
+                checksums[(track - 1) * 2 + block // BLOCKS_PER_SIDE] = 0
+        index.sides[disk] = checksums
     out = []
     for disk, disk_files in enumerate(files):
         complete = [(name, index.pack() if name == INDEX_FILE else data) for name, data in disk_files]

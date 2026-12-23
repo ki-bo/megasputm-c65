@@ -42,6 +42,9 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
 void diskio_load_game_objects(void);
 uint16_t diskio_start_resource_loading(uint8_t type, uint8_t id);
 void diskio_continue_resource_loading(uint8_t __huge *target_ptr);
+#ifdef C65
+void diskio_expect_room(uint8_t room_id);
+#endif
 void diskio_open_for_reading(const char *filename, uint8_t file_type);
 void diskio_read(uint8_t *target_ptr, uint16_t size);
 void diskio_close_for_reading(void);

@@ -74,7 +74,7 @@
         (memory m0-0 (address (#x200 . #x1fff))
                 (scatter-to runtime_copy)
                 (section
-                        code
+                        (code              #x0200)   ; first: start.s copies the runtime to the start of this section
                         data
                         switch
                         cdata

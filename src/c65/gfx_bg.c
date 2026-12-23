@@ -4,16 +4,17 @@
  * gfx_clear_bg_image, gfx_draw_bg, gfx_update_main_screen and the room palette. MEGASPUTM keeps the background as
  * char data and draws screens of chars; the C65 builds the picture as four bitplanes (display.s).
  *
- * Room entry decodes all strips of the room (image planes and mask, strip.s) into the room cache in the REC: a strip
- * is 8 pixel columns; plane p (0-3 image, 4 mask) holds 16 cell rows of W cells of 8 bytes, the strip s in cell
+ * The strips of the room (image planes and mask, strip.s) are decoded into the room cache in the REC. Room entry decodes none:
+ * it takes the strip table out of the room resource and marks every strip as to be made. The first redraw makes those of the
+ * window, the wait of the main loop the others (gfx_obj.c, gfx_decode_ahead), a redraw what is still missing. A strip is 8 pixel columns; plane p (0-3 image, 4 mask) holds 16 cell rows of W cells of 8 bytes, the strip s in cell
  * column s (C = W: Zak's widest room has 120 strips, 76,800 bytes). The planes 0-3 lie in the first
  * 64 KB bank of the cache block. The mask plane follows them up to 102 strips and leaves the second bank to the objects
  * (gfx_obj.c); in a wider room it starts the second bank (a DMA job never crosses a bank).
  * The cache is the canvas of the objects (gfx_obj.c); the picture unit (gfx_picture.c) copies its window to the display.
  * gfx_update_main_screen asks the line 252 handler for the flip, which brings the room colours too (palette.s).
  *
- * Strip table: 8 bytes per strip (strip.s), here in the bank's RAM: the CPU reads the RLE offsets to address the heap
- * (a copy in the VIC window could not be read by the CPU). Everything the DMAgic reads or writes
+ * Strip table: 8 bytes per strip (strip.s), made by the conversion tool (make_disks.py strip_table) and copied here into the
+ * bank's RAM: the CPU reads the RLE offsets to address the heap. Everything else the DMAgic reads or writes
  * is in the REC or in zdata (bank 0 chip RAM): the code window shows the bank at $2000, but the DMAgic does not.
  */
 #include "gfx.h"
@@ -28,6 +29,8 @@
 #define MIN_STRIPS    40             // the window
 #define SRCMAX        1040           // a strip has at most 1026 RLE bytes (strip.s)
 #define ENTRY_SIZE    8
+#define STRIP_TABLE_AT 8             // place of the strip table's offset in the room header (vm.c: unused2)
+#define GFX_BANK_CHIP 0x2000         // the gfx bank's code window address + this = its address in chip bank 1 (c65-sputm.scm)
 
 // display.s
 extern volatile uint8_t display_flip_request;
@@ -128,7 +131,7 @@ void gfx_dma_copy(uint16_t count, uint16_t src, uint8_t src_bank, uint16_t dst, 
 
 //-----------------------------------------------------------------------------------------------
 
-/** Sets up the cache for a room of W strips: plane bases, empty strip table. */
+/** Sets up the cache for a room of W strips: plane bases. */
 static void cache_init(uint8_t strips)
 {
   uint16_t plane_size = (uint16_t)strips * 128;
@@ -147,61 +150,63 @@ static void cache_init(uint8_t strips)
     cache_bank[4] = gfx_bank_cache + 1;
     cache_base[4] = 0;
   }
-  for (uint16_t i = 0; i < (MAX_STRIPS + 1) * ENTRY_SIZE; ++i) {
-    strip_table[i] = 0;
-  }
 }
 
-/** Cell column s of plane p (0-3 image, 4 mask) of the cache gets the 128 bytes of LIN + 128 p / MLIN. */
-static void cache_put(uint8_t plane, uint8_t strip, uint16_t work_src)
+/** Bytes of a strip in its RLE stream: up to the offset of the next entry of the table, and one more, a data byte that both read
+ *  (a mask fill goes on in the next strip). The last strip: the most it can have. at: place of the offset in the entry. */
+static uint16_t strip_bytes(uint8_t strip, uint8_t at, uint16_t most)
 {
-  uint16_t dst = cache_base[plane] + ((uint16_t)strip << 3);
-  uint16_t modulo = cache_row_stride - 7;
-  uint8_t bank = cache_bank[plane];
+  uint16_t *offset = (uint16_t *)&strip_table[(uint16_t)strip * ENTRY_SIZE + at];
+  uint16_t *next_offset = offset + ENTRY_SIZE / 2;
+  uint8_t next = strip + 1;
 
-  gfx_dma_copy(8 | (16 << 8), work_src, gfx_bank_decode, dst, bank, DMA_DST_MODULO, modulo);
+  if (next == room_strips) {
+    return most;
+  }
+  return *next_offset - *offset + 1;
 }
 
 /** Decodes the image of strip s into LIN (the four planes, 128 bytes each), from the RLE in the heap. seeded: the work
- *  area holds the strip to the left (a keep run in column 0). The entry of strip s is complete, that of the next strip
- *  gets its offset and run state. */
+ *  area holds the strip to the left (a keep run in column 0). */
 static void decode_image_strip_to_lin(uint8_t strip, uint8_t seeded)
 {
   uint8_t *entry = &strip_table[(uint16_t)strip * ENTRY_SIZE];
-  uint16_t offset = (uint16_t)entry[0] | ((uint16_t)entry[1] << 8);
+  uint16_t card = image_card + *(uint16_t *)entry;
+  uint16_t bytes = strip_bytes(strip, 0, SRCMAX);
 
-  uint16_t card = image_card + offset;
-
-  gfx_dma_copy(SRCMAX, card, gfx_bank_heap, WORK_SRCBUF, gfx_bank_decode, 0, 0);
+  gfx_dma_copy(bytes, card, gfx_bank_heap, WORK_SRCBUF, gfx_bank_decode, 0, 0);
   strip_image_limit = 128;
   strip_decode_image(seeded, entry);
   strip_gather();
 }
 
-/** Decodes the image of strip s into its cache cells. build: the table entry of the next strip is not yet known: copy
- *  the most a strip can need. */
-static void decode_image_strip(uint8_t strip, uint8_t seeded)
+/** `planes` planes of 128 bytes each from work_src on into cell column s of the cache, from plane `plane` on (0-3 image, 4 mask).
+ *  The planes 0-3 are in one bank. */
+static void cache_put(uint8_t plane, uint8_t planes, uint8_t strip, uint16_t work_src)
 {
-  decode_image_strip_to_lin(strip, seeded);
-  // the object images over the room's are stamped into the cache afterwards (gfx_obj.c)
-  for (uint8_t p = 0; p < 4; ++p) {
-    uint16_t work_src = WORK_LIN + 128 * p;
-
-    cache_put(p, strip, work_src);
-  }
+  dma_series_list.command = DMA_COPY;
+  dma_series_list.count = 8 | (16 << 8);
+  dma_series_list.src = work_src;
+  dma_series_list.src_bank = gfx_bank_decode;
+  dma_series_list.dst = cache_base[plane] + ((uint16_t)strip << 3);
+  dma_series_list.dst_bank = cache_bank[plane];
+  dma_series_list.command_hi = DMA_DST_MODULO;
+  dma_series_list.modulo = cache_row_stride - 7;
+  dma_series_step_src = 128;
+  dma_series_step_dst = cache_base[1];                 // the size of a plane
+  dma_series(planes);
 }
 
 static void decode_mask_strip(uint8_t strip)
 {
   uint8_t *entry = &strip_table[(uint16_t)strip * ENTRY_SIZE];
-  uint16_t offset = (uint16_t)entry[4] | ((uint16_t)entry[5] << 8);
+  uint16_t card = mask_card + *(uint16_t *)(entry + 4);
+  uint16_t bytes = strip_bytes(strip, 4, MSRCMAX);
 
-  uint16_t card = mask_card + offset;
-
-  gfx_dma_copy(MSRCMAX, card, gfx_bank_heap, WORK_MSRC, gfx_bank_decode, 0, 0);
+  gfx_dma_copy(bytes, card, gfx_bank_heap, WORK_MSRC, gfx_bank_decode, 0, 0);
   strip_mask_limit = 128;
   strip_decode_mask(entry);
-  cache_put(4, strip, WORK_MLIN);
+  cache_put(4, 1, strip, WORK_MLIN);
   mask_rows_lo[strip] = (uint8_t)strip_mask_rows;
   mask_rows_hi[strip] = (uint8_t)(strip_mask_rows >> 8);
 }
@@ -228,7 +233,9 @@ void gfx_strip_restore(uint8_t strip)
     ++first;
   }
   seeded = (strip != 0);
-  decode_image_strip(strip, seeded);
+  decode_image_strip_to_lin(strip, seeded);
+  // the object images over the room's are stamped into the cache afterwards (gfx_obj.c)
+  cache_put(0, 4, strip, WORK_LIN);
   decode_mask_strip(strip);
 }
 
@@ -246,10 +253,10 @@ void gfx_strip_mask_update(uint8_t strip)
 
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
 /**
-  * @brief Decodes a room background image and stores it in the room cache.
+  * @brief Prepares the room cache for a room background image: no strip is decoded yet.
   *
-  * All strips in table order: each decode leaves the table entry of the next one (RLE offset, the run that crosses
-  * into it). The image RLE lies in the resource heap in the REC.
+  * The strip table comes from the end of the room resource, which is mapped to DS. The strips are decoded by the first redraw,
+  * and by gfx_decode_ahead. The image RLE lies in the resource heap in the REC.
   *
   * @param src The encoded bitmap data in the room resource (a flat heap address, memory.h RESOURCE_BASE).
   * @param width The width of the bitmap in pixels.
@@ -265,17 +272,16 @@ void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width)
   }
   image_card = (uint16_t)((uint32_t)src - RESOURCE_BASE);
   cache_init(strips);
+  uint16_t table_card = ((uint16_t)room_res_slot << 8) + *NEAR_U16_PTR(RES_MAPPED + STRIP_TABLE_AT);
+  uint16_t table_chip = (uint16_t)strip_table + GFX_BANK_CHIP;
+
+  gfx_dma_copy(cache_row_stride, table_card, gfx_bank_heap, table_chip, 1, 0, 0);     // 8 bytes a strip, too
   PICTURE_INVALIDATE();
   objects_room_start();
-  for (uint8_t s = 0; s < strips; ++s) {
-    uint8_t seeded = (s != 0);
-
-    decode_image_strip(s, seeded);
-  }
 }
 
 /**
-  * @brief Decodes the mask data after the background image into the mask plane of the room cache.
+  * @brief Notes the mask data of the room; the strips are decoded with those of the image.
   *
   * Call after gfx_decode_bg_image, with the room's resource slot in room_res_slot.
   *
@@ -286,12 +292,8 @@ void gfx_decode_bg_image(uint8_t __huge *src, uint16_t width)
   */
 void gfx_decode_masking_buffer(uint16_t bg_masking_offset, uint16_t width)
 {
-  uint8_t strips = (uint8_t)(width >> 3);
-
+  (void)width;
   mask_card = ((uint16_t)room_res_slot << 8) + bg_masking_offset;
-  for (uint8_t s = 0; s < strips; ++s) {
-    decode_mask_strip(s);
-  }
 }
 
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"

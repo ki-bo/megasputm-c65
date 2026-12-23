@@ -50,7 +50,7 @@ struct room_header {
   uint16_t unused1;
   uint16_t bg_width;
   uint16_t bg_height;
-  uint16_t unused2;
+  uint16_t unused2;            // C65: offset of the strip table (c65/gfx_bg.c)
   uint16_t bg_data_offset;
   uint16_t bg_attr_offset;
   uint16_t bg_mask_flag_offset;
@@ -324,6 +324,14 @@ __task void vm_mainloop(void)
     uint8_t jiffy_threshold = VAR_DIRECT(VAR_TIMER_NEXT);
     do {
       elapsed_jiffies = jiffy_quarters >> 2;
+#ifdef C65
+      uint8_t needed_jiffies = elapsed_jiffies + 2;
+      if (needed_jiffies < jiffy_threshold) {
+        MAP_CS_GFX
+        gfx_decode_ahead(); // one strip of the room that is not in view yet: less than a jiffy
+        UNMAP_CS
+      }
+#endif
     }
     while (elapsed_jiffies < jiffy_threshold);
     jiffy_quarters = 0;
@@ -662,6 +670,14 @@ void vm_set_current_room(uint8_t room_no)
   if (script_is_room_object_script(active_script_slot)) {
     script_stop_slot(active_script_slot);
   }
+
+#ifdef C65
+  if (room_no != 0 && room_no < 0x80) {
+    MAP_CS_DISKIO
+    diskio_expect_room(room_no); // the motor gets its speed while the old room is left
+    UNMAP_CS
+  }
+#endif
 
   // exit and free old room
   //debug_out("Deactivating old room %d", VAR_DIRECT8(VAR_SELECTED_ROOM));

@@ -25,7 +25,7 @@ void res_cache_read(uint32_t dest, uint16_t count);
 /** @brief Starts an entry of `size` bytes (chunk size, two size bytes included); res_cache_append fills it. */
 void res_cache_begin(uint8_t type, uint8_t id, uint16_t size);
 
-/** @brief Adds `count` bytes from chip RAM (`src_bank`, `src_addr`) to the entry res_cache_begin started. */
+/** @brief Adds `count` bytes from the DMA address `src_bank`, `src_addr` (chip RAM or heap) to the entry res_cache_begin started. */
 void res_cache_append(uint8_t src_bank, uint16_t src_addr, uint16_t count);
 
 /**

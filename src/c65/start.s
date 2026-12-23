@@ -8,10 +8,12 @@
 ;;; `$d030` = 0 (no ROM banks), VIC-III NEW mode, display off, REC window on (`$d0a0` = $04, written once here),
 ;;; MAP loaded from `map_regs` (all zero: nothing mapped). Interrupts stay off until the engine's irq_setup_handlers
 ;;; and the VM start (irq.s).
+;;; BASIC's screen stays whole up to the end of the frame, then the screen is black (border, background, display off):
+;;; the runtime copy overwrites BASIC's screen matrix, the REC window takes it away.
 
 		.rtmodel	cpu, "*"
 
-		.extern		__program_start, map_regs, dma_splits_on
+		.extern		__program_start, map_regs, dma_splits_on, wait_blanking
 		.require	__call_heap_initialize	; malloc's `#pragma require` is lost in the library built from assembly source
 
 		.section	c65_basic, root
@@ -42,27 +44,8 @@ c65_start:	sei
 		sta		0x00			; CPU port: data direction
 		lda		#0x35			; RAM everywhere, I/O at $d000
 		sta		0x01
-		lda		#0xa5			; VIC-III NEW mode
-		sta		0xd02f
-		lda		#0x96
-		sta		0xd02f
-		lda		#0
-		sta		0xd030			; no ROM banks
-		lda		#0x40
-		sta		0xd031			; FAST
-		lda		#0x0b
-		sta		0xd011			; display off until the display unit sets it up
-		lda		#0
-		sta		0xd015			; no sprites
-		sta		0xd01a			; VIC interrupts off
-		lda		#0x7f			; CIA interrupts off, pending ones acknowledged
-		sta		0xdc0d
-		sta		0xdd0d
-		lda		0xdc0d
-		lda		0xdd0d
-		rmb7		zp:dma_splits_on	; the dispatcher (dma.s) runs jobs as given until the splits run
-		lda		#0			; map_regs = 0, then the MAP from the shadow
-		sta		zp:map_regs
+		lda		#0			; map_regs = 0, then the MAP from the shadow. Before any I/O: SYS
+		sta		zp:map_regs		; maps bank 0 RAM over $d000, a write there is lost
 		sta		zp:map_regs+1
 		sta		zp:map_regs+2
 		sta		zp:map_regs+3
@@ -72,6 +55,29 @@ c65_start:	sei
 		ldz		map_regs+3
 		map
 		eom
+		jsr		wait_blanking		; BASIC's picture is out, the next frame has none
+		lda		#0x0b
+		sta		0xd011			; display off until the display unit sets it up
+		lda		#0
+		sta		0xd020			; border and background black
+		sta		0xd021
+		lda		#0xa5			; VIC-III NEW mode
+		sta		0xd02f
+		lda		#0x96
+		sta		0xd02f
+		lda		#0
+		sta		0xd030			; no ROM banks
+		lda		#0x40
+		sta		0xd031			; FAST
+		lda		#0
+		sta		0xd015			; no sprites
+		sta		0xd01a			; VIC interrupts off
+		lda		#0x7f			; CIA interrupts off, pending ones acknowledged
+		sta		0xdc0d
+		sta		0xdd0d
+		lda		0xdc0d
+		lda		0xdd0d
+		rmb7		zp:dma_splits_on	; the dispatcher (dma.s) runs jobs as given until the splits run
 		lda		#.byte0 relocate_job	; copy the runtime image to its place (F018B list in bank 0)
 		ldx		#.byte1 relocate_job
 		ldy		#0
@@ -84,8 +90,8 @@ c65_start:	sei
 		sty		0xd702
 		stx		0xd701
 		sta		0xd700
-		lda		#REC_WINDOW		; the VIC window of the REC, once. After the job: a write before
-		sta		0xd0a0			; it read back 0 on core 26121902 (something up to the job clears it)
+		lda		#REC_WINDOW		; the VIC window of the REC, once
+		sta		0xd0a0
 		jmp		__program_start
 
 ;;; DMA list: COPY .sectionSize runtime_copy bytes from runtime_copy to the start of the runtime (`code`), bank 0.

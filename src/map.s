@@ -156,6 +156,42 @@ apply_map_ds:
 		pla
 		rts
 
+#ifdef C65
+		.public map_cs_save			// the save disk's bank, chip $1e000
+map_cs_save:
+		pha
+		lda #0xc0
+		ldx #0x21
+		bra apply_map_cs
+
+;;; void save_drive_open_far(uint8_t keep_sides);   uint8_t save_drive_read_far(uint8_t track, uint8_t sector);
+;;; void save_drive_close_far(void);   uint8_t save_drive_write_far(uint8_t track, uint8_t sector);
+;;; void save_drive_retry_far(void);
+;;; c65/save_disk.c calls diskio.c, as above. The result in A is not touched by the map.
+		.public save_drive_open_far, save_drive_close_far, save_drive_read_far, save_drive_write_far
+		.public save_drive_retry_far
+		.extern save_drive_open, save_drive_close, save_drive_read, save_drive_write, save_drive_retry
+save_drive_open_far:
+		jsr map_cs_diskio
+		jsr save_drive_open
+		jmp map_cs_save
+save_drive_close_far:
+		jsr map_cs_diskio
+		jsr save_drive_close
+		jmp map_cs_save
+save_drive_read_far:
+		jsr map_cs_diskio
+		jsr save_drive_read
+		jmp map_cs_save
+save_drive_write_far:
+		jsr map_cs_diskio
+		jsr save_drive_write
+		jmp map_cs_save
+save_drive_retry_far:
+		jsr map_cs_diskio
+		jsr save_drive_retry
+		jmp map_cs_save
+#endif
 		.public map_auto_restore_cs
 map_auto_restore_cs:
 		plx

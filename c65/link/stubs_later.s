@@ -18,14 +18,6 @@ gfx_helpscreen:
 gfx_start:
 		rts
 
-;;; diskio on the F011: the writer of savegames (diskio_open_for_writing ...) is later
-		.public		diskio_close_for_writing
-diskio_close_for_writing:
-		.public		diskio_open_for_writing
-diskio_open_for_writing:
-		.public		diskio_write
-diskio_write:
-		rts
 ;;; uint16_t hw_mul16(uint16_t a, uint16_t b): a in _Zp[0-1], b in _Zp[2-3], low 16 bits of a * b in _Zp[0-1]
 ;;; (replaces the MEGA65 maths unit, util.c).  Software shift-add.  Uses: A, X, _Zp 0-3.
 		.public		hw_mul16

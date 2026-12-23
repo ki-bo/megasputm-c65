@@ -83,6 +83,17 @@ extern union map_t __attribute__((zpage)) map_regs;
           : "x", "y", "z");
 #endif
 
+#ifdef C65
+#define MAP_CS_SAVE \
+    __asm(" .extern map_cs_save\n" \
+          " jsr map_cs_save\n" \
+          : \
+          : \
+          : "x", "y", "z");
+#else
+#define MAP_CS_SAVE MAP_CS_DISKIO     // the savegame functions are in diskio.c
+#endif
+
 #define MAP_CS_SOUND \
     __asm(" .extern map_cs_sound\n" \
           " jsr map_cs_sound\n" \

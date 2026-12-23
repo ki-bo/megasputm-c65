@@ -45,9 +45,17 @@ void diskio_continue_resource_loading(uint8_t __huge *target_ptr);
 #ifdef C65
 void diskio_expect_room(uint8_t room_id);
 #endif
+#ifdef C65
+uint8_t diskio_open_for_reading(const char *filename, uint8_t file_type);   // 0: open
+#else
 void diskio_open_for_reading(const char *filename, uint8_t file_type);
+#endif
 void diskio_read(uint8_t *target_ptr, uint16_t size);
 void diskio_close_for_reading(void);
 void diskio_open_for_writing(void);
 void diskio_write(const uint8_t __huge *data, uint16_t size);
+#ifdef C65
+uint8_t diskio_close_for_writing(const char *filename, uint8_t file_type);  // 0: written
+#else
 void diskio_close_for_writing(const char *filename, uint8_t file_type);
+#endif

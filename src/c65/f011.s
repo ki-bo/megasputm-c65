@@ -1,14 +1,19 @@
 ;;; F011 layer of the C65: replaces the MEGA65 sector access below diskio.c. A physical sector
 ;;; (512 bytes) is read into `fdc_buffer` (chip $10000, memory map file) by the CPU: it takes each byte from DATA while
 ;;; the sector comes in (EQ poll, 20 FAST cycles between a DATA read and the next EQ poll), no DMA drain, no F011
-;;; interrupt, no DOS. diskio.c reads the buffer through `fdc_data` (the MEGA65's FDC.data) and `fdc_take`.
+;;; interrupt, no DOS. A write goes the other way. diskio.c reads the buffer through `fdc_data` (the MEGA65's FDC.data) and `fdc_take`.
 ;;; The buffer is reached through the data window ($8000-$9fff) of the MAP, which is shown over it only while a routine
 ;;; here runs (map_regs shadow written first, restored on exit).
 ;;;
 ;;; A sector is given as cylinder * 256 + side * 10 + sector - 1. TRACK = cylinder, SECTOR 1-10, SIDE,
 ;;; CONTROL bit 3 = 1 - side. STEP 47 (3 ms), settle 24 ms after a seek, spin-up 500 ms if the motor was off (it runs
 ;;; while the caller works and the head steps: only the rest is waited for, in front of the first sector), 4 tries
-;;; (RNF, CRC, LOST, short read: CLB `$01`, repeat). Everything here is in the diskio bank (code window).
+;;; (RNF, CRC, LOST, short read: CLB `$01`, repeat; the head goes to track 0 and back in front of the third one). Every
+;;; wait ends: BUSY that stays is a status too (wait_not_busy). Everything here is in the diskio bank (code window).
+;;;
+;;; Status of a sector, A: 0 good, else of the last try: RNF $10, CRC $08, LOST $04, write protected $02 as
+;;; the F011's STAT A, no disk in the drive $20, BUSY that does not end $40, a short read $80.
+;;; Test builds (INPUT_TEST) can make tries fail: f011_test_*.
 
 		.rtmodel	cpu, "*"
 
@@ -18,6 +23,7 @@
 FDC_CONTROL:	.equ		0xd080
 FDC_COMMAND:	.equ		0xd081
 FDC_STATA:	.equ		0xd082
+FDC_STATB:	.equ		0xd083
 FDC_TRACK:	.equ		0xd084
 FDC_SECTOR:	.equ		0xd085
 FDC_SIDE:	.equ		0xd086
@@ -29,6 +35,11 @@ STEP_TIME:	.equ		47			; 3 ms per step (64 us per count)
 SETTLE_LINES:	.equ		375			; head settle after a seek: 24 ms, raster lines of 64 us
 SPINUP_LINES:	.equ		7800			; motor spin-up when the motor was off: 500 ms
 FRAME_LINES:	.equ		312			; raster lines of a PAL frame
+TRIES:		.equ		4
+BUSY_LIMIT:	.equ		6			; * 256 * 256 polls, about 4 s: a search ends by itself after 1.2 s
+NO_DISK:	.equ		0x20
+TIMEOUT:	.equ		0x40
+SHORT_READ:	.equ		0x80
 WINDOW:		.equ		0x8000			; the data window of the MAP: shows the sector buffer
 FDC_BUFFER:	.equ		.sectionStart fdc_buffer
 WINDOW_OFFSET:	.equ		FDC_BUFFER - WINDOW	; MAP offset that shows the buffer at the window
@@ -49,6 +60,19 @@ moved:		.space		1			; a seek stepped: the head settles first
 delay:		.space		2
 spinup_pending:	.space		1			; 1: the motor was just switched on, no sector read since
 spinup_frame:	.space		1			; the frame of that
+
+		.section	data_diskio
+busy_polls:	.byte		0, 0, 0			; polls of the F011 since busy_start
+timed_out:	.byte		0			; TIMEOUT: BUSY did not end; nothing waits any more in this sector
+last_error:	.byte		0
+#ifdef INPUT_TEST
+		.public		f011_test_skip, f011_test_fail, f011_test_status, f011_test_busy, f011_test_kind
+f011_test_skip:	.byte		0			; so many good tries first
+f011_test_fail:	.byte		0			; then so many fail
+f011_test_status: .byte		0			; with this status
+f011_test_kind:	.byte		0			; of 0 reads, 1 writes
+f011_test_busy:	.byte		0			; $80: BUSY seems to stay set
+#endif
 
 		.section	code_diskio
 
@@ -146,7 +170,8 @@ fdc_sector_sum:	jsr		map_in
 ;;; void f011_motor_on(void);   motor on (side 0). If it was off, the next f011_start_sector waits for what is left of the
 ;;; spin-up then. Head position as it is (f011_home first). Uses: A, X, Y.
 		.public		f011_motor_on
-f011_motor_on:	lda		#STEP_TIME
+f011_motor_on:	jsr		clear_timeout
+		lda		#STEP_TIME
 		sta		FDC_STEP
 		lda		FDC_CONTROL
 		and		#0x20			; motor running already?
@@ -165,14 +190,17 @@ f011_motor_on:	lda		#STEP_TIME
 
 ;;; void f011_motor_off(void);   motor and LED off.  Uses: A, X.
 		.public		f011_motor_off
-f011_motor_off:	lda		#0
+f011_motor_off:	jsr		clear_timeout
+		lda		#0
 		sta		control_current
 		sta		FDC_CONTROL
 		jmp		wait_not_busy
 
 ;;; void f011_home(void);   head to cylinder 0 (step out until TK0, at most 90 steps).  Uses: A, X.
 		.public		f011_home
-f011_home:	ldx		#90
+f011_home:	jsr		clear_timeout
+		inc		moved
+		ldx		#90
 1$:		lda		FDC_STATA
 		lsr		a			; TK0
 		bcs		2$
@@ -192,6 +220,14 @@ f011_home:	ldx		#90
 ;;; Uses: A, X.
 		.public		f011_start_sector
 f011_start_sector:
+		jsr		take_location
+start_read:	jsr		place_head
+		lda		#0x40			; RDS, buffered
+		sta		FDC_COMMAND
+		rts
+
+;;; take_location (private): the sector of a read or write from _Zp[0-1], and its tries.  Clobbers: A, X.
+take_location:	jsr		clear_timeout
 		lda		zp:_Zp+1
 		sta		cylinder
 		lda		zp:_Zp
@@ -203,9 +239,12 @@ f011_start_sector:
 1$:		stx		side
 		inc		a
 		sta		sector
-		lda		#4
+		lda		#TRIES
 		sta		tries
-start_read:	jsr		seek_to
+		rts
+
+;;; place_head (private): the head on the track and side of the sector, the registers of the search.  Clobbers: A, X.
+place_head:	jsr		seek_to
 		ldx		side
 		lda		control_table,x
 		cmp		control_current
@@ -219,8 +258,6 @@ same:		lda		cylinder
 		sta		FDC_SECTOR
 		lda		side
 		sta		FDC_SIDE
-		lda		#0x40			; RDS, buffered
-		sta		FDC_COMMAND
 		rts
 
 ;;; uint8_t f011_read_sector(uint16_t location);   f011_start_sector and f011_finish_sector.
@@ -232,16 +269,17 @@ f011_read_sector:
 ;;; uint8_t f011_finish_sector(void);   the 512 bytes of the started sector land in the sector buffer; the read
 ;;; position is not changed (fdc_set_block). Returns 0 (A) or the status of the last try (RNF $10, CRC $08, LOST $04,
 ;;; short read $80).
-;;; Uses: A, X, Y, Z.  Cycles per byte taken: 30; per idle poll: 9.
+;;; Uses: A, X, Y, Z.  Cycles per byte taken: 30; per idle poll: about 45.
 		.public		f011_finish_sector
 f011_finish_sector:
+		jsr		busy_start
 		jsr		map_in
 		ldx		#0			; byte of the half
 		ldy		#2			; halves to do
 poll:		lda		FDC_STATA
 		and		#0x20			; EQ: nothing to take
 		beq		take
-		bit		FDC_STATA
+		jsr		still_busy
 		bmi		poll			; busy: wait
 		lda		FDC_STATA		; not busy: the last byte may have come after the EQ poll above, look again
 		and		#0x20
@@ -266,30 +304,174 @@ pad:		nop				; the pointer moves up to 4.75 us after the read
 full:		jsr		wait_not_busy
 ended:		lda		FDC_STATA
 		and		#0x1c			; RNF, CRC, LOST
+		ora		timed_out
 		bne		err
 		tya
 		beq		ok
-		lda		#0x80			; short read without an error flag
-err:		sta		last_error
+		lda		#SHORT_READ		; without an error flag
+err:		pha
 		jsr		map_out
-		jsr		clear_buffer_pointer
-		dec		tries
-		beq		1$			; given up
-		jsr		start_read
-		bra		f011_finish_sector
-1$:		lda		last_error
-		rts
+		pla
+		bra		tried
 ok:		jsr		map_out
 		lda		#0
+tried:
+#ifdef INPUT_TEST
+		ldx		#0
+		jsr		test_status
+#endif
+		cmp		#0
+		beq		2$
+		jsr		next_try
+		bcs		2$			; given up
+		jsr		start_read
+		lbra		f011_finish_sector
+2$:		rts
+
+;;; next_try (private): behind a failed try with the status A. C = 0: there is another one, the head is as it has to be;
+;;; C = 1: no more, A = the status.  Clobbers: A, X.
+next_try:	sta		last_error
+		jsr		clear_buffer_pointer
+		lda		FDC_STATB		; disk in the drive?
+		and		#0x08
+		beq		1$
+		lda		last_error		; an F011 that hangs is not asked again
+		and		#TIMEOUT
+		bne		2$
+		dec		tries
+		beq		2$
+		lda		tries
+		cmp		#TRIES - 2
+		bne		3$
+		jsr		f011_home		; the head may be on another track than we think
+3$:		clc
 		rts
-last_error:	.byte		0
+1$:		lda		#NO_DISK
+		sta		last_error
+2$:		lda		last_error
+		sec
+		rts
+
+#ifdef INPUT_TEST
+;;; test_status (private): the status A of a try, or the one the test wants. X: 0 a read, 1 a write.  Clobbers: A.
+test_status:	pha
+		lda		f011_test_fail
+		beq		1$
+		cpx		f011_test_kind
+		bne		1$
+		lda		f011_test_skip
+		bne		2$
+		dec		f011_test_fail
+		pla
+		lda		f011_test_status
+		rts
+2$:		dec		f011_test_skip
+1$:		pla
+		rts
+#endif
+
+;;; uint8_t f011_write_sector(uint16_t location);   the 512 bytes of the sector buffer go to the disk; location as
+;;; f011_start_sector. The F011's buffer is filled first, so interrupts may come at any time. Returns 0 (A) or the status
+;;; of the last try (RNF $10, CRC $08, LOST $04, write protected $02). What was written is not read back.
+;;; Uses: A, X, Y, Z.  Cycles per byte: 20.
+		.public		f011_write_sector
+f011_write_sector:
+		jsr		take_location
+write_try:	jsr		place_head
+		lda		#0x01			; both buffer pointers to 0,
+		sta		FDC_COMMAND
+		jsr		wait_not_busy
+		lda		#0x00			; and free again: they stay at 0 as long as bit 0 is set
+		sta		FDC_COMMAND
+		jsr		wait_not_busy
+		jsr		map_in
+		ldx		#0
+1$:		lda		WINDOW,x
+		jsr		put_byte
+		bne		1$
+2$:		lda		WINDOW+0x100,x
+		jsr		put_byte
+		bne		2$
+		jsr		map_out
+#ifdef INPUT_TEST
+		lda		#0			; a try that the test lets fail does not write
+		ldx		#1
+		jsr		test_status
+		cmp		#0
+		bne		write_tried
+#endif
+		lda		#0x80			; WTS, buffered, without precompensation as the ROM's DOS
+		sta		FDC_COMMAND
+		jsr		wait_not_busy
+		lda		FDC_STATA
+		and		#0x1e			; RNF, CRC, LOST, write protected
+		ora		timed_out
+write_tried:	cmp		#0
+		beq		3$
+		jsr		next_try
+		bcc		write_try
+		rts
+3$:		jsr		clear_buffer_pointer	; DRQ, which the last byte left set
+		lda		#0
+		rts
+
+;;; put_byte (private): A into the F011's buffer, X on; Z flag set behind byte 255. 15 cycles between two writes are
+;;; needed, call and return give 20.
+put_byte:	sta		FDC_DATA
+		inx
+		rts
 
 control_table:	.byte		0x28, 0x20		; CONTROL: motor, drive 0; bit 3 set = side 0
 
-;;; wait_not_busy (private): until the F011 is not busy.  Keeps A, X, Y.
-wait_not_busy:	bit		FDC_STATA
-		bmi		wait_not_busy
+;;; wait_not_busy (private): until the F011 is not busy, or for BUSY_LIMIT: then the command is cancelled and timed_out
+;;; set.  Keeps A, X, Y.
+wait_not_busy:	jsr		busy_start
+1$:		jsr		still_busy
+		bmi		1$
 		rts
+
+;;; busy_start (private): the limit of still_busy counts from here.  Keeps A, X, Y.
+busy_start:	pha
+		lda		#0
+		sta		busy_polls
+		sta		busy_polls+1
+		sta		busy_polls+2
+		pla
+		rts
+
+clear_timeout:	lda		#0			; (private)
+		sta		timed_out
+		rts
+
+;;; still_busy (private): N = 1: the F011 is busy; N = 0: it is not, or it has been for too long.  Keeps A, X, Y.
+still_busy:	bit		timed_out		; V = 1: given up, N = 0
+		bvs		1$
+		bit		FDC_STATA
+#ifdef INPUT_TEST
+		bmi		2$
+		bit		f011_test_busy
+#endif
+		bpl		1$
+2$:		inc		busy_polls
+		bne		3$
+		inc		busy_polls+1
+		bne		3$
+		inc		busy_polls+2
+		pha
+		lda		busy_polls+2
+		cmp		#BUSY_LIMIT
+		bne		4$
+		lda		#TIMEOUT
+		sta		timed_out
+		lda		#0x00			; CAN
+		sta		FDC_COMMAND
+		pla
+		bit		timed_out		; $40: N = 0
+1$:		rts
+4$:		pla
+3$:		bit		minus			; N = 1
+		rts
+minus:		.byte		0x80
 
 ;;; clear_buffer_pointer (private): one DATA read clears DRQ (else the next read reports LOST), then both buffer
 ;;; pointers to 0.  Clobbers: A.

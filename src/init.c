@@ -137,6 +137,11 @@ void global_init(void)
   // prepare charset
   charset_init();
 
+#ifdef C65
+  // text only and black; in front of the first disk access, which may have to show an error
+  gfx_init();
+#endif
+
   // init diskio module
   diskio_init();
 
@@ -148,12 +153,13 @@ void global_init(void)
   diskio_load_file(0, "M15", (uint8_t __far *)(0x18000)); // load actor drawing code
   diskio_load_file(0, "M16", (uint8_t __far *)(0x1a000)); // load cel decoder code
   diskio_load_file(0, "M17", (uint8_t __far *)(0x1c000)); // load text code
+  diskio_load_file(0, "M18", (uint8_t __far *)(0x1e000)); // load save disk code
   diskio_load_file(0, "M1I", (uint8_t __far *)(0x10200)); // load input code (input_init needs it)
 #else
   diskio_load_file(0, "M10", (uint8_t __far *)(0x11770)); // load gfx2 code
   diskio_load_file(0, "M12", (uint8_t __far *)(0x14000)); // load gfx code
-#endif
   gfx_init();
+#endif
  
   // init input module
   input_init();

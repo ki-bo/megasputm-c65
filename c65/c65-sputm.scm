@@ -13,7 +13,7 @@
 ;;;   $e200-$feff  zdata, C stack; $ff00-$ffef test I/O block (tio.s of the test sources); $fff0-$ffff vectors
 ;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio (carried in the autoboot image at $6000, copied by c65_start);
 ;;;   $14000 gfx; $16000 sound (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor);
-;;;   $1c000 text (code_text); $10200-$1176f input (code_input)
+;;;   $1c000 text (code_text); $1e000 save disk (code_save); $10200-$1176f input (code_input)
 ;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
 ;;;   half 0 (CPUBANK 0): $00000 heap level 1 (64 KB) | $10000 decode work area | $20000 room cache
 ;;;   | $34000 object blocks (from $30000 in rooms up to 102 strips) | $40000-$5ffff VIC window (EXVIC, $d0a0 = $04; CPU $c0000,
@@ -229,6 +229,22 @@
                 )
         )
 
+        ;;;; **** BANKED MEMORY save disk: files on the save disk, check of a saved game ****
+
+        (memory banked-code-10 (address (#x2000 . #x3fff))
+                (scatter-to bank1_e000)
+                (placement-group save-bits
+                        (section
+                                code_save
+                                cdata_save
+                                data_save
+                        )
+                )
+                (placement-group save-nobits
+                        (section bss_save)
+                )
+        )
+
         ;;;; **** BANKED MEMORY sound (SID only) ****
 
         (memory banked-code-5 (address (#x2000 . #x3fff))
@@ -291,6 +307,10 @@
 
         (memory m1-7 (address (#x1c000 . #x1dfff))
                 (section bank1_c000)
+        )
+
+        (memory m1-8 (address (#x1e000 . #x1ffff))
+                (section bank1_e000)
         )
 
 

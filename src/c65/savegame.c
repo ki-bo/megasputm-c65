@@ -1,0 +1,95 @@
+/* Check of a saved game before it is loaded: vm_load_game writes over the game that runs, so a
+ * file that is damaged or none of ours has to be known before.
+ */
+
+#include "actor.h"
+#include "diskio.h"
+#include "save_disk.h"
+#include "vm.h"
+#include <stddef.h>
+#include <stdint.h>
+
+#pragma clang section text="code_save" rodata="cdata_save" data="data_save" bss="bss_save"
+
+#define MAGIC_SIZE 7
+#define PALETTE_SIZE 0x300
+
+static struct object_code *saved_objects[MAX_INVENTORY];
+
+static uint8_t is_complete(const uint8_t *magic, uint8_t version);
+
+/**
+  * @brief Opens a saved game and leaves the read position behind magic and version, at vm_state
+  *
+  * @return 0, or 1 if there is none that can be loaded; the file is closed then
+  *
+  * Code section: code_save
+  */
+uint8_t savegame_open(const char *filename, const uint8_t *magic, uint8_t version)
+{
+  if (diskio_open_for_reading(filename, FILE_TYPE_SEQ)) {
+    return 1;
+  }
+  if (!is_complete(magic, version)) {
+    diskio_close_for_reading();
+    return 1;
+  }
+  diskio_set_read_position(MAGIC_SIZE + 1);
+  return 0;
+}
+
+/** @brief The header is ours, and the parts that vm_save_game writes (vm.c) end where the file ends. */
+static uint8_t is_complete(const uint8_t *magic, uint8_t version)
+{
+  uint16_t size = diskio_get_file_size();
+  uint16_t position = MAGIC_SIZE + 1 + sizeof(vm_state);
+  if (size < position) {
+    return 0;
+  }
+
+  uint8_t header[MAGIC_SIZE + 1];
+  diskio_read(header, sizeof(header));
+  for (uint8_t i = 0; i < MAGIC_SIZE; ++i) {
+    if (header[i] != magic[i]) {
+      return 0;
+    }
+  }
+  if (header[MAGIC_SIZE] != version) {
+    return 0;
+  }
+
+  uint16_t objects_at = MAGIC_SIZE + 1 + offsetof(struct vm, inv_objects);
+  diskio_set_read_position(objects_at);
+  diskio_read((uint8_t *)saved_objects, sizeof(saved_objects));
+  uint16_t left;
+  for (uint8_t i = 0; i < MAX_INVENTORY; ++i) {
+    if (saved_objects[i] == NULL) {
+      continue;
+    }
+    left = size - position;
+    if (left < sizeof(struct object_code)) {
+      return 0;
+    }
+    uint16_t object_size;
+    diskio_set_read_position(position);
+    diskio_read((uint8_t *)&object_size, 2);
+    if (object_size < sizeof(struct object_code) || object_size > left) {
+      return 0;
+    }
+    position += object_size;
+  }
+
+  left = size - position;
+  if (left < sizeof(actors) + 1) {
+    return 0;
+  }
+  position += sizeof(actors);
+  uint8_t num_locked_resources;
+  diskio_set_read_position(position);
+  diskio_read(&num_locked_resources, 1);
+  position += 1;
+  position += num_locked_resources;
+  position += num_locked_resources;
+  position += PALETTE_SIZE;
+  return position == size;
+}

@@ -13,9 +13,17 @@
 void track_buffer_init(void);
 
 /**
+  * @brief Drops all that is held and lends the last three slots (15 KB) to save_disk.c, until the next track_buffer_init
+  */
+void track_buffer_lend(void);
+
+/** @brief 1 from track_buffer_lend to track_buffer_init */
+uint8_t track_buffer_is_lent(void);
+
+/**
   * @brief Copies a sector into the F011 sector buffer if it is held.
   *
-  * @param disk_num Disk number (0-1)
+  * @param disk_num Disk number (0-1, SAVE_DISK)
   * @param track Physical track number (0-79)
   * @param sector Sector of both sides, 0-19
   * @return 1 if the sector was held, else 0

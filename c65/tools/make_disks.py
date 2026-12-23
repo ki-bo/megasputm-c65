@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Conversion tool of the C65 version: writes the two game disks (D81) from the original game data.
 
-  make_disks.py --data DIR [--file NAME=PATH ...] DISK1.D81 DISK2.D81
+  make_disks.py --data DIR [--file NAME=PATH ...] [--save-disk SAVE.D81] DISK1.D81 DISK2.D81
 
 DIR holds the files of the user's own game: the Amiga LFL files in disk1/ and disk2/ (ADF images are not read yet) and
 the disk images of the C64 version (*.d64). --file puts a further file in front on disk 1 (boot program, code banks).
+--save-disk writes an empty 1581 disk too, for saved games (any formatted one will do that is not a game disk).
 
 The LFL files keep their format, but
 - the bytes are plain: the original's ^ 0xff is undone here, the engine copies them by DMA;
@@ -527,10 +528,16 @@ def make_game_disks(files, index):
     return out
 
 
+def make_save_disk():
+    """An empty 1581 disk for saved games. Its name must not be that of the game disks: the engine does not save to those."""
+    return make_d81([], b"ZAK SAVES", b"SV")[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", required=True)
     parser.add_argument("--file", action="append", default=[], metavar="NAME=PATH")
+    parser.add_argument("--save-disk", metavar="PATH")
     parser.add_argument("disk1")
     parser.add_argument("disk2")
     args = parser.parse_args()
@@ -545,6 +552,10 @@ def main():
             f.write(image)
         print("%s: %d blocks free (%d KB)" % (path, free, free * DATA_PER_BLOCK // 1024))
     print("index: %d bytes" % len(index.pack()))
+    if args.save_disk:
+        with open(args.save_disk, "wb") as f:
+            f.write(make_save_disk())
+        print("%s: empty, for saved games" % args.save_disk)
 
 
 if __name__ == "__main__":

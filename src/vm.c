@@ -40,6 +40,7 @@
 #include "walk_box.h"
 #ifdef C65
 #include "c65/gfx_c65.h"
+#include "c65/save_disk.h"
 #endif
 #include <stdint.h>
 #include <stdlib.h>
@@ -1366,23 +1367,32 @@ void vm_insert_savegames_image(void)
 uint8_t vm_savegame_exists(uint8_t slot)
 {
   SAVE_CS_AUTO_RESTORE
-  MAP_CS_DISKIO
+  MAP_CS_SAVE
   savegame_file[8] = slot + 0x30;
   uint8_t exists = diskio_file_exists(savegame_file);
   return exists;
 }
 
+#ifdef C65
+// runs in the bank of the save disk (c65/save_disk.c), code_main is full
+#pragma clang section text="code_save"
+static uint8_t save_game(uint8_t slot)
+{
+#else
 uint8_t vm_save_game(uint8_t slot)
 {
+#endif
   uint8_t version = SAVEGAME_VERSION;
 
   uint8_t   heap_slot;
   uint16_t *locked_resources;
   uint8_t   num_locked_resources;
 
+#ifndef C65
   SAVE_DS_AUTO_RESTORE
   SAVE_CS_AUTO_RESTORE
   MAP_CS_DISKIO
+#endif
 
   heap_slot            = res_reserve_heap(5);
   map_ds_resource(heap_slot);
@@ -1391,6 +1401,7 @@ uint8_t vm_save_game(uint8_t slot)
 
   uint8_t *pal_ptr = NEAR_U8_PTR(RES_MAPPED + 0x200);
 #ifdef C65
+  memset(pal_ptr, 0, 0x300);
   memcpy(pal_ptr, room_palette, 16);     // the palette registers cannot be read
 #else
   memcpy(pal_ptr, (const void *)0xd100, 0x300);
@@ -1423,16 +1434,35 @@ uint8_t vm_save_game(uint8_t slot)
   // write palettes
   diskio_write(res_get_huge_ptr(heap_slot + 2), 0x300);
 
+#ifdef C65
+  uint8_t status = diskio_close_for_writing(savegame_file, FILE_TYPE_SEQ);
+  res_free_heap(heap_slot);
+
+  return status;
+}
+
+#pragma clang section text="code_main"
+uint8_t vm_save_game(uint8_t slot)
+{
+  SAVE_DS_AUTO_RESTORE
+  SAVE_CS_AUTO_RESTORE
+  MAP_CS_SAVE
+  return save_game(slot);
+}
+#else
   diskio_close_for_writing(savegame_file, FILE_TYPE_SEQ);
 
   res_free_heap(heap_slot);
 
   return 0;
 }
+#endif
 
 uint8_t vm_load_game(uint8_t slot)
 {
+#ifndef C65
   uint8_t  magic_hdr[8];
+#endif
   uint8_t  num_locked_resources;
 
   uint8_t      cur_script_id    = vm_state.proc_script_or_object_id[active_script_slot];
@@ -1443,6 +1473,16 @@ uint8_t vm_load_game(uint8_t slot)
   uint8_t     *pal_ptr          = NEAR_U8_PTR(RES_MAPPED + 0x200);
 
   SAVE_CS_AUTO_RESTORE
+  savegame_file[8] = slot + 0x30;
+#ifdef C65
+  // the whole file is read and checked before anything of the game that runs is changed
+  MAP_CS_SAVE
+  if (savegame_open(savegame_file, savegame_magic, SAVEGAME_VERSION)) {
+    res_free_heap(heap_slot);
+    return 1;
+  }
+#endif
+
   MAP_CS_SOUND
   if (use_sid_sounds) {
     c64_stop_all_sounds();
@@ -1451,9 +1491,9 @@ uint8_t vm_load_game(uint8_t slot)
     sound_reset();
   }
 
+#ifndef C65
   MAP_CS_DISKIO
 
-  savegame_file[8] = slot + 0x30;
   diskio_open_for_reading(savegame_file, FILE_TYPE_SEQ);
   diskio_read(magic_hdr, sizeof(magic_hdr));
   for (uint8_t i = 0; i < 7; ++i) {
@@ -1467,10 +1507,11 @@ uint8_t vm_load_game(uint8_t slot)
     diskio_close_for_reading();
     return 1;
   }
+#endif
 
   MAP_CS_MAIN_PRIV
   reset_game_state();
-  MAP_CS_DISKIO
+  MAP_CS_SAVE
 
   // read data from disk
   diskio_read((uint8_t *)&vm_state, sizeof(vm_state));
@@ -1567,7 +1608,15 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk)
   UNMAP_DS
 
   char error_str[81];
+#ifdef C65
+  const char *text = ui_strings[UI_STR_SWITCH_DISK];
+  if (expected_disk == 0) {
+    text = ui_strings[UI_STR_DISK_ERROR]; // not another disk is wanted, this one could not be read (diskio.c)
+  }
+  uint8_t num_chars = sprintf(error_str, text, expected_disk);
+#else
   uint8_t num_chars = sprintf(error_str, ui_strings[UI_STR_SWITCH_DISK], expected_disk);
+#endif
 
   input_key_pressed = 0; // ack the latest key in the queue
   MAP_CS_GFX

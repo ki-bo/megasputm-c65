@@ -12,6 +12,7 @@
 #pragma clang section text="code_diskio" rodata="cdata_diskio" data="data_diskio" bss="bss_diskio"
 
 #define SLOTS 8
+#define LENT_SLOTS 3               // to save_disk.c (save_disk.s has the place)
 #define SLOT_FREE 0xff
 #define SECTORS_PER_SIDE 10
 #define SLOT_PAGES 20             // 10 sectors of 512 bytes
@@ -24,6 +25,7 @@ extern void f011_start_sector(uint16_t location);
 extern uint8_t f011_finish_sector(void);
 extern uint8_t f011_read_sector(uint16_t location);
 
+static uint8_t slots;              // in use: SLOTS, less while some are lent
 static uint8_t slot_disk[SLOTS];
 static uint8_t slot_side[SLOTS];   // track * 2 + side
 static uint8_t slot_order[SLOTS];  // slot numbers, the one used last first
@@ -45,6 +47,18 @@ void track_buffer_init(void)
     slot_disk[i] = SLOT_FREE;
     slot_order[i] = i;
   }
+  slots = SLOTS;
+}
+
+void track_buffer_lend(void)
+{
+  track_buffer_init();
+  slots = SLOTS - LENT_SLOTS;        // the order begins with the lower slots
+}
+
+uint8_t track_buffer_is_lent(void)
+{
+  return slots != SLOTS;
 }
 
 uint8_t track_buffer_get(uint8_t disk_num, uint8_t track, uint8_t sector)
@@ -55,7 +69,7 @@ uint8_t track_buffer_get(uint8_t disk_num, uint8_t track, uint8_t sector)
     ++disk_side;
   }
 
-  for (uint8_t i = 0; i < SLOTS; ++i) {
+  for (uint8_t i = 0; i < slots; ++i) {
     uint8_t slot = slot_order[i];
     if (slot_disk[slot] == disk_num && slot_side[slot] == disk_side) {
       use_slot(i);
@@ -77,7 +91,7 @@ uint8_t track_buffer_read(uint8_t disk_num, uint8_t track, uint8_t sector)
   }
 
   // the slot not used for the longest time
-  uint8_t slot = slot_order[SLOTS - 1];
+  uint8_t slot = slot_order[slots - 1];
   slot_disk[slot] = SLOT_FREE;
 
   uint8_t status = 0;

@@ -45,6 +45,7 @@
 #include "c65/gfx_c65.h"
 #include "c65/res_cache.h"
 #include "memory.h"
+#include "c65/save_disk.h"
 #include "c65/track_buffer.h"
 extern uint8_t fdc_data(void);
 extern void fdc_set_block(uint8_t odd);
@@ -54,7 +55,9 @@ extern void f011_motor_on(void);
 extern void f011_motor_off(void);
 extern void f011_home(void);
 extern uint8_t f011_read_sector(uint16_t location);
+extern uint8_t f011_write_sector(uint16_t location);
 extern const uint8_t res_heap_bank; // res_cache.s: DMA address bits 16-23 of the resource heap
+extern const uint32_t dialog_matrix; // res_cache.s: DMA address of the dialog's screen codes
 #define FDC_DATA fdc_data()
 #else
 #define FDC_DATA FDC.data
@@ -261,6 +264,10 @@ static void locate_resource(uint8_t room_id, uint16_t offset);
 static void load_next_file_block(void);
 static void read_bytes(uint8_t *target, uint16_t size);
 static uint8_t side_is_known(uint8_t disk_num, uint8_t track, uint8_t physical_sector);
+static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sector);
+static uint8_t load_file_blocks(uint8_t disk_num, uint8_t __far *address);
+static void prompt_for_disk(uint8_t disk_num);
+static void wait_and_retry(void);
 #else
 static void read_directory(uint8_t disk_num);
 static void seek_to(uint16_t offset);
@@ -370,9 +377,6 @@ uint8_t diskio_load_index(void)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_DISKIO
-
-  // at this point, gfx should be initialised, so we can enable prompt for disk change
-  enable_prompt_for_disk_change = 1;
 
   uint8_t header[INDEX_HEADER_SIZE];
   open_index();
@@ -672,12 +676,14 @@ void diskio_insert_savegames_image(void)
 #endif
 }
 
+#ifndef C65 // the files of the save disk: c65/save_disk.c
 uint8_t diskio_file_exists(const char *filename)
 {
   search_file(filename, 0x81);
   release_drive();
   return next_track != 0;
 }
+#endif // !C65
 
 /**
   * @brief Loads a file from disk into memory.
@@ -689,15 +695,20 @@ uint8_t diskio_file_exists(const char *filename)
   */
 void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *address)
 {
+#ifdef C65
+  while (1) {
+    directory_disk_num = disk_num;
+    search_file(filename, 0x82);
+    directory_disk_num = 0xff;
+    if (next_track != 0 && load_file_blocks(disk_num, address)) {
+      break;
+    }
+    wait_and_retry(); // no such file, or its chain is broken: a disk that is not good
+  }
+#else
   check_and_prompt_for_disk(disk_num);
 
-#ifdef C65
-  directory_disk_num = disk_num;
-#endif
   search_file(filename, 0x82);
-#ifdef C65
-  directory_disk_num = 0xff;
-#endif
   
   if (next_track == 0) {
     disk_error(ERR_FILE_NOT_FOUND);
@@ -707,16 +718,7 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
 
   while (next_track != 0) {
     load_block(disk_num, next_track, next_block);
-#ifdef C65
-    // the sector buffer is chip RAM ($10000, 2 link bytes); a far destination above $18000 would be the heap,
-    // so the code banks there are copied by a DMA job to chip RAM
-    uint32_t chip_src = 0x10002;
-    if (next_block % 2 != 0) {
-      chip_src = 0x10102;
-    }
-#else
     __auto_type src_addr = (void __far *)((next_block % 2 == 0 ? 0xffd6c02 : 0xffd6d02));
-#endif
 
     next_track = FDC_DATA;
     next_block = FDC_DATA;
@@ -724,16 +726,51 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
     if (next_track == 0) {
       count = next_block - 1;
     }
-#ifdef C65
-    dma_copy_job(chip_src, (uint32_t)address, count);
-#else
     memcpy_far(address, src_addr, count);
-#endif
     address += 254;
   }
+#endif
   
   release_drive();
 }
+
+#ifdef C65
+/**
+  * @brief Loads the blocks of a file from next_track, next_block on
+  *
+  * @return 1 if the whole chain was good
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static uint8_t load_file_blocks(uint8_t disk_num, uint8_t __far *address)
+{
+  uint8_t count = 254;
+
+  while (next_track != 0) {
+    if (next_track > 80 || next_block > 39) {
+      return 0;
+    }
+    load_block(disk_num, next_track, next_block);
+    // the sector buffer is chip RAM ($10000, 2 link bytes); a far destination above $18000 would be the heap,
+    // so the code banks there are copied by a DMA job to chip RAM
+    uint32_t chip_src = 0x10002;
+    if (next_block % 2 != 0) {
+      chip_src = 0x10102;
+    }
+
+    next_track = FDC_DATA;
+    next_block = FDC_DATA;
+
+    if (next_track == 0) {
+      count = next_block - 1;
+    }
+    dma_copy_job(chip_src, (uint32_t)address, count);
+    address += 254;
+  }
+  return 1;
+}
+#endif
 
 /**
   * @brief Loads the global game objects from disk into memory.
@@ -746,6 +783,9 @@ void diskio_load_file(uint8_t disk_num, const char *filename, uint8_t __far *add
 void diskio_load_game_objects(void)
 {
 #ifdef C65
+  // the first call of vm_mainloop: from here on the VM and its input can show a prompt
+  enable_prompt_for_disk_change = 1;
+
   uint8_t header[INDEX_HEADER_SIZE];
   open_index();
   read_bytes(header, INDEX_HEADER_SIZE);
@@ -1024,6 +1064,7 @@ void diskio_continue_resource_loading(uint8_t __huge *target_ptr)
   release_drive();
 }
 
+#ifndef C65 // the files of the save disk: c65/save_disk.c
 void diskio_open_for_reading(const char *filename, uint8_t file_type)
 {
   search_file(filename, file_type);
@@ -1072,7 +1113,6 @@ void diskio_close_for_reading(void)
   release_drive();
 }
 
-#ifndef C65 // saves: later, stubs in link/stubs_later.s until then
 void diskio_open_for_writing(void)
 {
   // allocating 4 blocks (2 for bam and 2 as sector write buffers)
@@ -1391,7 +1431,9 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
     if (!disk_found) {
 #ifdef C65
       track_buffer_init(); // the disk is changed
-#endif
+      prompt_for_disk(disk_num + 1);
+      prepare_drive();     // the motor stopped meanwhile
+#else
       if (enable_prompt_for_disk_change) {
         uint8_t drive_in_use_save = drive_in_use;
         drive_in_use = 0;
@@ -1401,6 +1443,7 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
       else {
         disk_error(ERR_WRONG_DISK);
       }
+#endif
     }
   }
 
@@ -1409,6 +1452,92 @@ static void check_and_prompt_for_disk(uint8_t disk_num)
   disk_unverified = 0;
 #endif
 }
+
+#ifdef C65
+#define KEYBOARD_COLUMN (*(volatile uint8_t *)0xdc00)
+#define KEYBOARD_ROWS (*(volatile uint8_t *)0xdc01)
+#define KEY_RETURN_ROW 0x02          // in column 0
+#define DIALOG_CHARS 40
+#define DISKIO_BANK_OFFSET 0x10000UL // this bank runs at $2000 and lies at chip $12000
+
+// screen codes, in English: the language comes with the index
+static const char start_up_texts[3][DIALOG_CHARS + 1] = {
+  "Disk error.  Press RETURN to try again. ",
+  "Please Insert Disk 1.  Press RETURN     ",
+  "                                        "
+};
+
+/** @brief Shows a line of start_up_texts by DMA: the text bank may not be loaded yet, and no interrupts run. */
+static void start_up_text(uint8_t number)
+{
+  const char *text = start_up_texts[number];
+  uint32_t src = (uint16_t)text + DISKIO_BANK_OFFSET;
+  dma_copy_job(src, dialog_matrix, DIALOG_CHARS);
+}
+
+/** @brief Waits until RETURN is pressed and released; the keyboard is read here as the VM's input does not run yet. */
+static void start_up_wait_for_return(void)
+{
+  uint8_t rows;
+  KEYBOARD_COLUMN = 0xfe;
+  do {
+    rows = KEYBOARD_ROWS;
+  }
+  while (rows & KEY_RETURN_ROW);
+  do {
+    rows = KEYBOARD_ROWS;
+  }
+  while (!(rows & KEY_RETURN_ROW));
+}
+
+/**
+  * @brief Shows a message in the dialog line and waits for RETURN
+  *
+  * @param disk_num 1, 2: the disk to insert; 0: the disk could not be read
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static void prompt_for_disk(uint8_t disk_num)
+{
+  if (enable_prompt_for_disk_change) {
+    drive_in_use = 0;
+    vm_handle_error_wrong_disk(disk_num);
+    return;
+  }
+  // start-up (global_init, main): only disk 1 is asked for
+  led_and_motor_off();
+  start_up_text(disk_num);
+  start_up_wait_for_return();
+  start_up_text(2);
+}
+
+/**
+  * @brief Reports a read error to the player; when it returns the drive starts afresh
+  *
+  * The disk may be another one now. The head goes back to track 0, all disk sides held are dropped and the next read
+  * checks the disk.
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static void wait_and_retry(void)
+{
+  prompt_for_disk(0);
+  led_and_motor_off();
+  prepare_drive();
+  f011_home();
+  track_buffer_init();
+  current_disk = 0xff;
+  last_disk = 0xff;
+}
+
+/** @brief wait_and_retry for c65/save_disk.c, through map.s */
+void save_drive_retry(void)
+{
+  wait_and_retry();
+}
+#endif
 
 static uint8_t check_disk(uint8_t disk_num)
 {
@@ -1455,11 +1584,14 @@ static uint8_t check_disk(uint8_t disk_num)
   */
 static void open_index(void)
 {
-  directory_disk_num = 0;
-  search_file("00.LFL", FILE_TYPE_PRG);
-  directory_disk_num = 0xff;
-  if (next_track == 0) {
-    disk_error(ERR_LFL_FILE_NOT_FOUND);
+  while (1) {
+    directory_disk_num = 0;
+    search_file("00.LFL", FILE_TYPE_PRG);
+    directory_disk_num = 0xff;
+    if (next_track != 0) {
+      break;
+    }
+    wait_and_retry();
   }
   file_disk_num = 0;
   load_next_file_block();
@@ -1737,6 +1869,10 @@ static void search_file(const char *filename, uint8_t file_type)
   {
     // debug_out("sr %d dcs%d dcp%lx", sectors_read, dir_cache_sectors, (uint32_t)dir_cache_ptr);
 #ifdef C65
+    if (next_track > 80 || next_block > 39) {
+      next_track = 0; // not a directory: the caller reports that the file is not there
+      return;
+    }
     load_block(directory_disk_num, next_track, next_block);
 #else
     if (sectors_read < dir_cache_sectors) {
@@ -1928,57 +2064,15 @@ static void set_fdc_swap(uint8_t block)
 static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
 {
   if (track == 0 || track > 80 || block > 39) {
-    disk_error(ERR_INVALID_DISK_LOCATION);
+    disk_error(ERR_INVALID_DISK_LOCATION); // search_file and load_file_blocks have checked what comes from the disk
   }
 
   uint8_t physical_sector = block / 2; // 0-19, side 1 from 10 on
   --track; // logical track numbers are 1-80, physical track numbers are 0-79
 
   if (disk_num != last_disk || track != last_physical_track || physical_sector != last_physical_sector) {
-    // the disk number 0xff reads the disk that is in the drive, past the track buffer (disk check, saves)
-    uint8_t use_buffer = disk_num < MAX_DISKS;
-    uint8_t found = 0;
-    if (use_buffer) {
-      found = track_buffer_get(disk_num, track, physical_sector);
-    }
-    if (!found) {
-      uint8_t status;
-      prepare_drive();
-      if (use_buffer) {
-        if (current_disk != disk_num) {
-          check_and_prompt_for_disk(disk_num);
-          prepare_drive(); // the prompt lets the motor stop
-        }
-        status = track_buffer_read(disk_num, track, physical_sector);
-        if (disk_unverified) {
-          // the first read since the motor stood: the side itself tells if this is still the disk, without a way to track 40
-          uint8_t known = 0;
-          if (status == 0) {
-            known = side_is_known(disk_num, track, physical_sector);
-          }
-          disk_unverified = 0;
-          if (!known) {
-            track_buffer_init();
-            current_disk = 0xff;
-            check_and_prompt_for_disk(disk_num);
-            prepare_drive();
-            status = track_buffer_read(disk_num, track, physical_sector);
-          }
-        }
-      }
-      else {
-        uint16_t location = make16(physical_sector, track);
-        status = f011_read_sector(location);
-      }
-      if (status != 0) {
-        if (status & 0x10) { // RNF
-          disk_error(ERR_SECTOR_NOT_FOUND);
-        }
-        disk_error(ERR_SECTOR_DATA_CORRUPT);
-      }
-
-      // reset jiffy counter for drive access check
-      jiffies_elapsed_since_last_drive_access = 0;
+    while (read_sector(disk_num, track, physical_sector) != 0) {
+      wait_and_retry(); // after 4 tries of the F011 layer: the player is asked, as often as it fails
     }
   }
 
@@ -1987,6 +2081,52 @@ static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
   last_physical_sector = physical_sector;
 
   fdc_set_block(block & 1);
+}
+
+/**
+  * @brief Reads a sector of a disk into the F011 sector buffer, from the track buffer if it is held there
+  *
+  * @param disk_num The disk is checked and asked for; 0xff: the disk that is in the drive, past the track buffer (disk check)
+  * @return 0 or the F011 status; no part of what was read counts as valid then
+  *
+  * Code section: code_diskio
+  * Private function
+  */
+static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sector)
+{
+  uint8_t status;
+  uint8_t use_buffer = disk_num < MAX_DISKS;
+
+  if (use_buffer) {
+    if (track_buffer_get(disk_num, track, physical_sector)) {
+      return 0;
+    }
+  }
+  prepare_drive();
+  jiffies_elapsed_since_last_drive_access = 0;
+  if (!use_buffer) {
+    uint16_t location = make16(physical_sector, track);
+    return f011_read_sector(location);
+  }
+
+  if (current_disk != disk_num) {
+    check_and_prompt_for_disk(disk_num);
+    prepare_drive(); // the prompt lets the motor stop
+  }
+  status = track_buffer_read(disk_num, track, physical_sector);
+  if (status == 0 && disk_unverified) {
+    // the first read since the motor stood: the side itself tells if this is still the disk, without a way to track 40
+    uint8_t known = side_is_known(disk_num, track, physical_sector);
+    disk_unverified = 0;
+    if (!known) {
+      track_buffer_init();
+      current_disk = 0xff;
+      check_and_prompt_for_disk(disk_num);
+      prepare_drive();
+      status = track_buffer_read(disk_num, track, physical_sector);
+    }
+  }
+  return status;
 }
 
 /**
@@ -2030,6 +2170,74 @@ void diskio_expect_room(uint8_t room_id)
   prepare_drive();
   release_drive();
   jiffies_elapsed_since_last_drive_access = 0;
+}
+
+/**
+  * @brief The drive goes to save_disk.c, which reads and writes the disk that is in it, whatever disk that is
+  *
+  * Called through map.s, as the next three functions.
+  *
+  * @param keep_sides 1: disk sides read since the motor runs are still good; 0: all sides are read again, and the last
+  *                   slots of the track buffer are the caller's until save_drive_close
+  *
+  * Code section: code_diskio
+  */
+void save_drive_open(uint8_t keep_sides)
+{
+  if (!keep_sides) {
+    track_buffer_lend();
+  }
+  else if (!drive_spinning) {
+    track_buffer_init();
+  }
+  current_disk = 0xff;                // the next read of the game checks its disk
+  last_physical_track = 0xff;
+  prepare_drive();
+}
+
+/**
+  * @brief The drive is the game's again
+  *
+  * Code section: code_diskio
+  */
+void save_drive_close(void)
+{
+  if (track_buffer_is_lent()) {
+    track_buffer_init();
+  }
+  jiffies_elapsed_since_last_drive_access = 0;
+  release_drive();
+}
+
+/**
+  * @brief A sector of the save disk into the F011 sector buffer
+  *
+  * @param track Logical track number (1-80)
+  * @param sector Sector of both sides, 0-19
+  * @return 0 or the F011 status
+  *
+  * Code section: code_diskio
+  */
+uint8_t save_drive_read(uint8_t track, uint8_t sector)
+{
+  --track;
+  if (track_buffer_get(SAVE_DISK, track, sector)) {
+    return 0;
+  }
+  return track_buffer_read(SAVE_DISK, track, sector);
+}
+
+/**
+  * @brief The F011 sector buffer to a sector of the save disk; what the track buffer holds of that disk is dropped
+  *
+  * Code section: code_diskio
+  */
+uint8_t save_drive_write(uint8_t track, uint8_t sector)
+{
+  --track;
+  track_buffer_lend();
+  uint16_t location = make16(sector, track);
+  return f011_write_sector(location);
 }
 #else
 static void load_block(uint8_t disk_num, uint8_t track, uint8_t block)
@@ -2357,7 +2565,7 @@ static void led_and_motor_off(void)
 #endif
 }
 
-#ifndef C65 // saves: later
+#ifndef C65 // the writer of the C65 is c65/save_disk.c
 static uint16_t allocate_sector(uint8_t start_track)
 {
   uint8_t track     = start_track;

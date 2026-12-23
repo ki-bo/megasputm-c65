@@ -51,8 +51,8 @@ clib: $(CLIB)
 # the whole engine: every C unit MEGASPUTM's main needs, our start-up, irq.s and random.s (src/c65/), the memory map
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
 FULL_C   = actor charset diskio index init inventory main resource script ui_strings util vm walk_box map
-FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache sound
-FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_light.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/sound_c65.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
+FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache save_disk sound
+FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_light.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/save_disk.o $(OUT)/full/savegame.o $(OUT)/full/sound_c65.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
@@ -73,6 +73,10 @@ $(OUT)/full/gfx_cel.o: $(SRC)/c65/gfx_cel.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gf
 $(OUT)/full/res_cache.o: $(SRC)/c65/res_cache.c $(SRC)/c65/res_cache.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/track_buffer.o: $(SRC)/c65/track_buffer.c $(SRC)/c65/track_buffer.h $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/save_disk.o: $(SRC)/c65/save_disk.c $(SRC)/c65/save_disk.h $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+$(OUT)/full/savegame.o: $(SRC)/c65/savegame.c $(SRC)/c65/save_disk.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/sound_c65.o: $(SRC)/c65/sound_c65.c $(SRC)/c65/sound_c65.h $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
@@ -105,14 +109,14 @@ full: flagscheck $(OUT)/engine.elf
 	python3 -I $(T)/elf_images.py $(OUT)/engine.elf $(OUT)/engine
 
 # the game disks, written by the conversion tool: disk 1 = AUTOBOOT.C65 (the boot image, diskio inside), the
-# code banks as files M01 ... M1I, our index and its share of the LFL files; disk 2 = the other LFL files. GAMEDATA: the user's game, gamedata/zak by default
+# code banks as files M01 ... M1I, our index and its share of the LFL files; disk 2 = the other LFL files; zaksave.d81 an empty disk for saved games. GAMEDATA: the user's game, gamedata/zak by default
 # (disk1/, disk2/ with the Amiga LFL files, the D64s of the C64 version). make c65_disks (RELEASE as make c65).
 GAMEDATA ?= $(SPEC)/gamedata/zak
-BANK_FILES = M01:m0-1 M02:m0-2 M03:m0-3 M12:m1-2 M14:m1-4 M15:m1-5 M16:m1-6 M17:m1-7 M1I:m1-0i
+BANK_FILES = M01:m0-1 M02:m0-2 M03:m0-3 M12:m1-2 M14:m1-4 M15:m1-5 M16:m1-6 M17:m1-7 M18:m1-8 M1I:m1-0i
 disks: full
 	python3 -I $(T)/make_disks.py --data $(GAMEDATA) --file AUTOBOOT.C65=$(OUT)/engine.prg \
 	  $(foreach b,$(BANK_FILES),--file $(word 1,$(subst :, ,$(b)))=$(OUT)/engine_$(word 2,$(subst :, ,$(b))).raw) \
-	  $(OUT)/zak1.d81 $(OUT)/zak2.d81
+	  --save-disk $(OUT)/zaksave.d81 $(OUT)/zak1.d81 $(OUT)/zak2.d81
 
 # test images: the engine image with a test source of $(TESTS) in place of main.c
 $(OUT)/full/tio.o: $(TESTS)/tio.s

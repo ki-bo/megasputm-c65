@@ -1,0 +1,23 @@
+/* Files on the save disk of the C65: what save_disk.c has besides the functions of diskio.h
+ * that it replaces.
+ */
+
+#pragma once
+
+#include <stdint.h>
+
+#define SAVE_DISK 0xfe               // disk number of the save disk in the track buffer
+
+// save_disk.c, code_save
+void diskio_set_read_position(uint16_t position);
+uint16_t diskio_get_file_size(void);
+
+// savegame.c, code_save
+uint8_t savegame_open(const char *filename, const uint8_t *magic, uint8_t version);
+
+// diskio.c, code_diskio, called through map.s from the bank of save_disk.c
+void save_drive_open_far(uint8_t keep_sides);
+void save_drive_close_far(void);
+void save_drive_retry_far(void);     // message and RETURN; the drive has to be opened again
+uint8_t save_drive_read_far(uint8_t track, uint8_t sector);
+uint8_t save_drive_write_far(uint8_t track, uint8_t sector);

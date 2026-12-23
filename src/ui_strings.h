@@ -29,6 +29,9 @@ enum {
   UI_STR_PAUSED,
   UI_STR_SWITCH_DISK,
   UI_STR_RESTART,
+#ifdef C65
+  UI_STR_DISK_ERROR,
+#endif
   UI_STR_COUNT
 };
 

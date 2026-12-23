@@ -7,7 +7,8 @@
  * Room entry decodes all strips of the room (image planes and mask, strip.s) into the room cache in the REC: a strip
  * is 8 pixel columns; plane p (0-3 image, 4 mask) holds 16 cell rows of W cells of 8 bytes, the strip s in cell
  * column s (C = W: Zak's widest room has 120 strips, 76,800 bytes). The planes 0-3 lie in the first
- * 64 KB bank of the cache block, the mask plane starts the second (a DMA job never crosses a bank).
+ * 64 KB bank of the cache block. The mask plane follows them up to 102 strips and leaves the second bank to the objects
+ * (gfx_obj.c); in a wider room it starts the second bank (a DMA job never crosses a bank).
  * The cache is the canvas of the objects (gfx_obj.c); the picture unit (gfx_picture.c) copies its window to the display.
  * gfx_update_main_screen asks the line 252 handler for the flip, which brings the room colours too (palette.s).
  *
@@ -138,8 +139,14 @@ static void cache_init(uint8_t strips)
     cache_bank[p] = gfx_bank_cache;
     cache_base[p] = plane_size * p;
   }
-  cache_bank[4] = gfx_bank_cache + 1;
-  cache_base[4] = 0;
+  if (strips <= MASK_BEHIND_STRIPS) {
+    cache_bank[4] = gfx_bank_cache;
+    cache_base[4] = plane_size * 4;
+  }
+  else {
+    cache_bank[4] = gfx_bank_cache + 1;
+    cache_base[4] = 0;
+  }
   for (uint16_t i = 0; i < (MAX_STRIPS + 1) * ENTRY_SIZE; ++i) {
     strip_table[i] = 0;
   }

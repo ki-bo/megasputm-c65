@@ -52,7 +52,7 @@ clib: $(CLIB)
 # c65-sputm.scm; units that are not written yet are stubs (link/stubs_later.s)
 FULL_C   = actor charset diskio index init inventory main resource script ui_strings util vm walk_box map
 FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache
-FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
+FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_light.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
 $(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
@@ -65,6 +65,8 @@ $(OUT)/full/gfx_cmap.o: $(SRC)/c65/gfx_cmap.c $(wildcard $(SRC)/*.h) $(SRC)/c65/
 $(OUT)/full/gfx_actor.o: $(SRC)/c65/gfx_actor.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
 $(OUT)/full/gfx_picture.o: $(SRC)/c65/gfx_picture.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
+$(OUT)/full/gfx_light.o: $(SRC)/c65/gfx_light.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
 $(OUT)/full/gfx_cel.o: $(SRC)/c65/gfx_cel.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))

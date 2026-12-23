@@ -410,6 +410,11 @@ __task void vm_mainloop(void)
 
     uint8_t flashlight_on = VAR_DIRECT8(VAR_CURRENT_LIGHTS) == 12;
     //debug_out("Flashlight on: %d", flashlight_on);
+#ifdef C65
+    if (flashlight_on) {
+      gfx2_update_flashlight(); // a moved light sets the actors flag: the actor pass makes the picture
+    }
+#endif
 
     if (screen_update_needed) {
       //VICIV.bordercol = 0x01;
@@ -486,6 +491,7 @@ __task void vm_mainloop(void)
       screen_update_needed = 0;
     }
 
+#ifndef C65
     if (flashlight_on) {
       //VICIV.bordercol = 0x01;
       MAP_CS_GFX2
@@ -494,6 +500,7 @@ __task void vm_mainloop(void)
       //VICIV.bordercol = 0x00;
       //gfx_flashlight_irq_update(1);
     }
+#endif
 
     update_sentence_highlighting();
     update_verb_highlighting();

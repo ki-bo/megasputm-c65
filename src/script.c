@@ -2613,9 +2613,11 @@ static void lights(void)
   uint8_t y = read_byte();
   uint8_t z = read_byte();
 
+#ifdef C65
+  fwd_gfx_lights();
+#endif
   if (!z) {
 #ifdef C65
-    fwd_gfx_lights();
     if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) == x) { // the original redraws on every lights op
       vm_update_bg();
       vm_update_actors();

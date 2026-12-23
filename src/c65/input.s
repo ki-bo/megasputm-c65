@@ -8,7 +8,7 @@
 ;;; $d610 queue: every frame the nine columns are read, a new press gives its code from two tables (plain, shifted), one
 ;;; key at a time while `input_key_pressed` is unread. Cursor keys move the cursor (4 pixels a frame; SHIFT inverts: the
 ;;; C65's up and left keys are down and right with right shift), TAB is the left button (RETURN is a game key).
-;;; Cursor: hardware sprite 0, the cross of gfx.c, hotspot 7, 7, data and pointer in the VIC window (matrix $0800 + $3f8).
+;;; Cursor: hardware sprite 0, the cross of gfx.c, hotspot 7, 7, data and pointer in the VIC window (matrix + $3f8, both matrices).
 ;;; INPUT_TEST (development builds): `input_test_*` replace what the hardware gives.
 
 		.rtmodel	cpu, "*"
@@ -22,9 +22,10 @@ INPUT_BUTTON_LEFT:	.equ		1			; input.h
 HOTSPOT_OFFSET_X:	.equ		7
 HOTSPOT_OFFSET_Y:	.equ		7
 SPRITE_X_OFFSET:	.equ		24 - HOTSPOT_OFFSET_X	; the left edge of the display is sprite x 24
-SPRITE_Y_OFFSET:	.equ		50 - HOTSPOT_OFFSET_Y	; PAL (gfx.c: ntsc 26)
+SPRITE_Y_OFFSET:	.equ		51 - HOTSPOT_OFFSET_Y	; PAL: y 0 is line 52, the first of the dialog
 KEY_STEP:		.equ		4			; pixels a frame of a cursor key (the joystick: 2)
-SPRITE_POINTER_AT:	.equ		0x0bf8			; window A: the sprite pointers (matrix $0800 + $3f8)
+SPRITE_POINTER_AT:	.equ		0x0bf8			; window A: the sprite pointers of the dialog's matrix ($0800 + $3f8)
+SPRITE_POINTER_BOTTOM:	.equ		0x3bf8			; and of the matrix below the room ($3800 + $3f8)
 SPRITE_DATA_AT:		.equ		0x0c00			; pointer value $30
 KEY_OVERRIDE:		.equ		0xff			; code table value: the override key (RUN/STOP, ESC, F4); no key code is $ff (F5 is 3)
 
@@ -462,8 +463,8 @@ cursor_flags:	lda		ui_state
 		rts
 
 ;;; void gfx_update_cursor(uint8_t snail_override);   (gfx.c:1654) Sprite 0 at the cursor, off without
-;;; UI_FLAGS_ENABLE_CURSOR; the colour rotates 8, 7, 15, 7 every 8 frames. The snail cursor is not ported (the argument is
-;;; ignored).  Uses: A, X.
+;;; UI_FLAGS_ENABLE_CURSOR; the colour goes on every 8 frames as in gfx.c, but fades grey and white (cursor_color). The snail
+;;; cursor is not ported (the argument is ignored).  Uses: A, X.
 		.public		gfx_update_cursor
 gfx_update_cursor:
 		jsr		cursor_flags
@@ -482,7 +483,10 @@ gfx_update_cursor:
 		clc
 		adc		#SPRITE_Y_OFFSET
 		sta		VIC_SPRITE_Y
-		lda		cursor_frames
+		lda		cursor_frames		; a new colour in one frame of 8
+		inc		cursor_frames
+		bit		#7
+		bne		2$
 		lsr		a
 		lsr		a
 		lsr		a
@@ -490,14 +494,14 @@ gfx_update_cursor:
 		tax
 		lda		cursor_color,x
 		sta		VIC_SPRITE_COLOR
-		inc		cursor_frames
+2$:
 		lda		#1
 		sta		VIC_SPRITE_ENABLE
 		rts
 
 		.section	cdata_input
 bit_mask:	.byte		0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80
-cursor_color:	.byte		8, 7, 15, 7		; gfx.c cursor_color_rotate (palette entries 0-15)
+cursor_color:	.byte		12, 15, 1, 15		; grey, light grey, white, light grey of the ROM palette
 
 ;;; Key codes by key number (column * 8 + row), as input.c's handle_keyboard gives them: letters $61-$7a, F1 1, F3 2,
 ;;; F5 3, F7 4, F9 5, SHIFT F7 (F8) 8, HELP $1f, RETURN $0d, SPACE $20, < > $3c $3e (SHIFT , and .), $ff = the override
@@ -566,6 +570,11 @@ input_init:	lda		#0
 		lda		#.byte1 sprite_job
 		sta		zp:_Zp+1
 		jsr		dma_trigger
+		lda		#.byte0 pointer_job
+		sta		zp:_Zp
+		lda		#.byte1 pointer_job
+		sta		zp:_Zp+1
+		jsr		dma_trigger
 		lda		#1
 		sta		input_ready
 		rts
@@ -576,6 +585,15 @@ sprite_job:	.byte		0			; COPY sprite_image to window A at SPRITE_POINTER_AT (F01
 		.word		sprite_image
 		.byte		0
 		.word		SPRITE_POINTER_AT
+		.byte		.byte2 win_a_dma
+		.byte		0
+		.word		0
+
+pointer_job:	.byte		0			; COPY the 8 pointers to the matrix below the room
+		.word		8
+		.word		sprite_image
+		.byte		0
+		.word		SPRITE_POINTER_BOTTOM
 		.byte		.byte2 win_a_dma
 		.byte		0
 		.word		0

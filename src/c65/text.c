@@ -2,11 +2,11 @@
  *
  * Replaces the text functions of gfx.c (gfx_print_dialog :1070, gfx_print_interface_text :1601,
  * gfx_change_interface_text_style :1620, gfx_clear_dialog :1050, gfx_clear_sentence, gfx_clear_verbs,
- * gfx_clear_inventory :1631-1646) behind gfx.h. The text screen is the VIC window's matrix (40 x 25 screen codes, window A
- * $0800) and colour data (window B $f800), both written by DMA: the MEGA65's screen RAM has 120 characters a
+ * gfx_clear_inventory :1631-1646) behind gfx.h. The text screen is two matrices of the VIC window (40 screen codes a
+ * row, window A: $0800 the dialog, $3800 the rows below the room) and the colour data (window B $f800), all written by DMA: the MEGA65's screen RAM has 120 characters a
  * row, 16 bit each, with the colour in colour RAM. Rows 0-1 are the dialog, 18 the sentence, 19-21 the verbs, 22-23 the
- * inventory (gfx.c:42-48). The game's rows 2 and up are matrix rows one lower: the black line below the dialog takes
- * matrix row 2, so the sentence is matrix row 19. Row 24 is not shown. Text colours are the engine's EGA indices (gfx.h text_color); the text rows use the VIC-III
+ * inventory (gfx.c:42-48). The game's rows 18 and up are matrix rows one lower: the black line below the room takes
+ * matrix row 18, so the sentence is matrix row 19. Row 24 is not shown. Text colours are the engine's EGA indices (gfx.h text_color); the text rows use the VIC-III
  * palette entries 0-15, so each index goes to the nearest of them (text_colour_map).
  *
  * Code section: code_text, the text bank (chip $1c000, c65-sputm.scm); the callers reach it through the forwarders of
@@ -31,7 +31,8 @@
 #define SENTENCE_ROW    18            // game rows (gfx.c:42-48)
 #define VERBS_ROW       19
 #define INVENTORY_ROW   22
-#define MATRIX          0x0800        // window A: screen codes (display.s)
+#define MATRIX_TOP      0x0800        // window A: screen codes of the dialog (display.s)
+#define MATRIX_BOTTOM   0x3800        // window A: screen codes of the rows below the room
 #define COLOURS         0xf800        // window B: colour data
 #define BLANK           0x20          // screen code of a space (MEGASPUTM clears with code 0, redefined blank by charset.c)
 
@@ -51,7 +52,8 @@ static const uint8_t text_colour_map[16] = {
   0, 6, 5, 3, 2, 4, 9, 15, 12, 14, 5, 3, 10, 4, 7, 1
 };
 
-// matrix offset of the start of each game row: rows 0-1 are matrix rows 0-1, row n from 2 on is matrix row n + 1
+// matrix offset of the start of each game row: rows 0-1 are matrix rows 0-1, row n from 18 on is matrix row n + 1; the
+// rows between are the room's (never printed)
 static const uint16_t text_row_offset[TEXT_ROWS] = {
   0, 40, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600, 640, 680, 720, 760, 800, 840, 880, 920, 960
 };
@@ -74,10 +76,19 @@ static void text_run(uint8_t command, uint16_t count, uint16_t source, uint8_t d
   dma_trigger(text_list);
 }
 
+/** The address of a cell: the dialog and the rows below the room have a matrix each. */
+static uint16_t text_matrix_address(uint16_t offset)
+{
+  if (offset < DIALOG_CELLS) {
+    return MATRIX_TOP + offset;
+  }
+  return MATRIX_BOTTOM + offset;
+}
+
 /** Fills count cells of the matrix, from the offset, with value. */
 static void text_fill_matrix(uint16_t offset, uint16_t count, uint8_t value)
 {
-  uint16_t destination = MATRIX + offset;
+  uint16_t destination = text_matrix_address(offset);
 
   text_run(DMA_FILL, count, value, text_bank_win_a, destination);
 }
@@ -96,7 +107,7 @@ static void text_fill_colour(uint16_t offset, uint16_t count, uint8_t color)
 static void text_copy_stage(uint16_t offset, uint16_t count)
 {
   uint16_t source = (uint16_t)text_stage;
-  uint16_t destination = MATRIX + offset;
+  uint16_t destination = text_matrix_address(offset);
 
   text_run(DMA_COPY, count, source, text_bank_win_a, destination);
 }

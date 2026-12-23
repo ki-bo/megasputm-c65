@@ -12,12 +12,6 @@ num_objects_drawn: .space	1
 		.section	code, noreorder
 
 ;;; display and gfx
-		.public		gfx2_update_flashlight
-gfx2_update_flashlight:
-		.public		gfx_disable_flashlight
-gfx_disable_flashlight:
-		.public		gfx_enable_flashlight
-gfx_enable_flashlight:
 		.public		gfx_helpscreen
 gfx_helpscreen:
 		.public		gfx_start

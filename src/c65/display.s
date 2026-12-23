@@ -1,13 +1,13 @@
 ;;; Display of the C65: replaces the display set-up of gfx.c, `gfx_init` keeps its name
-;;; (gfx.h). PAL, one frame: text rows 0-1, room rows 2-17 as 4 bitplanes, text rows 18-23, the raster splits in irq.s.
+;;; (gfx.h). PAL, one frame: text rows 0-1, room rows 2-17 as 4 bitplanes, a black line, text rows 18-23, the raster splits in irq.s.
 ;;;
 ;;; The VIC window of the REC (blocks rec_vic_a, rec_vic_b of c65-sputm.scm; `$d0a0` set by start.s): bank A is what the
 ;;; VIC sees at $0000-$ffff for even planes and text, bank B for odd planes and colour data. DMA banks WIN_A, WIN_B.
-;;;   A: $0800 text matrix (40 x 25) | $3000 font normal | $3800 font shifted a line | plane 0 and 2 slots | $e000 char RAM
+;;;   A: $0800 matrix of the dialog | $3000 font | $3800 matrix of the rows below the room | plane 0 and 2 slots | $e000 char RAM
 ;;;      (the 4 KB block rec_char: charset.c's `0xff7e000`, made by charset_init through far.s and charset_copy_rom)
 ;;;   B: plane 1 and 3 slots | $f800 colour data
 ;;;   plane slots (8 KB): buffer 0 $4000 (planes 0, 1), $6000 (planes 2, 3); buffer 1 $8000, $a000
-;;;   the room is bytes 960-6079 of a slot (128 lines of 40 bytes), the rest is zero: black lines.
+;;;   the room is bytes 640-5759 of a slot (matrix rows 2-17), the rest is never shown.
 
 		.rtmodel	cpu, "*"
 
@@ -18,24 +18,23 @@
 win_a_dma:	.equ		.sectionStart rec_vic_a - 0x80000 + 0x400000	; DMA addresses of the blocks ($440000, $450000)
 win_b_dma:	.equ		.sectionStart rec_vic_b - 0x80000 + 0x400000
 
-FONT_TMP:	.equ		0x6000			; chip RAM of bss_init, free during start-up: both fonts are built here
-CHAR_RAM:	.equ		0xe000			; window A: char RAM, the set charset_init makes (2 KB of it are the normal font)
-FONT_N:		.equ		0x3000			; window A: ROM lower-case set; $d018 $2c
-FONT_S:		.equ		0x3800			; the same shifted down a line; $d018 $2e
-MATRIX:		.equ		0x0800			; window A: 40 x 25 screen codes
+FONT_TMP:	.equ		0x6000			; chip RAM of bss_init, free during start-up: the ROM's glyphs pass through here
+CHAR_RAM:	.equ		0xe000			; window A: char RAM, the set charset_init makes (its first 2 KB are the font)
+FONT_N:		.equ		0x3000			; window A: ROM lower-case set with charset.c's glyphs
+MATRIX_TOP:	.equ		0x0800			; window A: screen codes, 40 a row: rows 0-1 the dialog
+MATRIX_BOTTOM:	.equ		0x3800			; window A: rows 18-24; row 25 (cells 1000-1023, 0-15) stays blank
 COLOURS:	.equ		0xf800			; window B: colour data
-FONT_TOP:	.equ		0x2c			; $d018 of text rows 0-1: matrix $0800, FONT_N
+TEXT_TOP:	.equ		0x2c			; $d018: MATRIX_TOP, FONT_N (irq.s switches to MATRIX_BOTTOM below the room)
 
 		.section	zzpage,bss
-font_src:	.space		2			; make_fonts' pointers
+font_src:	.space		2			; charset_copy_rom's pointers
 font_dst:	.space		2
 
 		.section	zdata,bss
-		.public		display_flip_request, display_shown_buffer, display_top_font, display_blank_request
+		.public		display_flip_request, display_shown_buffer, display_blank_request
 display_flip_request: .space	1			; non-zero: the line 252 handler shows the other plane set (irq.s)
 display_blank_request: .space	1			; non-zero: the line 252 handler blanks the room (gfx2_fade_out)
 display_shown_buffer: .space	1			; 0 or 1
-display_top_font: .space	1			; $d018 of rows 0-1 (line 244 handler)
 
 ;;; void gfx2_fade_out(void);   (gfx.c:620) A plain blank: the planes and the complement off ($d032, $d03b), so the
 ;;; bitplane rows show entry 0 and fetch nothing (80 more CPU cycles a line). The next flip ends it. A flip still
@@ -55,18 +54,19 @@ gfx2_fade_out:
 		.public		gfx2_fade_in
 gfx2_fade_in:	rts
 
-;;; void gfx_init(void);   (gfx.h, code_init) Fonts, window areas cleared, palette, VIC-III plane registers; display on,
+;;; void gfx_enable_flashlight(void);  void gfx_disable_flashlight(void);   (gfx.c:1333, 1371) Nothing to do: every picture
+;;; looks at the lights variable and the size of the light itself (gfx_picture.c, gfx_light.c).
+		.public		gfx_enable_flashlight, gfx_disable_flashlight
+gfx_enable_flashlight:
+gfx_disable_flashlight:
+		rts
+
+;;; void gfx_init(void);   (gfx.h, code_init) Font, window areas cleared, palette, VIC-III plane registers; display on,
 ;;; text only until the splits run (irq_setup_handlers). Display off and interrupts off on entry; the dispatcher runs
 ;;; every job whole (splits off). Uses: A, X, Y, Z, _Zp 0-1.
 		.section	code_init
 		.public		gfx_init
-gfx_init:	lda		#.byte0 char_job	; the char RAM (charset.c made it) to FONT_TMP
-		sta		zp:_Zp
-		lda		#.byte1 char_job
-		sta		zp:_Zp+1
-		jsr		dma_trigger
-		jsr		make_fonts
-		ldx		#0			; the jobs of init_jobs, 12 bytes each
+gfx_init:	ldx		#0			; the jobs of init_jobs, 12 bytes each
 1$:		phx
 		lda		#.byte0 init_jobs
 		clc
@@ -105,8 +105,7 @@ gfx_init:	lda		#.byte0 char_job	; the char RAM (charset.c made it) to FONT_TMP
 		sta		display_blank_request
 		sta		room_palette_changed
 		sta		display_shown_buffer
-		lda		#FONT_TOP
-		sta		display_top_font
+		lda		#TEXT_TOP
 		sta		0xd018
 		lda		#0xc8			; 40 columns
 		sta		0xd016
@@ -122,41 +121,8 @@ gfx_init:	lda		#.byte0 char_job	; the char RAM (charset.c made it) to FONT_TMP
 		sta		0xd03b
 		lda		#0x40			; FAST, BPM off
 		sta		0xd031
-		lda		#0x1b			; display on, text, YSCROLL 3
+		lda		#0x1c			; display on, text, YSCROLL 4
 		sta		0xd011
-		rts
-
-;;; make_fonts (private): FONT_S = FONT_N (at FONT_TMP, from the char RAM) shifted down a line (the blank line 0 is the
-;;; black line above rows 18-23), built behind it at FONT_TMP + $800; init_jobs copies both to the window.
-;;; Interrupts off. Uses: A, X, Z, font_src, font_dst.
-make_fonts:	lda		#0			; shifted: 256 glyphs of 8 lines
-		sta		zp:font_src
-		sta		zp:font_dst
-		lda		#.byte1 FONT_TMP
-		sta		zp:font_src+1
-		lda		#.byte1 FONT_TMP + 8
-		sta		zp:font_dst+1
-		ldx		#0
-2$:		ldz		#6			; lines 6..0 of the glyph to lines 7..1
-3$:		lda		(zp:font_src),z
-		inz
-		sta		(zp:font_dst),z
-		dez
-		dez
-		bpl		3$
-		ldz		#0
-		lda		#0
-		sta		(zp:font_dst),z		; line 0 blank
-		lda		zp:font_src
-		clc
-		adc		#8
-		sta		zp:font_src
-		sta		zp:font_dst
-		bcc		4$
-		inc		zp:font_src+1
-		inc		zp:font_dst+1
-4$:		inx
-		bne		2$
 		rts
 
 ;;; void charset_copy_rom(uint16_t rom_offset, uint16_t char_ram_offset, uint16_t num_bytes);   (charset.c copy_chars)
@@ -228,16 +194,17 @@ LIST:		.macro		cmd, count, src, srcbank, dst, dstbank
 		.byte		0
 		.word		0
 		.endm
-char_job:	LIST		0, 0x0800, CHAR_RAM, .byte2 win_a_dma, FONT_TMP, 0			; char RAM to FONT_TMP (gfx_init)
 init_jobs:
-		LIST		0, 0x1000, FONT_TMP, 0, FONT_N, .byte2 win_a_dma		; both fonts to the window
+		LIST		0, 0x0800, CHAR_RAM, .byte2 win_a_dma, FONT_N, .byte2 win_a_dma	; the font (charset.c made it in the char RAM)
 		LIST		3, 0x8000, 0, 0, 0x4000, .byte2 win_a_dma			; planes 0 and 2 of both buffers: zero
 		LIST		3, 0x8000, 0, 0, 0x4000, .byte2 win_b_dma			; planes 1 and 3
-		LIST		3, 1000, 0x20, 0, MATRIX, .byte2 win_a_dma			; matrix: spaces
+		LIST		3, 1000, 0x20, 0, MATRIX_TOP, .byte2 win_a_dma		; matrices: spaces
+		LIST		3, 1000, 0x20, 0, MATRIX_BOTTOM, .byte2 win_a_dma
 		LIST		3, 1000, 0x07, 0, COLOURS, .byte2 win_b_dma		; colour data: yellow
 		LIST		3, 80, 0x01, 0, COLOURS, .byte2 win_b_dma			; rows 0-1: white
-JOBS:		.equ		6
-job_offset:	.byte		0, 12, 24, 36, 48, 60
+		LIST		3, 24, 0x00, 0, COLOURS + 1000, .byte2 win_b_dma		; row 25: black, the sprite pointers show there
+JOBS:		.equ		8
+job_offset:	.byte		0, 12, 24, 36, 48, 60, 72, 84
 
 ;;; The engine's 16 colours (gfx.c palette_red/green/blue, as 4 bit values: 0xbb is 11, 0x77 is 7, 0xff is 15).
 palette_red:	.byte		0, 0, 0, 0, 11, 11, 11, 11, 7, 7, 0, 0, 15, 15, 15, 15

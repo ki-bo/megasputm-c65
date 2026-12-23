@@ -85,6 +85,24 @@ cel_drop_far:
 		jsr map_cs_actor2
 		jsr cel_drop_tables
 		jmp map_cs_actor
+
+;;; void light_draw_far(uint8_t whole);
+;;; void light_restore_far(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1);   gfx_picture.c calls gfx_light.c, as above.
+;;; void gfx2_update_flashlight(void);   from the main loop, no code bank mapped before and after.
+		.public light_draw_far, light_restore_far, gfx2_update_flashlight
+		.extern light_draw, light_restore, light_follow_cursor
+light_draw_far:
+		jsr map_cs_actor2
+		jsr light_draw
+		jmp map_cs_actor
+light_restore_far:
+		jsr map_cs_actor2
+		jsr light_restore
+		jmp map_cs_actor
+gfx2_update_flashlight:
+		jsr map_cs_actor2
+		jsr light_follow_cursor
+		jmp unmap_cs
 #endif
 		.public map_cs_sound
 map_cs_sound:

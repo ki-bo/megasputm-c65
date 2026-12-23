@@ -2,8 +2,9 @@
 ;;; Every handler saves A, X, Y, Z and B, sets B = 0, touches no `_Zp`, calls no C, and restores the MAP from the
 ;;; `map_regs` shadow before RTI. The routines it calls (`input_update`, `gfx_update_cursor` in the input bank;
 ;;; `c64_sound_update`) are asm of ours with the same rule: no `_Zp`, no C; the sound one is an empty stub until its unit exists.
-;;; Raster interrupts per frame: lines 244, 59, 187, 236 split the display (registers and the next line
-;;; only), line 252 (vblank) flips the planes if asked and does the frame work. One vector, a state machine.
+;;; Raster interrupts per frame: line 60 turns the planes on, line 188 the text rows below the room (registers
+;;; and the next line only), line 252 (vblank) sets the top of the next frame, flips the planes if asked and does the
+;;; frame work. One vector, a state machine.
 ;;; Catch-up: a handler held back by a DMA job or an IRQ-off section can start after the next state's line; the
 ;;; compare then never matches in this frame, the chain would slip a whole frame per state. So after
 ;;; arming, a handler that finds the armed line passed runs the next state at once: every state, the frame counter
@@ -28,19 +29,19 @@
 		.extern		picture_checks, picture_check_skipped
 #endif
 		.extern		palette_write, room_palette_changed
-		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_top_font
+		.extern		dma_splits_on, display_flip_request, display_shown_buffer
 		.extern		display_blank_request
 
 WATCHDOG_TIMEOUT:	.equ	30			; vm.h
-LINE_TOP:		.equ	244			; text for rows 0-1 (BPM off, YSCROLL 3, normal font)
-LINE_ON:		.equ	59			; BPM on, YSCROLL 4
-LINE_OFF:		.equ	187			; BPM off, shifted font
-LINE_END:		.equ	236			; BPM on for the row after the last one
-VBLANK_LINE:		.equ	252			; flip and frame work
+LINE_ON:		.equ	60			; BPM on, the first line of text row 1
+LINE_OFF:		.equ	188			; BPM off, YSCROLL 5: the first line of the last room row (one line earlier cuts it)
+VBLANK_LINE:		.equ	252			; YSCROLL 4, flip and frame work
+SPLITS:			.equ	3			; the handlers (states) of a frame
 PLANES_ON:		.equ	0x0f			; $d032: four bitplanes (display.s)
 ROOM_COLOURS:		.equ	0x10			; $d03b: room colours, palette entries 16-31
 LATE_TOLERANCE:		.equ	5			; lines a handler may start after its armed line (entry and catch-up)
-FONT_SHIFTED:		.equ	0x2e			; $d018: matrix $0800, FONT_S $3800 of the VIC window (display.s)
+TEXT_TOP:		.equ	0x2c			; $d018 (display.s): matrix $0800 (dialog), font $3000
+TEXT_BOTTOM:		.equ	0xec			; $d018: matrix $3800 (the rows below the room), font $3000
 
 		.section	zzpage,bss
 		.extern		util_flags, map_regs	; util_flags bit 7 = UTIL_FLAGS_IS_IRQ (util.h)
@@ -52,8 +53,8 @@ jiffy_quarters:		.space	1
 last_raster_irq_counter: .space	1			; irq_wait_for_jiffy_timer's static
 		.public		split_next_line, irq_state, irq_max_delay
 split_next_line: .space	1			; the line the next raster interrupt is armed for (the dispatcher reads it)
-irq_state:	.space		1			; 0 line 244, 1 line 59, 2 line 187, 3 line 236, 4 line 252
-irq_max_delay:	.space		5			; most lines a handler started late, per state (measuring)
+irq_state:	.space		1			; 0 line 60, 1 line 188, 2 line 252
+irq_max_delay:	.space		SPLITS			; most lines a handler started late, per state (measuring)
 #ifdef IRQ_LATE_CHECK
 		.public		irq_late, irq_check_skip
 irq_late:	.space		8			; the late-IRQ trap's record (irq_late_trap), byte 0 written last
@@ -68,7 +69,7 @@ picture_fault:	.space		1			; picture_stop: the number of the broken rule, 0 = no
 #endif
 catch_lo:	.space		2			; irq_catch_up: the line now, then the lines to the armed line
 
-;;; void irq_setup_handlers(void);   (irq.c:33) Vectors in RAM ($01 = $35), raster interrupt at line 244 (the first
+;;; void irq_setup_handlers(void);   (irq.c:33) Vectors in RAM ($01 = $35), raster interrupt at line 60 (the first
 ;;; split), the CIA interrupts off. Interrupts stay disabled (I set) until the VM starts. After gfx_init (display.s).
 ;;; Uses: A, X.
 		.section	code_init
@@ -82,7 +83,7 @@ irq_setup_handlers:
 		sta		0xfffe
 		lda		#.byte1 irq_main_handler
 		sta		0xffff
-		lda		#LINE_TOP
+		lda		#LINE_ON
 		sta		0xd012			; raster line, bit 8 clear
 		sta		split_next_line
 		lda		#0
@@ -107,7 +108,7 @@ irq_setup_handlers:
 		jsr		dma_trigger
 		lda		#0
 #endif
-		ldx		#4
+		ldx		#SPLITS-1
 1$:		sta		irq_max_delay,x
 		dex
 		bpl		1$
@@ -161,7 +162,7 @@ irq_wait_vsync:
 ;;; line 252, the frame counter, jiffies, script watchdog, cursor, sound. Stays in code_main: always visible.
 ;;; Entry: save, the I/O mapped in under the work map, acknowledge, note how many lines late (irq_max_delay), jump by state. A split handler writes registers,
 ;;; arms the next line and leaves: the MAP is not touched there.
-;;; Cycles: entry 62 + split 24..30 + catch-up 45 + exit 24, the registers written by cycle 92, + about 5 each on entry
+;;; Cycles: entry 62 + split 12..26 + catch-up 45 + exit 24, the registers written by cycle 92, + about 5 each on entry
 ;;; and exit for the work map test (+ about 15 each under the work map); vblank: see the units behind the hooks.
 		.public		irq_main_handler
 irq_main_handler:
@@ -203,44 +204,28 @@ irq_go:		txa
 		jmp		(split_table,x)
 
 		.section	data_main
-split_table:	.word		split_top, split_on, split_off, split_end, split_vblank
-gap_in:		.byte		8, 119, 128, 49, 8	; lines from the state before to each state's line (236-244, 252-59 ...)
+split_table:	.word		split_on, split_off, split_vblank
+gap_in:		.byte		120, 128, 64		; lines from the state before to each state's line (252-60, 60-188, 188-252)
 
 		.section	code_main
-;;; Line 244: text mode for rows 0-1, normal font. Armed next: 252.
-split_top:	lda		#0x40			; FAST, BPM off
+;;; Line 60: BPM on, taken at the end of line 67, the last of the dialog. Armed next: 188.
+split_on:	lda		#0x50			; FAST, BPM on
 		sta		0xd031
-		lda		#0x1b			; YSCROLL 3
+		lda		#LINE_OFF
+		ldx		#1
+		bra		arm
+
+;;; Line 188: BPM off (taken at the end of line 195, the last of the room), YSCROLL 5: line 196 is the last pixel line of
+;;; the blank matrix row 18, black, and the text rows start at 197. $d018 acts at once, the planes do not use it.
+;;; Armed next: 252.
+split_off:	lda		#0x40			; FAST, BPM off
+		sta		0xd031
+		lda		#0x1d
 		sta		0xd011
-		lda		display_top_font
+		lda		#TEXT_BOTTOM
 		sta		0xd018
 		lda		#VBLANK_LINE
-		ldx		#4
-		bra		arm
-
-;;; Line 59: BPM on, YSCROLL 4 (line 67 is the black gap). Armed next: 187.
-split_on:	lda		#0x50
-		sta		0xd031
-		lda		#0x1c
-		sta		0xd011
-		lda		#LINE_OFF
 		ldx		#2
-		bra		arm
-
-;;; Line 187: BPM off, shifted font for the rows 18-23. Armed next: 236.
-split_off:	lda		#0x40
-		sta		0xd031
-		lda		#FONT_SHIFTED
-		sta		0xd018
-		lda		#LINE_END
-		ldx		#3
-		bra		arm
-
-;;; Line 236: BPM on for the row after the last one (planes of zeros: black). Armed next: 244.
-split_end:	lda		#0x50
-		sta		0xd031
-		lda		#LINE_TOP
-		ldx		#0
 arm:		sta		0xd012			; the next split line (bit 8 stays clear)
 		sta		split_next_line
 		stx		irq_state
@@ -299,19 +284,23 @@ irq_leave:	bbr6		zp:map_regs+3,1$	; the work map: back to it
 		rti
 
 ;;; Line 252 (vblank): blank the room (gfx2_fade_out, display.s) or flip the planes if asked, then the frame work, then
-;;; the room colours that go with the flip (palette.s). The next line (59) is armed first: a long frame hook makes the
+;;; the room colours that go with the flip (palette.s). The next line (60) is armed first: a long frame hook makes the
 ;;; split late, not lost.
 split_vblank:
 #ifdef IRQ_LATE_CHECK
 		lda		irq_check_skip		; the frame after a stop or start-up: the host pokes 2, this frame's line 252
-		beq		9$			; handler counts it down (a late 252 handler runs line 59 at once, still unchecked)
+		beq		9$			; handler counts it down (a late 252 handler runs line 60 at once, still unchecked)
 		dec		irq_check_skip
 9$:
 #endif
+		lda		#0x1c			; YSCROLL 4: the next frame's rows start at line 52
+		sta		0xd011
+		lda		#TEXT_TOP		; the dialog's matrix
+		sta		0xd018
 		lda		#LINE_ON
 		sta		0xd012
 		sta		split_next_line
-		lda		#1
+		lda		#0
 		sta		irq_state
 		lda		display_blank_request
 		beq		11$
@@ -389,7 +378,7 @@ split_vblank:
 		cmp		#2
 		bne		10$
 		jsr		palette_write		; in the blanking, behind the frame work
-10$:		lbra		irq_catch_up		; line 59 passed in a late frame work: run it now
+10$:		lbra		irq_catch_up		; line 60 passed in a late frame work: run it now
 
 #ifdef IRQ_LATE_CHECK
 ;;; A handler started more than LATE_TOLERANCE lines late. A = lines late, X = state. No trap while irq_check_skip is

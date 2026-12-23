@@ -32,8 +32,8 @@
 #define CEL_MAX_WIDTH  120           // S = 16 bytes at most
 #define CEL_MAX_HEIGHT 96
 #define POSE_MAX_HEIGHT 160          // scratch plane: 25 cell rows of 320 bytes in 8 KB
-#define ROOM_ROW       24            // pixel row of the room in a plane (ROOM_OFFSET 960 / 320 * 8)
-#define ROOM_OFFSET    960
+#define ROOM_ROW       16            // pixel row of the room in a plane (ROOM_OFFSET 640 / 320 * 8)
+#define ROOM_OFFSET    640
 #define STAGING        0             // the room mask of the box, in the decode area (no decode runs then)
 #define SCRATCH_ROWS   25            // cell rows of a scratch plane (8 KB / 320)
 #define LOCALS         MAX_LOCAL_ACTORS
@@ -239,12 +239,19 @@ static void scratch_merge(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1
     uint16_t strip_offset = (uint16_t)strip << 3;
     uint16_t row_stride = (uint16_t)room_strips << 3;
     uint16_t staging = STAGING + relative;
+    uint16_t mask_plane = 0;
+    uint8_t mask_bank = actor_bank_cache + 1;
+
+    if (room_strips <= MASK_BEHIND_STRIPS) {         // as cache_init (gfx_bg.c)
+      mask_plane = (uint16_t)room_strips << 9;
+      mask_bank = actor_bank_cache;
+    }
 
     // the room mask of the cells, to the places they have in the scratch planes
     dma_series_list.command = DMA_COPY;
     dma_series_list.count = (uint16_t)cells << 3;
-    dma_series_list.src = strip_offset + (uint16_t)row0 * row_stride;
-    dma_series_list.src_bank = actor_bank_cache + 1;
+    dma_series_list.src = mask_plane + strip_offset + (uint16_t)row0 * row_stride;
+    dma_series_list.src_bank = mask_bank;
     dma_series_list.dst = staging;
     dma_series_list.dst_bank = actor_bank_work;
     dma_series_list.command_hi = 0;
@@ -527,6 +534,15 @@ uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y
     cache_drop_tables();
   }
   if (!pose_valid[local_id]) {
+    return 2;
+  }
+  // the lights went on or off since: the pose has the other colours (the palettes of actor_draw)
+  uint8_t palette = 15;
+
+  if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) >= 11) {
+    palette = local_actors.global_id[local_id] + 1;
+  }
+  if (pose_flags[local_id] != palette) {
     return 2;
   }
   int16_t pose_right = window_x + pose_w[local_id];

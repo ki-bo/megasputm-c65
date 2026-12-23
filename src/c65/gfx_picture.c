@@ -12,6 +12,7 @@
  * actors and those that meet a repaired or drawn area (PICTURE_ACTORS_ALL builds: all). After a camera move or with a set of unknown content the whole window is
  * copied (PICTURE_WHOLE builds: always). Outside a picture this holds: a set that is not picture_whole equals the canvas
  * window at its set_camera, except its stale strips, with actors inside their boxes only.
+ * In a dark room (the lights variable is not 11) the same holds with black and the flashlight (gfx_light.c) for the canvas.
  * PICTURE_CHECK builds make each picture a second time, whole, and compare (picture_check).
  *
  * Code section: code_actor (the bank of gfx_actor.c); actor.c maps it (MAP_CS_ACTOR).
@@ -27,7 +28,7 @@
 #define PICTURE_ROWS    16
 #define PICTURE_PLANES  4
 #define ROW_STRIDE      320          // bytes of a cell row in a plane of a set
-#define ROOM_OFFSET     960          // the room is bytes 960-6079 of a plane slot
+#define ROOM_OFFSET     640          // the room is bytes 640-5759 of a plane slot
 #define ROOM_SIZE       5120
 #define PLANE_SETS      2
 #define LOCALS          MAX_LOCAL_ACTORS
@@ -75,6 +76,8 @@ uint8_t picture_check_chunk;
 #pragma clang section bss="bss_actor"
 
 static uint8_t set_camera[PLANE_SETS];                 // camera_x of the set's picture
+static uint8_t set_dark[PLANE_SETS];                   // the set was made in a dark room: black where no flashlight shines
+static uint8_t picture_dark;                           // the same of this picture
 // what the sets hold of the actors: record local id of set 0, then those of set 1 (record_of)
 static uint8_t box_valid[RECORDS];                     // the set holds the actor, inside these window cells
 static uint8_t box_col0[RECORDS];
@@ -242,6 +245,32 @@ static void picture_copy_stale(uint8_t set_bit)
   }
 }
 
+/** Is a strip of the window stale in this set? */
+static uint8_t picture_any_stale(uint8_t set_bit)
+{
+  uint8_t strip = (uint8_t)(camera_x - 20);
+
+  for (uint8_t column = 0; column < PICTURE_COLUMNS && strip < room_strips; ++column) {
+    if (canvas_stale[strip] & set_bit) {
+      return 1;
+    }
+    ++strip;
+  }
+  return 0;
+}
+
+/** The whole window without actors: the canvas; in a dark room black and the flashlight. */
+static void picture_make_whole(void)
+{
+  if (picture_dark) {
+    picture_fill();
+    light_draw_far(1);
+  }
+  else {
+    picture_copy_columns(0, PICTURE_COLUMNS);
+  }
+}
+
 /** The record of a local actor in a set. */
 static uint8_t record_of(uint8_t set, uint8_t local_id)
 {
@@ -263,6 +292,29 @@ static uint8_t boxes_forget(uint8_t set)
     ++record;
   }
   return held;
+}
+
+/** These window cells of the picture have changed. */
+static void touched_add(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1)
+{
+  for (uint8_t column = col0; column <= col1; ++column) {
+    if (row0 < touched_top[column]) {
+      touched_top[column] = row0;
+    }
+    if (row1 > touched_bottom[column]) {
+      touched_bottom[column] = row1;
+    }
+  }
+}
+
+/** The same for a light, without the columns that light_draw left alone. */
+static void touched_add_light(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1)
+{
+  for (uint8_t column = col0; column <= col1; ++column) {
+    if (column < light_change.keep_col0 || column > light_change.keep_col1) {
+      touched_add(column, column, row0, row1);
+    }
+  }
 }
 
 /**
@@ -307,10 +359,18 @@ void gfx_picture_begin(void)
     set_camera[set] = camera;
     return;
   }
+  picture_dark = (VAR_DIRECT8(VAR_CURRENT_LIGHTS) != 11);
+  if (picture_dark != set_dark[set]) {
+    picture_whole[set] = 1;
+  }
+  else if (picture_dark && picture_any_stale(set_bit)) {
+    picture_whole[set] = 1;                            // rare; the mask under an actor may have changed where nothing is lit
+  }
   if (picture_whole[set] || set_camera[set] != camera) {
     uint8_t keep = ~set_bit;
 
-    picture_copy_columns(0, PICTURE_COLUMNS);
+    picture_make_whole();
+    set_dark[set] = picture_dark;
     // the window's strips are enough: the others come into it only with a camera move, and that picture is whole
     uint8_t strip = camera - 20;
 
@@ -330,24 +390,19 @@ void gfx_picture_begin(void)
     touched_top[column] = PICTURE_ROWS;
     touched_bottom[column] = 0;
   }
+  if (picture_dark) {
+    light_draw_far(0);
+    if (light_change.changed) {
+      touched_add_light(light_change.old_col0, light_change.old_col1, light_change.old_row0, light_change.old_row1);
+      touched_add_light(light_change.new_col0, light_change.new_col1, light_change.new_row0, light_change.new_row1);
+    }
+    return;
+  }
   picture_copy_stale(set_bit);
 }
 
 //-----------------------------------------------------------------------------------------------
 // The actors of the picture
-
-/** These window cells of the picture have changed. */
-static void touched_add(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1)
-{
-  for (uint8_t column = col0; column <= col1; ++column) {
-    if (row0 < touched_top[column]) {
-      touched_top[column] = row0;
-    }
-    if (row1 > touched_bottom[column]) {
-      touched_bottom[column] = row1;
-    }
-  }
-}
 
 /** Has anything changed inside the box of a record? */
 static uint8_t touched_meets(uint8_t record)
@@ -437,7 +492,12 @@ static void picture_draw_actors(uint8_t all)
       uint8_t row0 = box_row0[record];
       uint8_t row1 = box_row1[record];
 
-      picture_restore_box(col0, col1, row0, row1);
+      if (picture_dark) {
+        light_restore_far(col0, col1, row0, row1);
+      }
+      else {
+        picture_restore_box(col0, col1, row0, row1);
+      }
       touched_add(col0, col1, row0, row1);
       box_valid[record] = 0;
     }
@@ -528,7 +588,7 @@ static void picture_check(void)
     picture_fill();
   }
   else {
-    picture_copy_columns(0, PICTURE_COLUMNS);
+    picture_make_whole();
   }
   for (uint8_t entry = 0; entry < list_count; ++entry) {
     uint8_t l = list_local[entry];

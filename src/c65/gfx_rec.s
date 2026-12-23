@@ -22,8 +22,8 @@ win_b_dma:	.equ		.sectionStart rec_vic_b - 0x80000 + 0x400000
 		.public		gfx_bank_objects, gfx_addr_objects
 gfx_bank_heap:	.byte		.byte2 heap_dma			; the resource heap, level 1
 gfx_bank_decode: .byte		.byte2 decode_dma		; decode work area (strip.s)
-gfx_bank_cache:	.byte		.byte2 cache_dma		; room cache: planes 0-3 here, the mask plane in the next bank
+gfx_bank_cache:	.byte		.byte2 cache_dma		; room cache: planes 0-3, the mask plane behind them or in the next bank
 gfx_bank_win_a:	.byte		.byte2 win_a_dma		; VIC window, even planes
 gfx_bank_win_b:	.byte		.byte2 win_b_dma		; odd planes
 gfx_bank_objects: .byte		.byte2 objects_dma		; object images and masks, in one bank
-gfx_addr_objects: .byte		.byte0 objects_dma, .byte1 objects_dma	; its start address in that bank
+gfx_addr_objects: .byte		.byte0 objects_dma, .byte1 objects_dma	; its start in that bank, behind the mask plane of a wide room

@@ -29,7 +29,8 @@
 #include "vm.h"
 #include <stdint.h>
 
-#define OBJECTS_SIZE  0xc000U        // the REC block rec_objects (c65-sputm.scm)
+#define BLOCKS_END    0xffffU        // the objects area ends with its bank (rec_objects, c65-sputm.scm)
+#define OBJECT_CELLS  1638           // the most cells it can hold, 40 bytes each (a number: cc6502 takes 0xffffU / 40 as -1 / 40 = 0)
 #define NONE          0xff           // no place
 #define FLAG_STAMPED  1              // strip_flags: the strip holds stamps
 #define FLAG_RESTORE  2              // make the strip again (stamps to remove), when it is in the window; only with STAMPED
@@ -58,11 +59,11 @@ extern uint8_t object_keep0_last;    // irq.s (zdata, the host reads it): the la
 extern uint8_t object_keep0_count;   // ... and how many (development build)
 #endif
 static uint8_t object_count;         // objects registered in the room
-static uint16_t block_next;          // next free byte in the objects area
+static uint16_t block_next;          // next free byte of the objects area: its address in the bank gfx_bank_objects
 static uint8_t object_width[MAX_OBJECTS];
 static uint8_t object_height[MAX_OBJECTS];
 static uint16_t object_card[MAX_OBJECTS];     // heap card offset of the image RLE
-static uint16_t object_block[MAX_OBJECTS];    // offset of its decoded image (w * h * 32 bytes), then its mask (w * h * 8)
+static uint16_t object_block[MAX_OBJECTS];    // address of its decoded image (w * h * 32 bytes), then its mask (w * h * 8)
 static uint8_t object_decoded[MAX_OBJECTS];
 static uint8_t placed_x[MAX_OBJECTS];         // the last place the object was drawn at (NONE: never) ...
 static uint8_t placed_y[MAX_OBJECTS];         // ... its y, and bit 7: it is in the picture (the last pass or draw made it)
@@ -78,7 +79,7 @@ static uint8_t object_entry[16];              // table entry for the decoders (s
 
 //-----------------------------------------------------------------------------------------------
 
-/** A new room: no objects registered, nothing stamped, the next pass is a full redraw. */
+/** A new room (room_strips is set): no objects registered, nothing stamped, the next pass is a full redraw. */
 void objects_room_start(void)
 {
 #ifdef IRQ_LATE_CHECK
@@ -86,7 +87,10 @@ void objects_room_start(void)
   object_keep0_count = 0;
 #endif
   object_count = 0;
-  block_next = 0;
+  block_next = gfx_addr_objects;
+  if (room_strips <= MASK_BEHIND_STRIPS) {
+    block_next = 0;                                  // the mask plane is not in this bank: the objects have all of it
+  }
   draw_count = 0;
   queue_count = 0;
   loose_strips = 0;
@@ -139,12 +143,12 @@ static void object_decode(uint8_t id)
   if (height > 16) {
     fatal_error(ERR_OBJECT_TOO_LARGE);
   }
-  if (cells > OBJECTS_SIZE / 40 || cells * 40 > OBJECTS_SIZE - block_next) {
+  if (cells > OBJECT_CELLS || cells * 40 > BLOCKS_END - block_next) {
     fatal_error(ERR_GFXMEM_ALLOC_FAILED);
   }
-  base = gfx_addr_objects + block_next;
+  base = block_next;
   mask_base = base + cells * 32;
-  object_block[id] = block_next;
+  object_block[id] = base;
   block_next += cells * 40;
   object_decoded[id] = 1;
 
@@ -202,7 +206,7 @@ static void stamp_column(uint8_t id, uint8_t column, uint8_t strip, uint8_t y)
 {
   uint8_t cells = object_height[id];
   uint8_t rows = cells << 3;
-  uint16_t src = gfx_addr_objects + object_block[id] + (uint16_t)column * 4 * rows;
+  uint16_t src = object_block[id] + (uint16_t)column * 4 * rows;
   uint16_t offset = ((uint16_t)strip << 3) + (uint16_t)y * cache_row_stride;
 
   CANVAS_GUARD();
@@ -224,7 +228,7 @@ static void stamp_column(uint8_t id, uint8_t column, uint8_t strip, uint8_t y)
     gfx_dma_copy(count, plane_src, gfx_bank_objects, dst, cache_bank[p], DMA_DST_MODULO, modulo);
   }
   mask_offset = (uint16_t)object_width[id] * object_height[id] * 32;
-  src = gfx_addr_objects + object_block[id] + mask_offset + (uint16_t)column * rows;
+  src = object_block[id] + mask_offset + (uint16_t)column * rows;
   dst = cache_base[4] + offset;
   gfx_dma_copy(count, src, gfx_bank_objects, dst, cache_bank[4], DMA_DST_MODULO, modulo);
 }

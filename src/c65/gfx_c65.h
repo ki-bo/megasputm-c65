@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #define MAX_STRIPS     120           // the widest Zak room
+#define MASK_BEHIND_STRIPS 102       // the widest room whose mask plane lies behind the planes 0-3 in one 64 KB bank (5 * 128 B a strip)
 #define WORK_SRCBUF    0x4400        // offsets in the decode work area (strip.s)
 #define WORK_MSRC      0x4900
 #define WORK_LIN       0x4b00
@@ -90,6 +91,17 @@ extern uint8_t canvas_stale[MAX_STRIPS];
 // a new room, no room, a lights op: what the plane sets hold is not of this canvas
 #define PICTURE_INVALIDATE() do { picture_whole[0] = 1; picture_whole[1] = 1; } while (0)
 void gfx_picture_end(void);
+
+// gfx_light.c: the flashlight in the back set, called from the bank of gfx_picture.c through map.s
+struct light_change {                // what light_draw changed, in window cells; col0 > col1: none
+  uint8_t changed;
+  uint8_t old_col0, old_col1, old_row0, old_row1;   // the light the set held
+  uint8_t new_col0, new_col1, new_row0, new_row1;
+  uint8_t keep_col0, keep_col1;      // columns of both that did not change in any row
+};
+extern struct light_change light_change;             // zdata
+void light_draw_far(uint8_t whole);
+void light_restore_far(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1);
 void picture_add_actor(uint8_t local_id, int16_t window_x, int16_t window_y, uint8_t masking);
 uint8_t picture_lists_actor(uint8_t local_id);
 void picture_draw_all(void);

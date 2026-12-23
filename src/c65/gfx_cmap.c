@@ -18,6 +18,8 @@ uint8_t cmap_custom[CMAP_TABLES];            // the table was changed: cached ce
 uint16_t cmap_changed;                       // bit t: table t changed since the cel cache looked (it drops its cels)
 static uint8_t cmap_ready;
 
+#define DARK_PALETTE   15                    // actor.c actor_draw
+
 static void cmap_reset_table(uint8_t table)
 {
   uint16_t base = (uint16_t)table * 16;
@@ -81,5 +83,10 @@ void gfx_reset_actor_drawing(void)
     for (uint8_t table = 0; table < CMAP_TABLES; ++table) {
       cmap_reset_table(table);
     }
+    // the actors in the dark (gfx.c:315): all dark grey, colour 12 black
+    for (uint8_t colour = 0; colour < 16; ++colour) {
+      gfx_actor_copy_palette(DARK_PALETTE, 8, colour);
+    }
+    gfx_actor_copy_palette(DARK_PALETTE, 0, 12);
   }
 }

@@ -47,16 +47,19 @@ WORK_Z:		.equ		0x78
 ;;; DMA banks of the REC blocks (bits 16-23 of the DMA address), read by gfx_actor.c (bank $18000) and gfx_cel.c (bank
 ;;; $1a000: its own copies, the bank's data is what is mapped).
 		.section	cdata_actor2
-		.public		cel_bank_heap, cel_bank_work, cel_bank_scratch
+		.public		cel_bank_heap, cel_bank_work, cel_bank_scratch, cel_bank_cache, cel_bank_win_a, cel_bank_win_b
 cel_bank_heap:	.byte		.byte2 heap_dma
 cel_bank_work:	.byte		.byte2 work_dma
 cel_bank_scratch: .byte		.byte2 scratch_dma
+cel_bank_cache:	.byte		.byte2 cache_dma	; these for gfx_light.c
+cel_bank_win_a:	.byte		.byte2 win_a_dma
+cel_bank_win_b:	.byte		.byte2 win_b_dma
 		.section	cdata_actor
 		.public		actor_bank_heap, actor_bank_work, actor_bank_cache, actor_bank_win_a, actor_bank_win_b
 		.public		actor_bank_scratch
 actor_bank_heap: .byte		.byte2 heap_dma
 actor_bank_work: .byte		.byte2 work_dma
-actor_bank_cache: .byte		.byte2 cache_dma	; room cache: the mask plane (plane 4) is in the next bank
+actor_bank_cache: .byte		.byte2 cache_dma	; room cache (the mask plane: gfx_bg.c cache_init)
 actor_bank_win_a: .byte		.byte2 win_a_dma
 actor_bank_win_b: .byte		.byte2 win_b_dma
 actor_bank_scratch: .byte	.byte2 scratch_dma

@@ -1,7 +1,7 @@
 ;;; Interrupts of the C65: replaces irq.c, same names.
 ;;; Every handler saves A, X, Y, Z and B, sets B = 0, touches no `_Zp`, calls no C, and restores the MAP from the
 ;;; `map_regs` shadow before RTI. The routines it calls (`input_update`, `gfx_update_cursor` in the input bank;
-;;; `c64_sound_update`) are asm of ours with the same rule: no `_Zp`, no C; the sound one is an empty stub until its unit exists.
+;;; `c64_sound_update` in the sound bank) are asm of ours with the same rule: no `_Zp`, no C.
 ;;; Raster interrupts per frame: line 60 turns the planes on, line 188 the text rows below the room (registers
 ;;; and the next line only), line 252 (vblank) sets the top of the next frame, flips the planes if asked and does the
 ;;; frame work. One vector, a state machine.
@@ -17,8 +17,8 @@
 
 		.rtmodel	cpu, "*"
 
-		.extern		input_update, gfx_update_cursor, input_ready, c64_sound_update
-		.extern		script_watchdog, ntsc, game_paused
+		.extern		input_update, gfx_update_cursor, input_ready, c64_sound_update, sound_busy
+		.extern		script_watchdog, ntsc
 #ifdef IRQ_LATE_CHECK
 		.extern		dma_trigger, _Zp
 #endif
@@ -56,6 +56,8 @@ split_next_line: .space	1			; the line the next raster interrupt is armed for (t
 irq_state:	.space		1			; 0 line 60, 1 line 188, 2 line 252
 irq_max_delay:	.space		SPLITS			; most lines a handler started late, per state (measuring)
 #ifdef IRQ_LATE_CHECK
+		.public		vblank_max_lines
+vblank_max_lines: .space	1			; most lines from line 252 to the end of its handler (120: line 60)
 		.public		irq_late, irq_check_skip
 irq_late:	.space		8			; the late-IRQ trap's record (irq_late_trap), byte 0 written last
 		.public		object_keep0_last, object_keep0_count
@@ -88,6 +90,12 @@ irq_setup_handlers:
 		sta		split_next_line
 		lda		#0
 		sta		irq_state
+#ifdef IRQ_LATE_CHECK
+		sta		vblank_max_lines
+#endif
+		lda		#1
+		sta		sound_busy		; no sound before c64_sound_init
+		lda		#0
 #if defined(IRQ_LATE_CHECK) || defined(PICTURE_CHECK)
 		sta		picture_fault		; nothing clears the bss
 		sta		picture_open
@@ -354,17 +362,8 @@ split_vblank:
 		eom
 		jsr		input_update
 		jsr		gfx_update_cursor
-6$:
-		lda		#0x40			; MAP: sound module
-		ldx		#0x21
-		ldy		#0
-		ldz		#0
-		map
-		eom
-		lda		game_paused
-		bne		7$
-		jsr		c64_sound_update
-7$:		rmb7		zp:util_flags
+6$:		jsr		c64_sound_update	; maps the sound bank and its data
+		rmb7		zp:util_flags
 		lda		zp:map_regs		; MAP back from the shadow, the upper region out under the work map (the
 		ldx		zp:map_regs+1		; catch-up reads the VIC; irq_leave maps it back)
 		ldy		zp:map_regs+2
@@ -378,7 +377,11 @@ split_vblank:
 		cmp		#2
 		bne		10$
 		jsr		palette_write		; in the blanking, behind the frame work
-10$:		lbra		irq_catch_up		; line 60 passed in a late frame work: run it now
+10$:
+#ifdef IRQ_LATE_CHECK
+		jsr		vblank_measure
+#endif
+		lbra		irq_catch_up		; line 60 passed in a late frame work: run it now
 
 #ifdef IRQ_LATE_CHECK
 ;;; A handler started more than LATE_TOLERANCE lines late. A = lines late, X = state. No trap while irq_check_skip is
@@ -432,6 +435,28 @@ picture_stop:	sei
 		lda		#2
 		sta		0xd020
 1$:		bra		1$
+#endif
+
+#ifdef IRQ_LATE_CHECK
+;;; The most lines from line 252 to the end of the frame work (line 60, the next split, is 120).
+		.section	code
+vblank_measure:	ldx		0xd011			; the line now, bit 8 first: read until it holds
+		lda		0xd012
+		cpx		0xd011
+		bne		vblank_measure
+		cpx		#0x80
+		bcs		1$
+		cmp		#VBLANK_LINE
+		bcs		2$			; 252-255
+		adc		#312 - 256		; 0-251, C = 0: as if the count went on behind 311
+1$:		clc
+		adc		#256 - VBLANK_LINE
+		bra		3$
+2$:		sbc		#VBLANK_LINE		; C = 1
+3$:		cmp		vblank_max_lines
+		bcc		4$
+		sta		vblank_max_lines
+4$:		rts
 #endif
 
 		.section	data_main

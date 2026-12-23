@@ -132,6 +132,9 @@ uint8_t res_provide(uint8_t type, uint8_t id, uint8_t hint)
   SAVE_CS_AUTO_RESTORE
   
   if (type == RES_TYPE_SOUND) {
+#ifdef C65
+    return 0; // all sounds stay in the REC
+#endif
     if (use_sid_sounds) {
       if ((id < 6) && (id != 2)) {
         return 0;

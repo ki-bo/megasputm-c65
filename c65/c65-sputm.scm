@@ -12,7 +12,7 @@
 ;;;   $c000-$e1ff  main_private code image (run in the CS window), cdata_main at $e000
 ;;;   $e200-$feff  zdata, C stack; $ff00-$ffef test I/O block (tio.s of the test sources); $fff0-$ffff vectors
 ;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio (carried in the autoboot image at $6000, copied by c65_start);
-;;;   $14000 gfx; $16000 sound image (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor);
+;;;   $14000 gfx; $16000 sound (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor);
 ;;;   $1c000 text (code_text); $10200-$1176f input (code_input)
 ;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
 ;;;   half 0 (CPUBANK 0): $00000 heap level 1 (64 KB) | $10000 decode work area | $20000 room cache

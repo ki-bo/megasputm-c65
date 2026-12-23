@@ -1,6 +1,6 @@
 ;;; Stubs of the units that are not written yet (c65/Makefile, make full): what the engine links against until they exist.
 ;;; Test and size reports only, not part of the game: every routine is an RTS (a returned value is undefined),
-;;; except c64_sound_is_playing (0) and hw_mul16 (software).
+;;; except hw_mul16 (software).
 
 		.rtmodel	cpu, "*"
 		.extern		_Zp
@@ -16,34 +16,6 @@ num_objects_drawn: .space	1
 gfx_helpscreen:
 		.public		gfx_start
 gfx_start:
-		rts
-
-;;; SID
-		.public		c64_get_music_timer
-c64_get_music_timer:
-		.public		c64_mute_sounds
-c64_mute_sounds:
-		.public		c64_sound_handle_play_triggers
-c64_sound_handle_play_triggers:
-		.public		c64_sound_init
-c64_sound_init:
-		.public		c64_sound_update
-c64_sound_update:
-		.public		c64_start_sound
-c64_start_sound:
-		.public		c64_stop_all_sounds
-c64_stop_all_sounds:
-		.public		c64_stop_music
-c64_stop_music:
-		.public		c64_stop_sound
-c64_stop_sound:
-		rts
-
-;;; uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags): 0, not playing (scripts wait for the end of a sound,
-;;; as the intro's last scene for its music).  Uses: A.
-		.public		c64_sound_is_playing
-c64_sound_is_playing:
-		lda		#0
 		rts
 
 ;;; diskio on the F011: the writer of savegames (diskio_open_for_writing ...) is later

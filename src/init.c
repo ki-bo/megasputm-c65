@@ -31,6 +31,9 @@
 #include "map.h"
 #include "sound_mod.h"
 #include "sound_sid.h"
+#ifdef C65
+#include "c65/sound_c65.h"
+#endif
 #include "util.h"
 #include "resource.h"
 #include "script.h"
@@ -139,8 +142,8 @@ void global_init(void)
 
   // load and init gfx module (CS_DISKIO is still mapped from diskio_init)
 #ifdef C65
-  // the code banks of the C65 units, each before its first use (diskio is in the boot image: start.s). gfx2, the
-  // sound bank and the help screen have no code yet or are dropped.
+  // the code banks of the C65 units, each before its first use (diskio is in the boot image: start.s). gfx2 and
+  // the help screen have no code yet or are dropped.
   diskio_load_file(0, "M12", (uint8_t __far *)(0x14000)); // load gfx code
   diskio_load_file(0, "M15", (uint8_t __far *)(0x18000)); // load actor drawing code
   diskio_load_file(0, "M16", (uint8_t __far *)(0x1a000)); // load cel decoder code
@@ -167,8 +170,9 @@ void global_init(void)
   MAP_CS_DISKIO
   
 #ifdef C65
-  // SID only: no bootflag choice, no mod sound, no 68000 emulation. The SID code bank has no code yet
-  // (c65/link/stubs_later.s): nothing to load.
+  // SID only: no bootflag choice, no mod sound, no 68000 emulation.
+  diskio_load_file(0, "M14", (uint8_t __far *)(0x16000)); // load sid sound code
+  sound_load();                                           // the sounds, into the REC
   c64_sound_init();
 #else
   // If use_sid_sounds is 1 at this point, then we at least have found the required 60.LFL for the SID sounds.

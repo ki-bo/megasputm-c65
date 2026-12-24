@@ -996,7 +996,9 @@ static void say_line_with_actor(uint8_t actor_id)
 
   if (actor_id == 0xff || actors.room[actor_id] == VAR_DIRECT8(VAR_SELECTED_ROOM)) {
     vm_say_line(actor_id);
-    vm_write_var(VAR_MESSAGE_GOING, last_char != 0x02);
+    if (message_ptr) { // not for " ", that just ends the message and nothing would reset the variable
+      vm_write_var(VAR_MESSAGE_GOING, last_char != 0x02);
+    }
   }
 }
 

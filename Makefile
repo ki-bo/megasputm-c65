@@ -58,7 +58,7 @@ export ETHLOAD_IP_PARAM
 c65:
 	$(MAKE) -C c65 full
 
-# the C65 game disks c65/build/zak1.d81, zak2.d81 (c65/Makefile)
+# the C65 game disks in c65/build: Zak, or `make c65_disks GAME=mm GAME_LANG=en` (c65/Makefile)
 c65_disks:
 	$(MAKE) -C c65 disks
 c65_engine_test c65_display_test c65_room_test c65_text_test: c65_%_test:

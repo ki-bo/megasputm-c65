@@ -237,6 +237,7 @@ static uint8_t stamp_known;
 #define SIDE_NOT_KNOWN 0           // check_side
 #define SIDE_GOOD 1
 #define SIDE_WRONG 2
+#define SIDE_NOT_HELD 3
 #define FDC_BUFFER_BANK 1 // the F011 sector buffer lies at chip $10000
 #endif
 static uint8_t drive_spinning;
@@ -2275,6 +2276,7 @@ static uint8_t load_block(uint8_t disk_num, uint8_t track, uint8_t block)
 static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sector)
 {
   if (track_buffer_get(disk_num, track, physical_sector)) {
+    disk_checked = 0; // the disk can be changed before the next side is read
     return 0;
   }
   prepare_drive();
@@ -2288,7 +2290,17 @@ static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sec
     return status;
   }
   uint8_t side = check_side(disk_num, track, physical_sector);
-  if (side == SIDE_GOOD || (side == SIDE_NOT_KNOWN && !disk_unverified)) {
+  uint8_t accepted = 0;
+  if (side == SIDE_GOOD) {
+    accepted = 1;
+  }
+  else if (side == SIDE_NOT_KNOWN) {
+    accepted = !disk_unverified;
+  }
+  else if (side == SIDE_NOT_HELD) {
+    accepted = disk_checked; // only the header can tell, and it has to be read just before
+  }
+  if (accepted) {
     disk_unverified = 0;
     disk_checked = 0;
     return 0;
@@ -2304,8 +2316,8 @@ static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sec
 /**
   * @brief Checks a side in the track buffer against the checksum that the index has for it
   *
-  * @return SIDE_NOT_KNOWN: no checksum (the sides of the index itself; the directory, as a DOS may write there), or the
-  *         side has a bad sector and is not held
+  * @return SIDE_NOT_KNOWN: no checksum (the sides of the index itself; the directory, as a DOS may write there);
+  *         SIDE_NOT_HELD: the side has a bad sector, so there is no sum of it
   *
   * Code section: code_diskio
   * Private function
@@ -2326,7 +2338,7 @@ static uint8_t check_side(uint8_t disk_num, uint8_t track, uint8_t physical_sect
     return SIDE_NOT_KNOWN;
   }
   if (!track_buffer_get(disk_num, track, first_sector)) {
-    return SIDE_NOT_KNOWN;
+    return SIDE_NOT_HELD;
   }
   uint16_t sum = fdc_sector_sum();
   track_buffer_get(disk_num, track, physical_sector);

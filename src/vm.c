@@ -2176,7 +2176,7 @@ static void update_script_timers(uint8_t elapsed_jiffies)
 
 static const char *get_object_name(uint16_t global_object_id)
 {
-  if (global_object_id <= VAR_NUMBER_OF_ACTORS) {
+  if (global_object_id < NUM_ACTORS) {
     return actors.name[global_object_id];
   }
 

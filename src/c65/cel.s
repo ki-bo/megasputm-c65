@@ -2,7 +2,7 @@
 ;;; into char data, gfx.c:1417-1476), so the names are ours. Format:
 ;;; costume.h:51-58, gfx.c:1445-1476. Plain bytes (the loader undid the XOR).
 ;;;
-;;; The cel (12-byte header, column-major RLE, runs cross columns, colour 0 transparent) is in `cel_stage` (zdata: the
+;;; The cel (12-byte header, column-major RLE, runs cross columns, colour 0 transparent) is in `cel_stage` (low memory: the
 ;;; decode window hides the resource heap). The runs are drawn into the decode work area (REC block rec_decode, the same
 ;;; window as strip.s: CPU $8000-$dfff, DMAgic $410000): one page per cel row, the rows in the pages CEL_END_PAGE - H ..
 ;;; CEL_END_PAGE - 1 (H up to 96), in each page plane p at byte p * S + byte column (S = (W + 7) / 8 + 1 row bytes, the
@@ -40,7 +40,7 @@ cache_dma:	.equ		.sectionStart rec_room_cache - 0x80000 + 0x400000
 scratch_dma:	.equ		.sectionStart rec_actor_scratch - 0x80000 + 0x400000
 
 CEL_END_PAGE:	.equ		0xe0			; the page behind the last row; the work window is $80-$df
-STAGE_SIZE:	.equ		512			; header + RLE of a cel (the largest of Zak: 427)
+STAGE_SIZE:	.equ		512			; header + RLE of a cel (Zak's largest: 427), place: c65-sputm.scm
 WORK_Y:		.equ		0x80			; upper MAP region: offset $88000 (CPU $8000 -> $90000), blocks 4, 5, 6
 WORK_Z:		.equ		0x78
 
@@ -54,6 +54,8 @@ cel_bank_scratch: .byte		.byte2 scratch_dma
 cel_bank_cache:	.byte		.byte2 cache_dma	; these for gfx_light.c
 cel_bank_win_a:	.byte		.byte2 win_a_dma
 cel_bank_win_b:	.byte		.byte2 win_b_dma
+		.public		cel_stage_size
+cel_stage_size:	.word		STAGE_SIZE
 		.section	cdata_actor
 		.public		actor_bank_heap, actor_bank_work, actor_bank_cache, actor_bank_win_a, actor_bank_win_b
 		.public		actor_bank_scratch
@@ -110,9 +112,12 @@ celdec_routine_table:
 celdec_bit_table:
 		.byte		0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01
 
-		.section	zdata,bss
-		.public		cel_stage, cel_width, cel_height, cel_row_bytes, cel_mirror, cel_table, cel_black_used
+		.section	cel_stage_bss,bss	; low memory, always visible (c65-sputm.scm)
+		.public		cel_stage
 cel_stage:	.space		STAGE_SIZE		; In: the cel as in the resource (header, RLE)
+
+		.section	zdata,bss
+		.public		cel_width, cel_height, cel_row_bytes, cel_mirror, cel_table, cel_black_used
 cel_width:	.space		1			; In: width (1-120), height (1-96), row bytes S = (W + 7) / 8 + 1
 cel_height:	.space		1
 cel_row_bytes:	.space		1

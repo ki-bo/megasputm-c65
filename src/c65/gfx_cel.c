@@ -21,7 +21,6 @@
 #define NENT           40            // cel cache entries
 #define NONE           0xff
 #define CEL_END_PAGE   0xe0          // cel.s: rows of a cel in the pages below it
-#define STAGE_SIZE     512           // cel.s cel_stage
 
 #define DMA_MIX        0x01
 #define DMA_FILL       0x03
@@ -29,7 +28,8 @@
 
 extern const uint8_t cel_bank_heap, cel_bank_work, cel_bank_scratch;
 // cel.s
-extern uint8_t cel_stage[STAGE_SIZE];
+extern uint8_t cel_stage[];
+extern const uint16_t cel_stage_size;
 extern uint8_t cel_width, cel_height, cel_row_bytes, cel_mirror, cel_table, cel_black_used;
 void cel_decode(void);
 extern void dma_run_whole(void *dma_list);
@@ -147,7 +147,7 @@ static void cel_decode_into(uint8_t width, uint8_t height, uint16_t card, uint8_
   uint8_t per;
   uint16_t step;                                                      // bytes of a full job in the cache
 
-  dma_job(DMA_COPY, STAGE_SIZE, card, cel_bank_heap, stage, 0, 0, 0);
+  dma_job(DMA_COPY, cel_stage_size, card, cel_bank_heap, stage, 0, 0, 0);
   cel_width = width;
   cel_height = height;
   cel_row_bytes = row_bytes;

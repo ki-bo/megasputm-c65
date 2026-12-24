@@ -5,8 +5,9 @@
 ;;;
 ;;; Chip RAM (CPU, bank 0 and the low half of bank 1)
 ;;;   $0002-$00ff  registers (_Zp), zzpage      $0100-$01ff  stack
-;;;   $0200-$1fff  runtime: code, data, switch, cdata (always mapped; far.s, enter.s, stack.s, memcpy_far.s ...);
+;;;   $0200-$1dff  runtime: code, data, switch, cdata (always mapped; far.s, enter.s, stack.s, memcpy_far.s ...);
 ;;;                loaded in the autoboot image at $2200 and copied here at start-up
+;;;   $1e00-$1fff  cel_stage (cel.s): the cel being decoded; its size is STAGE_SIZE there
 ;;;   $2000-$3fff  code window CS: script, then (mapped by map.s) main_private, diskio, gfx, gfx2, sound
 ;;;   $4000-$7fff  main code; $8000-$9fff heap block; $a000-$bfff bss_init (temporary, the LFL index), then free (DS window over the resource heap)
 ;;;   $c000-$e1ff  main_private code image (run in the CS window), cdata_main at $e000
@@ -71,7 +72,7 @@
 
         ; Memory for the runtime module
         ; The runtime code is relocated to here during startup
-        (memory m0-0 (address (#x200 . #x1fff))
+        (memory m0-0 (address (#x200 . #x1dff))
                 (scatter-to runtime_copy)
                 (section
                         (code              #x0200)   ; first: start.s copies the runtime to the start of this section
@@ -79,6 +80,12 @@
                         switch
                         cdata
                 )
+        )
+
+        ; the cel being decoded (cel.s, STAGE_SIZE): a memory of its own, as the runtime above is loaded and this is not.
+        ; For another size change STAGE_SIZE, the start here and the end of m0-0
+        (memory cel-stage (address (#x1e00 . #x1fff))
+                (section cel_stage_bss)
         )
 
         ; memory m0-1 for script module

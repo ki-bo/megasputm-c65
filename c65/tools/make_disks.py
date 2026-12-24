@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Conversion tool of the C65 version: writes the two game disks (D81) from the original game data.
+"""Conversion tool of the C65 version: writes the game disks (D81) from the original game data.
 
-  make_disks.py --data DIR [--file NAME=PATH ...] [--save-disk SAVE.D81] DISK1.D81 DISK2.D81
+  make_disks.py [--game zak|mm] [--language en|de|es] --data DIR [--c64 DIR] [--file NAME=PATH ...] OUT
 
-DIR holds the files of the user's own game: the Amiga LFL files in disk1/ and disk2/ (ADF images are not read yet) and
-the disk images of the C64 version (*.d64). --file puts a further file in front on disk 1 (boot program, code banks).
---save-disk writes an empty 1581 disk too, for saved games (any formatted one will do that is not a game disk).
+--data holds the files of the user's own game, the LFL files of the Amiga or the DOS version (SCUMM 2, "enhanced"; ADF images are not
+read yet) in disk1/ and disk2/ or all in the folder itself. The tool finds out by the index 00.LFL which version they are. --c64
+holds the disk images of the C64 version (*.d64; default: the folder of --data). --data may hold more languages, each in two
+folders with the same ending (disk1_en, disk2_en): --language takes the one whose index is of that language, and stops if there is none.
+--file puts a further file in front on disk 1 (boot program, code banks). OUT is the folder for the images. An empty 1581 disk for
+saved games is written too (any formatted one will do that is not a game disk). All that differs between the games is in the
+classes Zak and MM, what differs in their DOS versions in ZakDos and MMDos.
 
 The LFL files keep their format, but
 - the bytes are plain: the original's ^ 0xff is undone here, the engine copies them by DMA;
-- the Amiga sounds are cut out of them. What lies behind moves up, and the index follows;
+- the sounds of the version (Amiga, DOS) are cut out of them. What lies behind moves up, and the index follows;
 - a room resource ends with its strip table (strip_table), so the engine can decode any strip of the room first. The word at
   offset 8 of the room header, 0 in the original, is the table's offset;
-- 60.LFL has the sounds of the C64 version, as src/setup/room54.c makes it: u32 size, u16 offset per sound, the sounds;
+- 60.LFL (MM: 54.LFL) has the sounds of the C64 version, as src/setup/room54.c makes it: u32 size, u16 offset per sound, the sounds;
+- a few bytes of a script or of a room's code may be changed (patches);
 - 00.LFL is an index of our own, which the engine reads as one block (diskio.c, lfl_index):
     "C5", version, language (index.h LANG_*)        4
     objects: owner and state                        1 per object
@@ -22,7 +27,7 @@ The LFL files keep their format, but
     costumes: room | offset in the LFL              1 | 2 per costume
     scripts, sounds: as costumes
     disk sides: checksum of the first sector        2 per side, 160 of disk 1, then 160 of disk 2 (side_checksums)
-  Track 0: the LFL is not on this disk; it may be on both. Room 0: no such resource. The columns lie one behind the other.
+  Track 0: the LFL is not on this disk; it may be on both. A game on one disk leaves the columns of disk 2 at 0. Room 0: no such resource. The columns lie one behind the other.
 - which LFL is on which disk, and in what order, is our own (Game.disks): what is needed everywhere
   is on both. Scripts and costumes used far from their room move into an LFL on both disks (Game.shared, move_shared).
 
@@ -51,15 +56,41 @@ INDEX_MAGIC = b"C5"
 INDEX_VERSION = 3
 
 
-class Game:
-    """Zak McKracken (src/index.h)."""
-    objects, rooms, costumes, scripts, sounds = 780, 61, 40, 155, 120
+LANGUAGES = ("en", "de", "es")                  # index.h LANG_*
+
+
+def zak_sound_map():
+    """mapAmigaSnds of room54.c: the number of the C64 sound for each Amiga sound, 0: none."""
+    text = open(os.path.join(HERE, "..", "..", "src", "setup", "room54.c")).read()
+    body = re.search(r"mapAmigaSnds\[\] = \{(.*?)\};", text, re.S).group(1)
+    return [int(n) for n in re.findall(r"\d+", re.sub(r"//.*", "", body))]
+
+
+def hex_changes(table):
+    """The fields of game.patches or game.replaced from rows that end with the old and the new bytes in hex."""
+    return tuple((kind, number, at, bytes.fromhex(old), bytes.fromhex(new)) for kind, number, at, old, new in table)
+
+
+class Zak:
+    """Zak McKracken."""
+    objects, rooms, costumes, scripts, sounds = 780, 61, 40, 155, 120       # src/index.h
+    index_magic = 0x0100
+    platform = "Amiga"
+    checksums = {0x8213: "en", 0x4220: "de"}    # 16 bit sum of the original index (index.c)
+    no_file = ()                                # rooms that the original index names, but that have no LFL file
+    leftovers = {}                              # room: offset of an old sound in its LFL file that the original index does not name
+    empty = {}                                  # places of the original index that hold nothing, per kind
+    replaced = ()                               # changes in all languages: kind, number, how often, old bytes, new bytes
+    patches = ()                                # changes: kind ("rooms" too), number, offset in the resource, old bytes, new bytes
+
     sid_room = 60                               # ROOM_SID_SOUNDS
-    sid_disk = 0
-    amiga_magic = 0x0100
-    languages = {0x8213: 0, 0x4220: 1}          # 16 bit sum of the Amiga index (index.c): LANG_EN, LANG_DE
-    disk_name = b"ZAK MCKRACKEN"
+    c64_objects, c64_rooms, c64_costumes, c64_scripts, c64_sounds = 775, 59, 38, 155, 127
+    sound_map = staticmethod(zak_sound_map)     # the number of the C64 sound for each sound of the SID file, 0: none
+
+    disk_name = b"ZAK MCKRACKEN"                # index.c, disk_header
     disk_ids = (b"Z1", b"Z2")
+    images = ("zak1.d81", "zak2.d81")
+    save_name, save_image = b"ZAK SAVES", "zaksave.d81"
 
     # The LFL files of each disk in their order on it. A file on both disks is asked for as on disk 1.
     disks = ((60, 46, 58, 55, 51, 49, 56,                               # sounds, start, intro
@@ -84,6 +115,124 @@ class Game:
               ("costumes", (3, 4, 7, 36, 8, 9, 39)))
 
 
+class MM:
+    """Maniac Mansion. The fields as in Zak."""
+    objects, rooms, costumes, scripts, sounds = 780, 61, 40, 179, 120
+    index_magic = 0x0100
+    platform = "Amiga"
+    checksums = {0xdd69: "en", 0xcfe5: "de", 0x1132: "es"}
+    no_file, leftovers = (), {}
+    # Their places lie behind the end of a file or inside another resource. No script uses them.
+    empty = {"scripts": (134,), "sounds": (1, 2, 47, 48, 49, 53, 55, 70)}
+    # The security door: any code opens it, as in MEGASPUTM (resource.c). "If the code was wrong (variable 67), go on to the
+    # explosion, else jump to the opening door" becomes a dummy opcode and the jump alone.
+    patches = (("scripts", 167, 0x129, b"\xa8\x43", b"\x6e\x18"),)
+    # The Amiga version has one piece of music (58) in place of four of the C64: here the title keeps it, the others get their own again.
+    # That is one tune, as 55 (the C64's 55 and 51) and as 70 (its 52), the numbers of the DOS version. The offsets differ in each language.
+    replaced = hex_changes((
+        ("scripts", 62, 1, "0c3a61", "0c3761"),                         # the endings: load, lock, start, wait
+        ("scripts", 62, 2, "023a", "0237"),
+        ("scripts", 62, 1, "7c013a", "7c0137"),
+        ("scripts", 63, 1, "0c3a61", "0c3761"),
+        ("scripts", 63, 1, "0c3a63", "0c3763"),
+        ("scripts", 63, 3, "023a", "0237"),
+        ("scripts", 63, 1, "7c013a", "7c0137"),
+        ("scripts", 124, 1, "0c3a61", "0c3761"),                        # Meteor on TV
+        ("scripts", 124, 1, "0c3a63", "0c3763"),
+        ("scripts", 124, 1, "023a", "0237"),
+        ("rooms", 20, 1, "1a9d3a00", "1a9d4600"),                       # the tape with the hit: variable 157 has the number of its sound
+        ("rooms", 20, 1, "3c3a", "3c46"),
+        ("rooms", 17, 1, "489d3a00", "489d4600"),
+        ("scripts", 106, 1, "489d3a00", "489d4600"),
+        ("scripts", 106, 1, "023a", "0246"),
+        ("scripts", 107, 1, "489d3a00", "489d4600"),
+        ("scripts", 109, 1, "489d3a00", "489d4600"),
+        ("scripts", 109, 1, "023a", "0246")))
+
+    sid_room = 54
+    c64_objects, c64_rooms, c64_costumes, c64_scripts, c64_sounds = 256, 55, 25, 160, 70
+    sound_map = staticmethod(lambda: [0] * 6 + list(range(6, 70)) + [52])
+
+    disk_name = b"MANIAC MANSION"
+    disk_ids = (b"M1",)
+    images = ("mm.d81",)
+    save_name, save_image = b"MM SAVES", "mmsave.d81"
+
+    disks = ((54, 45, 44, 50, 53, 30, 33, 40, 49, 51,                   # sounds, title, the rest of the Amiga's disk 1
+              *range(1, 30), 31, 32, *range(34, 40), 41, 42, 43, 46, 47, 48, 52),)
+    may_leave = ((),)
+    reserve = 162
+    shared_room, shared = None, ()
+
+
+class ZakDos(Zak):
+    """The DOS version. Its sounds have the numbers of the C64 version."""
+    platform = "DOS"
+    checksums = {0x21de: "en"}
+    no_file = (59,)                             # the shared scripts and costumes go to room 47, which takes the place of 59
+    disks = tuple(tuple(47 if room == 59 else room for room in disk if room != 47) for disk in Zak.disks)
+    shared_room = 47
+    # The number of the C64 sound for each DOS sound: the same, but 1 is 119. The scripts' 3 and 51 become 115 and 116 (patches), for the
+    # engine takes 3 and 51 for sounds of the Amiga (map_sound_id).
+    sound_map = staticmethod(lambda: [0, 119, 2, 0, 0, 0] + list(range(6, 51)) + [0] + list(range(52, 115)) + [122, 51])
+    # $6e is a command that does nothing.
+    patches = hex_changes((
+        # the intro: a fast machine (variable 6), no waits for the music timer (variable 17), the delays of the Amiga version
+        ("scripts", 1, 0x3b, "1a420000", "1a06ff00"),
+        ("scripts", 1, 0x129, "2e4bffff", "2ec3ffff"),
+        ("scripts", 1, 0x13b, "2e0fffff", "2e4bffff"),
+        ("scripts", 1, 0x14c, "025f807233", "807233025f"),              # music behind loadRoom(51)
+        ("scripts", 1, 0x15a, "8044110400f9ff", "6e6e6e6e6e6e6e"),
+        ("scripts", 1, 0x175, "440628003100", "1834006e6e6e"),          # the map as on a slow machine: the Amiga's way
+        ("scripts", 1, 0x1be, "040628000800", "6e6e6e6e6e6e"),
+        ("scripts", 1, 0x207, "2e5affff", "2ea5ffff"),
+        ("scripts", 1, 0x233, "2e1effff", "2ec3ffff"),
+        ("scripts", 1, 0x248, "2ee1ffff", "6e6e6e6e"),
+        ("scripts", 1, 0x251, "2ee1ffff", "2efeffff"),
+        ("scripts", 1, 0x277, "2edbffff", "2ee1ffff"),
+        ("scripts", 1, 0x2cc, "2e87ffff", "2ea5ffff"),
+        ("scripts", 1, 0x2dd, "8038111800f9ff", "6e6e6e6e6e6e6e"),
+        ("scripts", 1, 0x2e7, "2ec3ffff", "2ee1ffff"),
+        ("scripts", 1, 0x305, "2ec3ffff", "2ee1ffff"),
+        ("scripts", 1, 0x33e, "2ee1ffff", "2ef0ffff"),
+        ("scripts", 1, 0x3a7, "07f902808047f9028080", "07f902806e47f902806e"),
+        # the tram: sound 3 is 115
+        ("scripts", 51, 0x6f, "0c0361", "0c7361"),
+        ("scripts", 51, 0xb7, "1c03", "1c73"),
+        ("scripts", 51, 0xbf, "3c03", "3c73"),
+        ("scripts", 51, 0xc5, "3c03", "3c73"),
+        # the controls in room 30: sound 51 is 116
+        ("rooms", 30, 0x2288, "1c33", "1c74"),
+        ("rooms", 30, 0x2465, "3c33", "3c74"),
+        ("rooms", 30, 0x2489, "3c33", "3c74"),
+        # no question which drive the disk for saved games is in
+        ("scripts", 7, 0x2c, "22f320", "9af3ea"),
+        # Annie's house: sound 42 is not started again, it still plays
+        ("scripts", 36, 0x86, "1c2a", "6e6e"),
+        ("scripts", 106, 0xbe, "1c2a", "6e6e"),
+        ("rooms", 11, 0x3a76, "1c2a", "6e6e"),
+        # the finale: sound 100 stops in front of 101
+        ("scripts", 66, 0x1cd, "3c64", "6e6e"),
+        ("scripts", 66, 0x25b, "2ee1ffff1c650758012ee1ffff1107f6110cf680780628000300181200",
+                               "2ee1ffff3c641c650758012ee1ffff1107f6110cf6806e6e6e6e6e6e6e")))
+
+
+class MMDos(MM):
+    """The DOS version. Its sounds have the numbers of the C64 version, but 70, the C64's 52."""
+    platform = "DOS"
+    checksums = {0xdd4b: "en", 0xeb57: "en"}    # the second: the copy sold today, without the question at the security door
+    leftovers = {17: 7851}                      # an old copy of sound 50
+    empty = {"scripts": (134,), "sounds": (1, 2, 47, 48, 49, 53)}
+    replaced = ()
+    patches = MM.patches + hex_changes((
+        ("scripts", 32, 0xc, "2ebfe6fe18f9ff", "2ec3ffff18f1ff"),       # the clock in room 5 ticks each second, as on the Amiga
+        ("scripts", 163, 0x29, "22d420", "6e6e6e")))                    # no question which drive the disk for saved games is in
+
+
+GAMES = {"zak": Zak, "mm": MM}
+VERSIONS = {Zak: (Zak, ZakDos), MM: (MM, MMDos)}
+
+
 def error(text):
     sys.exit("make_disks: " + text)
 
@@ -103,7 +252,7 @@ class Index:
 
     KINDS = ("costumes", "scripts", "sounds")
 
-    def __init__(self, game=Game):
+    def __init__(self, game=Zak):
         self.game = game
         self.language = 0
         self.objects = bytes(game.objects)
@@ -131,7 +280,7 @@ class Index:
         return out
 
     @classmethod
-    def unpack(cls, data, game=Game):
+    def unpack(cls, data, game=Zak):
         self = cls(game)
         if data[:3] != INDEX_MAGIC + bytes((INDEX_VERSION,)):
             error("00.LFL is not our index")
@@ -157,41 +306,89 @@ class Index:
         return self
 
 
-# --- the Amiga files ----------------------------------------------------------------------------------------------------
+# --- the original files -------------------------------------------------------------------------------------------------
 
-def read_amiga_index(data, game):
-    """The Amiga 00.LFL, decoded: language, objects, disk of each room (0, 1; None: no such room), per kind [(room, offset)]."""
-    magic, objects = struct.unpack_from("<HH", data)
-    if magic != game.amiga_magic or objects != game.objects:
-        error("00.LFL is not the index of the Amiga version")
+def index_checksum(data):
     words = struct.unpack("<%dH" % (len(data) // 2), data[:len(data) // 2 * 2])
-    checksum = sum(words) & 0xffff
-    if checksum not in game.languages:
-        error("00.LFL: unknown version of the game (checksum %04x)" % checksum)
+    return sum(words) & 0xffff
+
+
+def version_of(data, game):
+    """The class of the version of the game that this 00.LFL (decoded) belongs to, or None."""
+    checksum = index_checksum(data)
+    for version in VERSIONS.get(game, (game,)):
+        if checksum in version.checksums:
+            return version
+    return None
+
+
+def known_version(data, game):
+    """The same, but stops with an error if there is none."""
+    version = version_of(data, game)
+    if version:
+        return version
+    for option, other in GAMES.items():
+        if version_of(data, other):
+            error("the files are those of another game: use --game %s" % option)
+    magic, objects = struct.unpack_from("<HH", data.ljust(4, b"\0"))
+    if magic != game.index_magic or objects != game.objects:
+        error("00.LFL is not the index of an Amiga or DOS version (SCUMM 2) of the game")
+    known = ", ".join("%s %s" % (v.platform, "/".join(sorted(set(v.checksums.values())))) for v in VERSIONS.get(game, (game,)))
+    error("00.LFL: unknown version of the game (checksum %04x). Known: %s" % (index_checksum(data), known))
+
+
+def read_original_index(data, game):
+    """The 00.LFL of the original, decoded: language, objects, if there is a file for each room, per kind [(room, offset)]."""
+    checksum = index_checksum(data)
+    objects = game.objects
     position = 4 + objects
     tables = []
-    for count in (game.rooms, game.costumes, game.scripts, game.sounds):
+    for kind in ("rooms", "costumes", "scripts", "sounds"):
+        count = getattr(game, kind)
         if data[position] != count:
             error("00.LFL: %d entries where %d are expected" % (data[position], count))
         first = data[position + 1:position + 1 + count]
         offsets = struct.unpack_from("<%dH" % count, data, position + 1 + count)
-        tables.append(list(zip(first, offsets)))
+        tables.append([(0, 0) if i in game.empty.get(kind, ()) else place for i, place in enumerate(zip(first, offsets))])
         position += 1 + 3 * count
-    disks = [disk - 0x31 if disk in (0x31, 0x32) else None for disk, offset in tables[0]]
-    return game.languages[checksum], data[4:4 + objects], disks, tables[1:]
+    # the disk of a room, as a digit: the DOS version of Zak has a third one
+    present = [disk in (0x31, 0x32, 0x33) and room not in game.no_file for room, (disk, offset) in enumerate(tables[0])]
+    return LANGUAGES.index(game.checksums[checksum]), data[4:4 + objects], present, tables[1:]
 
 
-def read_lfl(folder, room):
-    for part in ("disk1", "disk2", "."):
-        path = os.path.join(folder, part, "%02d.LFL" % room)
-        if os.path.exists(path):
+def lfl_path(folder, room):
+    paths = [os.path.join(folder, name) for name in ("%02d.LFL" % room, "%02d.lfl" % room)]
+    return next(filter(os.path.exists, paths), None)
+
+
+def find_folders(folder, game, language=None):
+    """The folders with the LFL files of a language (None: disk1/, disk2/, or the folder itself)."""
+    if language is None:
+        return [os.path.join(folder, part) for part in ("disk1", "disk2", ".")]
+    for first in sorted(glob.glob(os.path.join(folder, "disk1*"))) + [folder]:
+        path = lfl_path(first, 0)
+        if not path:
+            continue
+        data = coded(open(path, "rb").read())
+        version = version_of(data, game)
+        if version and version.checksums[index_checksum(data)] == language:
+            if first == folder:
+                return [folder]
+            return [first, os.path.join(folder, "disk2" + os.path.basename(first)[len("disk1"):])]
+    error("no Amiga or DOS version in the language %s in %s or its folders disk1*, disk2*" % (language, folder))
+
+
+def read_lfl(folders, room):
+    for folder in folders:
+        path = lfl_path(folder, room)
+        if path:
             return coded(open(path, "rb").read())
-    error("%02d.LFL not found under %s" % (room, folder))
+    error("%02d.LFL not found in %s" % (room, ", ".join(folders)))
 
 
 def cut_sounds(room, data, kept, sounds):
     """An LFL file (decoded) without its sounds. kept, sounds: offsets of the resources that stay (0, the room, too) and of the
-    sounds. Bytes of no resource may follow a sound only (leftovers in the Amiga files) and go with it.
+    sounds. Bytes of no resource may follow a sound only (leftovers in the original files) and go with it.
     Returns the new file and {old offset: new offset}."""
     out = b""
     moved = {}
@@ -306,14 +503,6 @@ def add_strip_table(data):
 # --- the sounds of the C64 version (src/setup/room54.c) -----------------------------------------------------------------
 
 D64_SECTORS = [0] + [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
-C64_OBJECTS, C64_ROOMS, C64_COSTUMES, C64_SCRIPTS, C64_SOUNDS = 775, 59, 38, 155, 127
-
-
-def amiga_sound_map():
-    """mapAmigaSnds of room54.c: the number of the C64 sound for each Amiga sound, 0: none."""
-    text = open(os.path.join(HERE, "..", "..", "src", "setup", "room54.c")).read()
-    body = re.search(r"mapAmigaSnds\[\] = \{(.*?)\};", text, re.S).group(1)
-    return [int(n) for n in re.findall(r"\d+", re.sub(r"//.*", "", body))]
 
 
 def find_c64_disks(folder):
@@ -329,19 +518,19 @@ def find_c64_disks(folder):
 
 
 def sid_sound_file(folder, game):
-    """60.LFL, decoded, and the offset of each sound in it (0: none)."""
+    """The LFL file of the SID sounds, decoded, and the offset of each sound in it (0: none)."""
     disks = find_c64_disks(folder)
     index = disks[0x31]
-    position = 2 + C64_OBJECTS
-    room_disk = index[position:position + C64_ROOMS]
-    room_places = index[position + C64_ROOMS:]
-    position += 3 * C64_ROOMS + 3 * C64_COSTUMES + 3 * C64_SCRIPTS
-    sound_room = index[position:position + C64_SOUNDS]
-    sound_offset = struct.unpack_from("<%dH" % C64_SOUNDS, index, position + C64_SOUNDS)
+    position = 2 + game.c64_objects
+    room_disk = index[position:position + game.c64_rooms]
+    room_places = index[position + game.c64_rooms:]
+    position += 3 * (game.c64_rooms + game.c64_costumes + game.c64_scripts)
+    sound_room = index[position:position + game.c64_sounds]
+    sound_offset = struct.unpack_from("<%dH" % game.c64_sounds, index, position + game.c64_sounds)
 
-    numbers = amiga_sound_map()
-    if len(numbers) != game.sounds:
-        error("room54.c maps %d sounds, not %d" % (len(numbers), game.sounds))
+    numbers = game.sound_map()
+    if len(numbers) > game.sounds:
+        error("the sound map has %d sounds, over %d" % (len(numbers), game.sounds))
     start = 4 + 2 * len(numbers)
     offsets = []
     sounds = b""
@@ -350,6 +539,8 @@ def sid_sound_file(folder, game):
             offsets.append(0)
             continue
         room = sound_room[number]
+        if room >= game.c64_rooms or room_disk[room] not in disks:
+            error("the D64 images are not those of this game")
         image = disks[room_disk[room]]
         sector, track = room_places[2 * room], room_places[2 * room + 1]
         at = (sum(D64_SECTORS[:track]) + sector) * 256 + sound_offset[number]
@@ -364,9 +555,12 @@ def sid_sound_file(folder, game):
 
 # --- the conversion -----------------------------------------------------------------------------------------------------
 
-def convert(folder, game=Game):
-    """The files of each disk [(name, data)] and the index, without the places of the files (make_game_disks)."""
-    language, objects, room_disk, tables = read_amiga_index(read_lfl(folder, 0), game)
+def convert(folders, c64_folder, game=Zak):
+    """The files of each disk [(name, data)] and the index, without the places of the files (make_game_disks). folders: those of
+    the original files (find_folders)."""
+    original_index = read_lfl(folders, 0)
+    game = known_version(original_index, game)
+    language, objects, room_present, tables = read_original_index(original_index, game)
     costumes, scripts, sounds = tables
     index = Index(game)
     index.language = language
@@ -375,32 +569,57 @@ def convert(folder, game=Game):
     rooms = {}
     for room in range(1, game.rooms):
         if room == game.sid_room:
-            data, offsets = sid_sound_file(folder, game)
-            index.sounds = [(room if offset else 0, offset) for offset in offsets]
+            data, offsets = sid_sound_file(c64_folder, game)
+            for i, offset in enumerate(offsets):
+                index.sounds[i] = room if offset else 0, offset
         else:
-            if room_disk[room] is None:
+            if not room_present[room]:
                 continue
             kept = {offset for r, offset in costumes + scripts if r == room} | {0}
             cut = {offset for r, offset in sounds if r == room}
-            data, moved = cut_sounds(room, read_lfl(folder, room), kept, cut)
+            if room in game.leftovers:
+                cut.add(game.leftovers[room])
+            data, moved = cut_sounds(room, read_lfl(folders, room), kept, cut)
             data, longer = add_strip_table(data)
             for new, old in ((index.costumes, costumes), (index.scripts, scripts)):
                 for i, (r, offset) in enumerate(old):
                     if r == room:
                         new[i] = (room, moved[offset] + longer)
         rooms[room] = data
+    apply_patches(rooms, index)
     move_shared(rooms, index)
     for room, data in rooms.items():
         if len(data) > 0xffff:
             error("%02d.LFL is over 64 KB" % room)
-    if set(rooms) != set(game.disks[0] + game.disks[1]):
+    if set(rooms) != set(sum(game.disks, ())):
         error("the rooms of the game are not those of the disk layout")
-    files = [(INDEX_FILE, index.pack())], []            # the contents come with the places
-    for disk in (1, 0):
+    files = [[] for disk in game.disks]
+    files[0].append((INDEX_FILE, index.pack()))         # the contents come with the places
+    for disk in reversed(range(len(files))):
         for room in game.disks[disk]:
             index.room_disk[room] = disk                # on both: the first
             files[disk].append((lfl_name(room), rooms[room]))
     return files, index
+
+
+def apply_patches(rooms, index):
+    """Changes the bytes of game.patches and game.replaced in the LFL files {room: data}. The original files are only read."""
+    def resource(kind, number):
+        room, offset = (number, 0) if kind == "rooms" else getattr(index, kind)[number]
+        return room, offset, struct.unpack_from("<H", rooms[room], offset)[0]
+
+    for kind, number, times, old, new in index.game.replaced:
+        room, offset, size = resource(kind, number)
+        data = rooms[room][offset:offset + size]
+        if data.count(old) != times or len(new) != len(old):
+            error("%s: number %d has the bytes %s %d times, not %d, so it cannot be changed" % (kind, number, old.hex(" "), data.count(old), times))
+        rooms[room] = rooms[room][:offset] + data.replace(old, new) + rooms[room][offset + size:]
+    for kind, number, at, old, new in index.game.patches:
+        room, offset, size = resource(kind, number)
+        data = rooms[room]
+        if at + len(old) > size or data[offset + at:offset + at + len(old)] != old:
+            error("%s: number %d does not have the bytes %s at %d, so it cannot be changed" % (kind, number, old.hex(" "), at))
+        rooms[room] = data[:offset + at] + new + data[offset + at + len(old):]
 
 
 def move_shared(rooms, index):
@@ -423,14 +642,14 @@ def move_shared(rooms, index):
             rooms[game.shared_room] += data[offset:offset + size]
 
 
-def leave_reserve(files, game=Game):
+def leave_reserve(files, game=Zak):
     """Takes LFL files off a disk (game.may_leave) until game.reserve blocks are free on it. files: per disk [(name, data)]."""
     for disk, disk_files in enumerate(files):
         names = [lfl_name(room) for room in game.may_leave[disk]]
         while True:
             if blocks_behind(disk_files) >= game.reserve:
                 break
-            on_other = [name for name, data in files[1 - disk]]
+            on_other = [name for other in files if other is not disk_files for name, data in other]
             leaving = [i for name in names for i, (n, data) in enumerate(disk_files) if n == name and n in on_other]
             if not leaving:
                 print("make_disks: disk %d has less than %d blocks in reserve" % (disk + 1, game.reserve))
@@ -595,9 +814,10 @@ def check_index(index):
 def check_same(files):
     """Stops with an error if a file that is on both disks is not the same on both: the index has one offset per resource."""
     first = dict(files[0])
-    for name, data in files[1]:
-        if name in first and first[name] != data:
-            error("%s is not the same on both disks" % name.decode())
+    for disk_files in files[1:]:
+        for name, data in disk_files:
+            if name in first and first[name] != data:
+                error("%s is not the same on both disks" % name.decode())
 
 
 def game_stamp(files, index):
@@ -651,37 +871,43 @@ def make_game_disks(files, index):
     return out
 
 
-def make_save_disk():
+def make_save_disk(game=Zak):
     """An empty 1581 disk for saved games. Its name must not be that of the game disks: the engine does not save to those."""
-    return make_d81([], b"ZAK SAVES", b"SV")[0]
+    return make_d81([], game.save_name, b"SV")[0]
+
+
+def write(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--game", choices=GAMES, default="zak")
+    parser.add_argument("--language", choices=LANGUAGES)
     parser.add_argument("--data", required=True)
+    parser.add_argument("--c64", metavar="DIR")
     parser.add_argument("--file", action="append", default=[], metavar="NAME=PATH")
-    parser.add_argument("--save-disk", metavar="PATH")
-    parser.add_argument("disk1")
-    parser.add_argument("disk2")
+    parser.add_argument("out")
     args = parser.parse_args()
-    files, index = convert(os.path.expanduser(args.data))
+    game = GAMES[args.game]
+    data = os.path.expanduser(args.data)
+    folders = find_folders(data, game, args.language)
+    files, index = convert(folders, os.path.expanduser(args.c64) if args.c64 else data, game)
+    game = index.game
+    print("%s, %s version, language %s" % (game.disk_name.decode(), game.platform, LANGUAGES[index.language]))
     further = []
     for item in args.file:
         name, path = item.split("=", 1)
         further.append((name.upper().encode(), open(path, "rb").read()))
-    files = [further + files[0], files[1]]
-    leave_reserve(files)
-    disks = make_game_disks(files, index)
-    for path, (image, free) in zip((args.disk1, args.disk2), disks):
-        with open(path, "wb") as f:
-            f.write(image)
-        print("%s: %d blocks free (%d KB)" % (path, free, free * DATA_PER_BLOCK // 1024))
-    print("behind the last file: %d, %d blocks free" % tuple(blocks_behind(disk_files) for disk_files in files))
+    files[0] = further + files[0]
+    leave_reserve(files, game)
+    for name, disk_files, (image, free) in zip(game.images, files, make_game_disks(files, index)):
+        write(os.path.join(args.out, name), image)
+        print("%s: %d blocks free (%d KB), %d behind the last file" % (name, free, free * DATA_PER_BLOCK // 1024, blocks_behind(disk_files)))
     print("index: %d bytes" % len(index.pack()))
-    if args.save_disk:
-        with open(args.save_disk, "wb") as f:
-            f.write(make_save_disk())
-        print("%s: empty, for saved games" % args.save_disk)
+    write(os.path.join(args.out, game.save_image), make_save_disk(game))
+    print("%s: empty, for saved games" % game.save_image)
 
 
 if __name__ == "__main__":

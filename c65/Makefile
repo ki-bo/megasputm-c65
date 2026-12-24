@@ -111,14 +111,25 @@ full: flagscheck $(OUT)/engine.elf
 	python3 -I $(T)/elf_images.py $(OUT)/engine.elf $(OUT)/engine
 
 # the game disks, written by the conversion tool: disk 1 = AUTOBOOT.C65 (the boot image, diskio inside), the
-# code banks as files M01 ... M1I, our index and its share of the LFL files; disk 2 = the other LFL files; zaksave.d81 an empty disk for saved games. GAMEDATA: the user's game, gamedata/zak by default
-# (disk1/, disk2/ with the Amiga LFL files, the D64s of the C64 version). make c65_disks (RELEASE as make c65).
-GAMEDATA ?= $(SPEC)/gamedata/zak
+# code banks as files M01 ... M1I, our index and its share of the LFL files; disk 2 = the other LFL files; an empty disk for saved games.
+#   make c65_disks                          Zak: zak1.d81, zak2.d81, zaksave.d81 (RELEASE as make c65)
+#   make c65_disks GAME=mm GAME_LANG=en     Maniac Mansion: mm.d81, mmsave.d81
+#   make c65_disks GAMEDATA=DIR DISKS=OUT   of the files in DIR, Amiga or DOS version; the disks go to OUT
+# GAME: zak or mm. The engine on the disks is that of this tree, so it must be one for the game. GAME_LANG: en, de or es, none: the version in
+# disk1/, disk2/. GAMEDATA: the user's game (default: its folder in gamedata/), the LFL files of the Amiga or DOS version in disk1/, disk2/ (or disk1_en/ ...) or in the folder itself. C64DATA: the D64s of the
+# C64 version, if they are not in GAMEDATA (default then: gamedata/zak or gamedata/mm).
+GAME      ?= zak
+GAME_LANG ?=
+GAMES     = $(SPEC)/gamedata
+DISKS    ?= $(OUT)
+GAMEDATA ?= $(firstword $(wildcard $(GAMES)/$(GAME)_$(GAME_LANG)) $(GAMES)/$(GAME))
+C64DATA  ?= $(if $(wildcard $(GAMEDATA)/*.[dD]64),$(GAMEDATA),$(GAMES)/$(GAME))
 BANK_FILES = M01:m0-1 M02:m0-2 M03:m0-3 M12:m1-2 M14:m1-4 M15:m1-5 M16:m1-6 M17:m1-7 M18:m1-8 M1I:m1-0i
 disks: full
-	python3 -I $(T)/make_disks.py --data $(GAMEDATA) --file AUTOBOOT.C65=$(OUT)/engine.prg \
-	  $(foreach b,$(BANK_FILES),--file $(word 1,$(subst :, ,$(b)))=$(OUT)/engine_$(word 2,$(subst :, ,$(b))).raw) \
-	  --save-disk $(OUT)/zaksave.d81 $(OUT)/zak1.d81 $(OUT)/zak2.d81
+	@mkdir -p $(DISKS)
+	python3 -I $(T)/make_disks.py --game $(GAME) $(if $(GAME_LANG),--language $(GAME_LANG)) --data $(GAMEDATA) --c64 $(C64DATA) \
+	  --file AUTOBOOT.C65=$(OUT)/engine.prg \
+	  $(foreach b,$(BANK_FILES),--file $(word 1,$(subst :, ,$(b)))=$(OUT)/engine_$(word 2,$(subst :, ,$(b))).raw) $(DISKS)
 
 # test images: the engine image with a test source of $(TESTS) in place of main.c
 $(OUT)/full/tio.o: $(TESTS)/tio.s

@@ -33,6 +33,7 @@
 #include "sound_sid.h"
 #ifdef C65
 #include "c65/sound_c65.h"
+#include <string.h>
 #endif
 #include "util.h"
 #include "resource.h"
@@ -147,6 +148,9 @@ void global_init(void)
 
   // load and init gfx module (CS_DISKIO is still mapped from diskio_init)
 #ifdef C65
+  // the files hold no bss: the variables of the banks start at 0, not with what the last program left there
+  __memset_far((uint8_t __far *)(0x14000), 0, 0x8000);
+  __memset_far((uint8_t __far *)(0x1c000), 0, 0x4000);
   // the code banks of the C65 units, each before its first use (diskio is in the boot image: start.s). gfx2 and
   // the help screen have no code yet or are dropped.
   diskio_load_file(0, "M12", (uint8_t __far *)(0x14000)); // load gfx code

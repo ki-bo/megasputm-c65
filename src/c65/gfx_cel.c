@@ -1,12 +1,18 @@
-/* MEGASPUTM on the C65: the cel decoder's side of the actor unit.
+/* MEGASPUTM on the C65: the cel decoder's side of the actor unit: the caches of
+ * cels and poses.
  *
  * The cel cache: a cel is decoded when gfx_actor.c asks for it and it is not there (cel.s: the runs into the work area;
  * here: the RLE from the heap into cel_stage, the work area cleared, the planes gathered, the mask = OR of the planes).
  * Key: costume, cel offset, mirrored, colour table. A ring of 12 KB in the actor scratch bank ($a000-$cfff, the scratch
- * planes of gfx_actor.c are below, its pose cache above); an entry the ring overwrites is dropped.
+ * planes of gfx_actor.c are below); an entry the ring overwrites is dropped.
+ *
+ * The pose cache: the composed poses, kept by what they show (pose_get), so an actor finds the poses of its last steps
+ * and those of another actor with the same costume. A ring of 30 KB in the decode bank from $6000 (POSE_BASE), above the
+ * work area of the decoders. gfx_actor.c composes, stores and draws them; here is only the directory.
  *
  * Code section: code_actor2 (the bank at $1a000, called through map.s cel_get_far); it sees no data of the other bank.
  */
+#include "actor.h"
 #include "c65/gfx_c65.h"
 #include <stdint.h>
 
@@ -30,7 +36,6 @@ extern void dma_run_whole(void *dma_list);
 // zdata, shared with gfx_actor.c
 extern uint8_t actor_list[12];
 extern uint8_t canvas_costume, canvas_table;
-extern uint16_t cel_get_addr;
 
 #pragma clang section text="code_actor2" rodata="cdata_actor2" data="data_actor2" bss="bss_actor2"
 
@@ -41,6 +46,17 @@ static uint16_t ent_addr[NENT];              // plane 0 in the scratch bank
 static uint16_t ent_size[NENT];              // 5 planes
 static uint16_t ring_next;                   // next free byte of the ring, an offset from CACHE_BASE
 static uint8_t ent_next;                     // the entry taken next (the oldest)
+// the poses: the whole key is kept and compared; pose_sum only finds the entry fast
+static uint8_t pose_sum[POSES];
+static uint8_t pose_costume[POSES];
+static uint8_t pose_flags[POSES];            // bit 7: the actor looks left (mirrored), bits 3-0 the colour table as in ent_flags
+static uint8_t pose_width[POSES];            // the box in pixels
+static uint8_t pose_height[POSES];           // 0: a free entry
+static uint8_t pose_commands[POSES * CEL_LEVELS];   // the animation command of each cel level
+static uint16_t pose_start[POSES];           // offsets from POSE_BASE
+static uint16_t pose_end[POSES];
+static uint16_t pose_ring;                   // next free byte of the ring
+static uint8_t pose_next;                    // the entry taken next (the oldest)
 
 /** 128 / S: rows of a job of at most 128 bytes. */
 static const uint8_t rows_of_128[17] = { 0, 128, 64, 42, 32, 25, 21, 18, 16, 14, 12, 11, 10, 9, 9, 8, 8 };
@@ -227,8 +243,97 @@ void cel_get(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint
   cel_get_addr = ent_addr[slot];
 }
 
-/** Drops the cel entries of the colour tables that changed (only that actor's cels) and clears
- *  cmap_changed; gfx_actor.c has dropped the poses before. */
+/** The place for a new pose of `size` bytes: the poses the ring overwrites there are dropped. Returns the entry; the caller
+ *  fills in the key. The bytes of the dropped poses are still there: gfx_actor.c may draw them until it stores the new one. */
+static uint8_t pose_reserve(uint16_t size)
+{
+  uint8_t entry = pose_next;
+  uint16_t start = pose_ring;
+  uint16_t end = start + size;
+
+  if (end > POSE_SIZE) {
+    start = 0;
+    end = size;
+  }
+  for (uint8_t p = 0; p < POSES; ++p) {
+    if (pose_start[p] < end && pose_end[p] > start) {
+      pose_height[p] = 0;
+    }
+  }
+  pose_start[entry] = start;
+  pose_end[entry] = end;
+  pose_ring = end;
+  ++pose_next;
+  if (pose_next == POSES) {
+    pose_next = 0;
+  }
+  return entry;
+}
+
+/** The pose of an actor: found by what it shows, or a place for it (POSE_NEW: gfx_actor.c composes and stores it before it
+ *  asks again). Key: costume, side, colour table, the box, and the command of every cel level; no other thing decides the
+ *  pixels (a costume's data never change, also when it is loaded again). A table that was not changed counts as the default,
+ *  for all actors. cel_get_addr is its address. */
+uint8_t pose_get(uint8_t local_id, uint8_t width, uint8_t height)
+{
+  const uint8_t *commands = local_actors.cel_level_cmd_offs[local_id];
+  uint8_t global_id = local_actors.global_id[local_id];
+  uint8_t flags = 0;
+  uint8_t sum;
+  uint8_t *key;
+
+  if (actors.dir[global_id] == FACING_LEFT) {
+    flags = 0x80;
+  }
+  if (cmap_custom[canvas_table]) {
+    flags |= canvas_table + 1;
+  }
+  sum = canvas_costume ^ flags;
+  for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
+    uint8_t twice = sum + sum;                         // sum * 3: no level is shifted out
+
+    sum += twice;
+    sum += commands[level];
+  }
+  for (uint8_t p = 0; p < POSES; ++p) {
+    if (pose_sum[p] != sum) {
+      continue;
+    }
+    if (pose_height[p] != height || pose_width[p] != width || pose_costume[p] != canvas_costume || pose_flags[p] != flags) {
+      continue;
+    }
+    uint16_t key_offset = (uint16_t)p * CEL_LEVELS;
+    uint8_t level = 0;
+
+    key = pose_commands + key_offset;
+    while (level < CEL_LEVELS && key[level] == commands[level]) {
+      ++level;
+    }
+    if (level == CEL_LEVELS) {
+      cel_get_addr = POSE_BASE + pose_start[p];
+      return p;
+    }
+  }
+  uint8_t row_bytes = (uint8_t)(width + 7) >> 3;
+  uint16_t plane_size = (uint16_t)row_bytes * height;
+  uint8_t entry = pose_reserve(plane_size * 5);
+  uint16_t key_offset = (uint16_t)entry * CEL_LEVELS;
+
+  pose_sum[entry] = sum;
+  pose_costume[entry] = canvas_costume;
+  pose_flags[entry] = flags;
+  pose_width[entry] = width;
+  pose_height[entry] = height;
+  key = pose_commands + key_offset;
+  for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
+    key[level] = commands[level];
+  }
+  cel_get_addr = POSE_BASE + pose_start[entry];
+  return entry | POSE_NEW;
+}
+
+/** Drops the cels and poses of the colour tables that changed (only that actor's) and clears
+ *  cmap_changed; gfx_actor.c has let the actors go of these poses before. */
 void cel_drop_tables(void)
 {
   for (uint8_t table = 0; table < CMAP_TABLES; ++table) {
@@ -241,6 +346,13 @@ void cel_drop_tables(void)
 
         if (flags == table_flag) {
           ent_costume[e] = 0;
+        }
+      }
+      for (uint8_t p = 0; p < POSES; ++p) {
+        uint8_t flags = pose_flags[p] & 15;
+
+        if (flags == table_flag) {
+          pose_height[p] = 0;
         }
       }
     }

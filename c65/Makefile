@@ -12,7 +12,7 @@ RELEASE ?= 0
 IRQ_DEFS = $(if $(filter 1,$(RELEASE)),,-DIRQ_LATE_CHECK -DINPUT_TEST)   # INPUT_TEST: the test hooks of input.s
 
 # The picture unit (gfx_picture.c): PICTURE_CHECK=1 makes every picture twice, by the records and whole,
-# and stops at a difference (80-100 ms a picture, for tests); PICTURE_WHOLE=1 makes every picture whole, without the records;
+# and composes every pose that is found in the cache again, and stops at a difference (80-100 ms a picture, for tests); PICTURE_WHOLE=1 makes every picture whole, without the records;
 # PICTURE_ACTORS_ALL=1 draws every actor in every picture, also one that has not changed.
 PICTURE_CHECK ?= 0
 PICTURE_WHOLE ?= 0

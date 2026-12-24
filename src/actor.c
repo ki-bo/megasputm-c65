@@ -741,20 +741,27 @@ void actor_draw(uint8_t local_id)
     palette = 15; // palette 15 is used for actor drawing in dark rooms
   }
 #ifdef C65
+  // the pose begins at a cell, so it needs no shift (gfx_actor.c); the bounding box above stays as it is
+  uint8_t cell_x = (uint8_t)min_x & 7;
+  min_x -= cell_x;
+  width += cell_x;
   pose_offset_x[local_id] = min_x - pos_x;
   pose_offset_y[local_id] = min_y - pos_y;
   actor_dirty[local_id] = 1;                // off screen: stays dirty
-  if (!gfx_prepare_actor_drawing(local_id, min_x, min_y, width, height, palette)) {
+  uint8_t prepared = gfx_prepare_actor_drawing(local_id, min_x, min_y, width, height, palette);
+  if (!prepared) {
     return;
   }
-  for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
-    if (cel_data[level] != NULL) {
-      uint8_t x = level_pos_x[level] - min_x;
-      uint8_t y = level_pos_y[level] - min_y;
-      gfx_draw_actor_cel(x, y, cel_data[level], mirror);
+  if (prepared != 2) {                      // 2: the pose of these cels is in the cache
+    for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
+      if (cel_data[level] != NULL) {
+        uint8_t x = level_pos_x[level] - min_x;
+        uint8_t y = level_pos_y[level] - min_y;
+        gfx_draw_actor_cel(x, y, cel_data[level], mirror);
+      }
     }
+    gfx_store_actor_to_cache();
   }
-  gfx_store_actor_to_cache();
   actor_dirty[local_id] = 0;
   gfx_draw_actor_from_cache(local_id, min_x, min_y, masking);
   if (masking) {
@@ -822,6 +829,7 @@ void actor_change_direction(uint8_t local_id, uint8_t dir)
 {
   uint8_t actor_id = local_actors.global_id[local_id];
   actors.dir[actor_id] = dir;
+  ACTOR_DIRTY(local_id);
 
   __auto_type cel_level_animation = local_actors.cel_level_animation[local_id];
   for (uint8_t level = 0; level < CEL_LEVELS; ++level) {
@@ -909,9 +917,20 @@ static void activate_costume(uint8_t actor_id)
 static void deactivate_costume(uint8_t actor_id)
 {
   uint8_t local_id = actors.local_id[actor_id];
-  if (actors.costume[actor_id]) {
-    res_deactivate_slot(local_actors.res_slot[local_id]);
+  uint8_t costume  = actors.costume[actor_id];
+  if (!costume) {
+    return;
   }
+
+  // the costume stays active as long as another local actor wears it
+  for (uint8_t i = 0; i < MAX_LOCAL_ACTORS; ++i) {
+    uint8_t other_id = local_actors.global_id[i];
+    if (i != local_id && other_id != 0xff && actors.costume[other_id] == costume) {
+      return;
+    }
+  }
+
+  res_deactivate_slot(local_actors.res_slot[local_id]);
 }
 
 static void start_walking(uint8_t local_id)

@@ -85,6 +85,13 @@ cel_drop_far:
 		jsr map_cs_actor2
 		jsr cel_drop_tables
 		jmp map_cs_actor
+;;; uint8_t pose_get_far(uint8_t local_id, uint8_t width, uint8_t height);   as above; the result in A is not touched by the map.
+		.public pose_get_far
+		.extern pose_get
+pose_get_far:
+		jsr map_cs_actor2
+		jsr pose_get
+		jmp map_cs_actor
 
 ;;; void light_draw_far(uint8_t whole);
 ;;; void light_restore_far(uint8_t col0, uint8_t col1, uint8_t row0, uint8_t row1);   gfx_picture.c calls gfx_light.c, as above.

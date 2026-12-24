@@ -42,6 +42,7 @@
 #define PLACED_ON     0x80           // placed_y: the object is in the picture
 #define QUEUE_SIZE    16
 #define WINDOW_STRIPS 40
+#define CANVAS_ROWS   16
 
 // display.s
 extern volatile uint8_t display_flip_request;
@@ -77,7 +78,10 @@ static uint8_t drawn_y[MAX_OBJECTS];
 static uint8_t draw_order[MAX_OBJECTS];       // the objects of the pass in the order they were drawn
 static uint8_t draw_count;
 static uint8_t strip_flags[MAX_STRIPS];
-static uint8_t loose_strips;                  // 0: no strip is LOOSE (saves the search in every pass)
+static uint8_t loose_strips;                  // LOOSE_*, 0: no strip is LOOSE (saves the search in every pass)
+#define LOOSE_ANY     1              // some strip is LOOSE
+#define LOOSE_OUTSIDE 2              // perhaps one that is out of the window and not marked RESTORE yet
+static uint8_t strips_marked;                 // 0: no strip in the window has RESTORE or ADD (saves the search)
 static uint8_t queue[QUEUE_SIZE];             // the objects of drawObject since the last pass, each once, in their order ...
 static uint8_t strips_waiting;                // 0: no strip out of the window is to be restored (saves gfx_decode_ahead's search)
 static uint8_t queue_count;                   // ... at placed_x, placed_y
@@ -234,25 +238,43 @@ static void stamp_column(uint8_t id, uint8_t column, uint8_t strip, uint8_t y)
   }
   uint16_t count = 8 | ((uint16_t)cells << 8);
   uint16_t modulo = cache_row_stride - 7;
-  uint16_t dst;
   uint16_t mask_offset;
 
-  for (uint8_t p = 0; p < 4; ++p) {
-    uint16_t plane_src = src + p * rows;
-
-    dst = cache_base[p] + offset;
-    gfx_dma_copy(count, plane_src, gfx_bank_objects, dst, cache_bank[p], DMA_DST_MODULO, modulo);
-  }
+  dma_series_list.command = DMA_COPY;
+  dma_series_list.count = count;
+  dma_series_list.src = src;
+  dma_series_list.src_bank = gfx_bank_objects;
+  dma_series_list.dst = offset;                      // cache_base[0] is 0; the planes 0-3 are in one bank
+  dma_series_list.dst_bank = cache_bank[0];
+  dma_series_list.command_hi = DMA_DST_MODULO;
+  dma_series_list.modulo = modulo;
+  dma_series_step_src = rows;
+  dma_series_step_dst = cache_base[1];               // the size of a plane
+  dma_series(4);
   mask_offset = (uint16_t)object_width[id] * object_height[id] * 32;
-  src = object_block[id] + mask_offset + (uint16_t)column * rows;
-  dst = cache_base[4] + offset;
-  gfx_dma_copy(count, src, gfx_bank_objects, dst, cache_bank[4], DMA_DST_MODULO, modulo);
+  dma_series_list.src = object_block[id] + mask_offset + (uint16_t)column * rows;
+  dma_series_list.dst = cache_base[4] + offset;
+  dma_series_list.dst_bank = cache_bank[4];
+  dma_series(1);
 }
 
-/** Strip s of the canvas changed: both plane sets have to copy it (gfx_picture_begin). */
+/** Strip s of the canvas changed: both plane sets have to copy it (gfx_picture_begin), the rows of canvas_changed_rows. */
 static void canvas_changed(uint8_t strip)
 {
   canvas_stale[strip] = 3;
+}
+
+/** The changes of the canvas are in the cell rows top..bottom, for both plane sets with those before. */
+static void canvas_changed_rows(uint8_t top, uint8_t bottom)
+{
+  for (uint8_t set = 0; set < 2; ++set) {
+    if (top < stale_top[set]) {
+      stale_top[set] = top;
+    }
+    if (bottom > stale_bottom[set]) {
+      stale_bottom[set] = bottom;
+    }
+  }
 }
 
 /** The object of the pass is not in the picture at that place yet. */
@@ -294,6 +316,7 @@ static void strip_refresh(uint8_t strip, uint8_t restore)
   }
   strip_flags[strip] = flags;
   canvas_changed(strip);
+  canvas_changed_rows(0, CANVAS_ROWS - 1);
 }
 
 /** The strips of object id at x that have the flags `need` get a flag. */
@@ -311,7 +334,12 @@ static void mark_strips(uint8_t id, uint8_t x, uint8_t need, uint8_t flag)
       strip_flags[s] = flags | flag;
     }
   }
-  loose_strips |= flag & FLAG_LOOSE;
+  if (flag & FLAG_LOOSE) {
+    loose_strips = LOOSE_ANY | LOOSE_OUTSIDE;
+  }
+  else {
+    strips_marked = 1;
+  }
 }
 
 /** Takes entry k out of the queue. */
@@ -403,23 +431,43 @@ static void queue_flush(void)
   if (queue_count == 0) {
     return;
   }
-  loose_strips = 1;
+  uint8_t left = (uint8_t)(camera_x - 20);
+  uint8_t first = room_strips;                       // the strips first..end-1 hold all that is stamped
+  uint8_t end = 0;
+
+  loose_strips |= LOOSE_ANY;
   for (uint8_t k = 0; k < queue_count; ++k) {
     uint8_t id = queue[k];
     uint8_t strip = placed_x[id];
     uint8_t y = placed_y[id] & ~PLACED_ON;
+    uint8_t bottom = y + object_height[id] - 1;
 
+    if (bottom >= CANVAS_ROWS) {
+      bottom = CANVAS_ROWS - 1;                      // stamp_column leaves out what is below the picture
+    }
+    canvas_changed_rows(y & (CANVAS_ROWS - 1), bottom);   // an object below the picture: never an empty range
+    if (strip < first) {
+      first = strip;
+    }
     for (uint8_t column = 0; column < object_width[id]; ++column) {
       if (strip >= room_strips) {
         break;
       }
       stamp_column(id, column, strip, y);
       strip_flags[strip] |= FLAG_STAMPED | FLAG_LOOSE | FLAG_TOUCHED;
+      uint8_t window_column = strip - left;
+
+      if (window_column >= WINDOW_STRIPS) {
+        loose_strips |= LOOSE_OUTSIDE;
+      }
       ++strip;
+    }
+    if (strip > end) {
+      end = strip;
     }
   }
   queue_count = 0;
-  for (uint8_t s = 0; s < room_strips; ++s) {
+  for (uint8_t s = first; s < end; ++s) {
     if (strip_flags[s] & FLAG_TOUCHED) {
       strip_flags[s] &= ~FLAG_TOUCHED;
       gfx_strip_mask_update(s);
@@ -485,6 +533,12 @@ void objects_begin_pass(uint8_t lights)
   objects_full_redraw = 0;
   last_lights = lights;
   last_camera = camera;
+  if (pass_full || step != 1) {                      // other strips are in the window, or all are to be made
+    strips_marked = 1;
+    if (loose_strips) {
+      loose_strips = LOOSE_ANY | LOOSE_OUTSIDE;
+    }
+  }
   draw_count = 0;
   pass_active = 1;
 }
@@ -584,7 +638,7 @@ static void restore_copies(uint8_t left)
     uint8_t column = s - left;                       // the strip's place in the window, 40 or more: out of view
 
     if (flags & FLAG_LOOSE) {
-      loose_strips = 1;
+      loose_strips = LOOSE_ANY;
       if (column >= WINDOW_STRIPS) {
         flags |= FLAG_RESTORE;
       }
@@ -624,7 +678,7 @@ void gfx_end_redraw(void)
   for (uint8_t k = 0; k < queue_count; ++k) {
     object_provide(queue[k]);
   }
-  if (pass_full || loose_strips) {
+  if (pass_full || (loose_strips & LOOSE_OUTSIDE)) {
     restore_copies(left);
   }
   if (pass_full) {
@@ -645,7 +699,13 @@ void gfx_end_redraw(void)
       }
     }
   }
-  for (uint8_t s = 0; s < room_strips; ++s) {
+  uint8_t strips = 0;
+
+  if (strips_marked) {
+    strips = room_strips;
+    strips_marked = 0;
+  }
+  for (uint8_t s = 0; s < strips; ++s) {
     uint8_t flags = strip_flags[s];
 
     if (flags & (FLAG_RESTORE | FLAG_ADD)) {

@@ -82,7 +82,7 @@ void gfx_enable_flashlight(void);
 void gfx_disable_flashlight(void);
 void gfx_flashlight_irq_update(uint8_t enable);
 #ifdef C65
-uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t screen_pos_x, int16_t screen_pos_y, uint8_t width, uint8_t height, uint8_t palette);
+uint8_t gfx_prepare_actor_drawing(uint8_t rrb_idx, int16_t screen_pos_x, int16_t screen_pos_y, uint8_t width, uint8_t height, uint8_t palette);  // 0 off screen, 1 compose, 2 cached
 void gfx_store_actor_to_cache(void);
 uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y, uint8_t masking);  // 0 off screen, 1 drawn, 2 not cached
 void gfx_picture_begin(void);                      // C65: starts the picture of the actor pass

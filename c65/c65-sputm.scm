@@ -15,7 +15,7 @@
 ;;;   $14000 gfx; $16000 sound (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor);
 ;;;   $1c000 text (code_text); $1e000 save disk (code_save); $10200-$1176f input (code_input)
 ;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
-;;;   half 0 (CPUBANK 0): $00000 heap level 1 (64 KB) | $10000 decode work area | $20000 room cache
+;;;   half 0 (CPUBANK 0): $00000 heap level 1 (64 KB) | $10000 decode work area, $16000 poses | $20000 room cache
 ;;;   | $34000 object blocks (from $30000 in rooms up to 102 strips) | $40000-$5ffff VIC window (EXVIC, $d0a0 = $04; CPU $c0000,
 ;;;   DMA $440000): bank A $40000 (even planes, text matrix $40800, fonts $43000 and $43800: $d018 reaches
 ;;;   16 KB only, strip table), bank B $50000 (odd planes,

@@ -10,7 +10,7 @@
  * since the set copied it) and per actor in it the box of cells, the pose and the place. A picture repairs only what its
  * set lacks: the stale strips, then the boxes of the actors that changed or left, from the canvas; then it draws the changed
  * actors and those that meet a repaired or drawn area (PICTURE_ACTORS_ALL builds: all). After a camera move or with a set of unknown content the whole window is
- * copied (PICTURE_WHOLE builds: always). Outside a picture this holds: a set that is not picture_whole equals the canvas
+ * copied (PICTURE_WHOLE builds: always). Of the stale strips only the cell rows stale_top..stale_bottom of the set have changed. Outside a picture this holds: a set that is not picture_whole equals the canvas
  * window at its set_camera, except its stale strips, with actors inside their boxes only.
  * In a dark room (the lights variable is not 11) the same holds with black and the flashlight (gfx_light.c) for the canvas.
  * PICTURE_CHECK builds make each picture a second time, whole, and compare (picture_check).
@@ -34,21 +34,19 @@
 #define LOCALS          MAX_LOCAL_ACTORS
 #define RECORDS         (PLANE_SETS * LOCALS)
 #define STRIP_SIZE      128          // bytes of a strip in a plane
-#define RUN_COLUMNS     4            // so many stale strips side by side are copied by cell rows, fewer by columns
+#define RUN_COLUMNS     4            // so many stale strips side by side are copied by cell rows, fewer by columns ...
+#define RUN_ROWS        6            // ... unless so few cell rows or less have changed
 
 #define DMA_FILL        0x03
-#define DMA_MIX_TEST    0x09         // MIX that compares only: $d703 reads TEST_EQUAL if every result was 0
-#define MIN_XOR         0x60
-#define TEST_EQUAL      0x52
-#define DMA_STATUS      (*(volatile uint8_t *)0xd703)
 
 extern const uint8_t actor_bank_work, actor_bank_cache, actor_bank_win_a, actor_bank_win_b;
+extern const uint8_t actor_bank_scratch;
 // display.s
 extern volatile uint8_t display_shown_buffer;
 extern volatile uint8_t display_flip_request;
 // gfx_actor.c
 extern uint8_t actor_list[12];
-extern uint8_t pose_serial[LOCALS];
+extern uint8_t pose_number[LOCALS];
 extern uint8_t actor_col0, actor_col1, actor_row0, actor_row1;
 uint8_t actor_cells(uint8_t local_id, int16_t window_x, int16_t window_y);
 void actor_blit(uint8_t local_id, int16_t window_x, int16_t window_y, uint8_t masking);
@@ -61,11 +59,15 @@ uint8_t picture_set;                 // the back set being drawn, 0 or 1
 uint8_t picture_open;                // 1 between begin and end
 uint8_t picture_whole[PLANE_SETS];   // 1: nothing in the set is known, its next picture is whole
 uint8_t canvas_stale[MAX_STRIPS];    // per room strip: bit s set = the canvas strip changed since set s copied it
+uint8_t stale_top[PLANE_SETS];       // per set: the cell rows that changed in its stale strips, one range for all of them ...
+uint8_t stale_bottom[PLANE_SETS];    // ... top > bottom: none is stale
 #ifdef PICTURE_DEBUG
 uint8_t picture_flip_waits;          // turns gfx_picture_begin waited for a flip (stops at 255): 0 in the main loop, which waits itself
 #endif
 #ifdef PICTURE_CHECK
-#define CHECK_AREA      0x6000       // in the decode work area: the picture as it was made, 4 planes of ROOM_SIZE
+// the picture as it was made: planes 0 and 1 in the decode bank behind the poses, 2 and 3 in the scratch bank behind the cels
+#define CHECK_AREA_LOW  0xd800U      // POSE_BASE + POSE_SIZE
+#define CHECK_AREA_HIGH 0xd000U
 #define CHECK_CHUNK     128
 uint16_t picture_checks;             // pictures compared, and those not (a pose was overwritten): the host reads them
 uint8_t picture_check_skipped;
@@ -84,7 +86,7 @@ static uint8_t box_col0[RECORDS];
 static uint8_t box_col1[RECORDS];
 static uint8_t box_row0[RECORDS];
 static uint8_t box_row1[RECORDS];
-static uint8_t box_serial[RECORDS];                    // the pose drawn (pose_serial), its place and the masking
+static uint8_t box_pose[RECORDS];                      // the pose drawn (pose_number; POSE_NONE: replaced), its place and the masking
 static int16_t box_x[RECORDS];
 static int16_t box_y[RECORDS];
 static uint8_t box_masking[RECORDS];
@@ -211,9 +213,20 @@ static void picture_fill(void)
   }
 }
 
-/** The strips of the window whose canvas changed since this set copied them, and their marks off. */
+/** No strip of the window is stale in the set any more. A strip out of it may be: it comes into view with a camera move, and
+ *  that picture is whole. */
+static void stale_rows_forget(uint8_t set)
+{
+  stale_top[set] = PICTURE_ROWS;
+  stale_bottom[set] = 0;
+}
+
+/** The strips of the window whose canvas changed since this set copied them: their changed cell rows, and their marks off. */
 static void picture_copy_stale(uint8_t set_bit)
 {
+  uint8_t top = stale_top[picture_set];
+  uint8_t bottom = stale_bottom[picture_set];
+  uint8_t rows = bottom - top + 1;
   uint8_t strip = (uint8_t)(camera_x - 20);
   uint8_t column = 0;
 
@@ -226,14 +239,16 @@ static void picture_copy_stale(uint8_t set_bit)
         break;
       }
       canvas_stale[strip] &= ~set_bit;
-      touched_top[column] = 0;
-      touched_bottom[column] = PICTURE_ROWS - 1;
+      touched_top[column] = top;
+      touched_bottom[column] = bottom;
       ++strip;
       ++column;
     }
     count = column - first;
-    if (count >= RUN_COLUMNS) {
-      picture_copy_columns(first, count);
+    if (count >= RUN_COLUMNS || (count != 0 && rows <= RUN_ROWS)) {
+      uint8_t last = column - 1;
+
+      picture_restore_box(first, last, top, bottom);
     }
     else {
       for (uint8_t c = first; c < column; ++c) {
@@ -243,6 +258,7 @@ static void picture_copy_stale(uint8_t set_bit)
     ++strip;                                           // this one is not stale (or the window ends)
     ++column;
   }
+  stale_rows_forget(picture_set);
 }
 
 /** Is a strip of the window stale in this set? */
@@ -381,6 +397,7 @@ void gfx_picture_begin(void)
       canvas_stale[strip] &= keep;
       ++strip;
     }
+    stale_rows_forget(set);
     boxes_forget(set);
     picture_whole[set] = 0;
     set_camera[set] = camera;
@@ -440,7 +457,7 @@ static void picture_draw_entry(uint8_t entry)
   box_col1[record] = actor_col1;
   box_row0[record] = actor_row0;
   box_row1[record] = actor_row1;
-  box_serial[record] = pose_serial[l];
+  box_pose[record] = pose_number[l];
   box_x[record] = x;
   box_y[record] = y;
   box_masking[record] = masking;
@@ -458,7 +475,7 @@ static void picture_find_kept(void)
     uint8_t l = list_local[entry];
     uint8_t record = record_of(picture_set, l);
 
-    if (!box_valid[record] || box_serial[record] != pose_serial[l] || box_masking[record] != list_masking[entry]) {
+    if (!box_valid[record] || box_pose[record] != pose_number[l] || box_masking[record] != list_masking[entry]) {
       continue;
     }
     if (box_x[record] != list_x[entry] || box_y[record] != list_y[entry]) {
@@ -558,13 +575,23 @@ void picture_draw_all(void)
   list_forced = 1;
 }
 
+/** A new pose gets the number `pose`: what a set holds by that number is another one, and is drawn again. */
+void picture_pose_replaced(uint8_t pose)
+{
+  for (uint8_t record = 0; record < RECORDS; ++record) {
+    if (box_pose[record] == pose) {
+      box_pose[record] = POSE_NONE;
+    }
+  }
+}
+
 #ifdef PICTURE_CHECK
 /** Compares the picture with one made whole: a copy of the back set aside, the window copied and every listed actor drawn
  *  (none is skipped), then chunk by chunk a MIX that only tests. A difference stops the engine (picture_stop). The records of the
  *  set stay as they are, and the set holds the whole picture afterwards. */
 static void picture_check(void)
 {
-  uint16_t copy = CHECK_AREA;
+  uint16_t copy = CHECK_AREA_LOW;
 
   for (uint8_t entry = 0; entry < list_count; ++entry) {
     if (!actor_pose_kept(list_local[entry])) {
@@ -578,6 +605,10 @@ static void picture_check(void)
   dma_series_list.command_hi = 0;
   dma_series_list.modulo = 0;
   for (uint8_t plane = 0; plane < PICTURE_PLANES; ++plane) {
+    if (plane == 2) {
+      copy = CHECK_AREA_HIGH;
+      dma_series_list.dst_bank = actor_bank_scratch;
+    }
     dma_series_list.src = picture_plane_address(plane);
     dma_series_list.src_bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;
     dma_series_list.dst = copy;
@@ -604,8 +635,12 @@ static void picture_check(void)
   dma_series_list.src_bank = actor_bank_work;
   dma_series_list.command_hi = MIN_XOR;
   dma_series_list.modulo = 0;
-  copy = CHECK_AREA;
+  copy = CHECK_AREA_LOW;
   for (uint8_t plane = 0; plane < PICTURE_PLANES; ++plane) {
+    if (plane == 2) {
+      copy = CHECK_AREA_HIGH;
+      dma_series_list.src_bank = actor_bank_scratch;
+    }
     uint16_t made = picture_plane_address(plane);
 
     dma_series_list.dst_bank = (plane & 1) ? actor_bank_win_b : actor_bank_win_a;

@@ -680,7 +680,9 @@ uint8_t gfx_draw_actor_from_cache(uint8_t local_id, int16_t pos_x, int16_t pos_y
   uint8_t palette = 15;
 
   if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) >= 11) {
-    palette = local_actors.global_id[local_id] + 1;
+    uint8_t global_id = local_actors.global_id[local_id];
+
+    palette = ACTOR_PALETTE(global_id);
   }
   if (pose_flags[local_id] != palette) {
     return 2;

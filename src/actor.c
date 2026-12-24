@@ -132,7 +132,7 @@ void actor_map_palette(uint8_t actor_id, uint8_t dest_idx, uint8_t src_idx)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_GFX
-  uint8_t palette_idx = actor_id + 1;
+  uint8_t palette_idx = ACTOR_PALETTE(actor_id);
   gfx_copy_palette(palette_idx, src_idx, dest_idx);
 }
 
@@ -216,7 +216,7 @@ void actor_change_costume(uint8_t actor_id, uint8_t costume_id)
   }
   SAVE_CS_AUTO_RESTORE
   MAP_CS_GFX
-  gfx_reset_actor_palette(actor_id + 1);
+  gfx_reset_actor_palette(ACTOR_PALETTE(actor_id));
 }
 
 /**
@@ -736,7 +736,7 @@ void actor_draw(uint8_t local_id)
   //debug_out("prepare min_x %d, min_y %d, width %d, height %d", min_x, min_y, width, height);
   uint8_t palette;
   if (VAR_DIRECT8(VAR_CURRENT_LIGHTS) >= 11) {
-    palette = global_id + 1;
+    palette = ACTOR_PALETTE(global_id);
   }
   else {
     palette = 15; // palette 15 is used for actor drawing in dark rooms

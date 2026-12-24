@@ -24,10 +24,13 @@
 #include "vm.h"
 #include <stdint.h>
 
-#define NUM_ACTORS         13
+#define NUM_ACTORS         25
 #define MAX_LOCAL_ACTORS    6
 #define ACTOR_NAME_LEN     16
 #define CEL_LEVELS         16
+// Actors 0-12 have a palette of their own, palette 14 is the room's and 15 the one of dark rooms. The other actors share
+// palette 1 of actor 0, who is nobody: the scripts change colours of actor 3 (Dave) only.
+#define ACTOR_PALETTE(id)  ((id) < 13 ? (id) + 1 : 1)
 
 typedef struct {
   uint8_t       sound[NUM_ACTORS];

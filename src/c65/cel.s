@@ -40,7 +40,7 @@ cache_dma:	.equ		.sectionStart rec_room_cache - 0x80000 + 0x400000
 scratch_dma:	.equ		.sectionStart rec_actor_scratch - 0x80000 + 0x400000
 
 CEL_END_PAGE:	.equ		0xe0			; the page behind the last row; the work window is $80-$df
-STAGE_SIZE:	.equ		512			; header + RLE of a cel (Zak's largest: 427), place: c65-sputm.scm
+STAGE_SIZE:	.equ		768			; header + RLE of a cel (the largest of MM: 650), place: c65-sputm.scm
 WORK_Y:		.equ		0x80			; upper MAP region: offset $88000 (CPU $8000 -> $90000), blocks 4, 5, 6
 WORK_Z:		.equ		0x78
 

@@ -19,11 +19,9 @@
   GAME_DISK(zak, 'Z', 0, "ZAK MCKRACKEN", 0) \
   GAME_DISK(mm, 'M', '1', "MANIAC MANSION", 0)
 
-// The game saves on its disk 1: the question for a save disk names it (ui_strings.c)
-#define SAVES_ON_DISK_1
-
-// The most that a saved game has besides the things that are carried (checked in savegame.c); make_disks.py has it too
-#define SAVE_SIZE_FIXED 3700
+// The most that a saved game has besides the things that are carried (checked in savegame.c). make_disks.py reckons with it,
+// so that ten games fit on the game disk whatever is in them
+#define SAVE_SIZE_FIXED 3900
 
 // The bank of save_disk.c for the DMA: it runs at $2000 and lies at chip $1e000. The offset is that to the CPU address
 #define SAVE_BANK 1

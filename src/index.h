@@ -26,12 +26,12 @@
 #define NUM_GAME_OBJECTS 780
 #define NUM_ROOMS 61
 #define NUM_COSTUMES 40
-#define NUM_SCRIPTS 155
+#define NUM_SCRIPTS 179
 #define NUM_SOUNDS 120
-#define ROOM_SID_SOUNDS 60
+#define ROOM_SID_SOUNDS 54
 
 #define MAX_DISKS 2
-#define DISK_ID_POS 3
+#define DISK_ID_POS 2
 
 enum {
   LANG_EN,

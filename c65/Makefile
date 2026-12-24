@@ -117,13 +117,12 @@ full: flagscheck $(OUT)/engine.elf
 
 # the game disks, written by the conversion tool: disk 1 = AUTOBOOT.C65 (the boot image, diskio inside), the
 # code banks as files M01 ... M1I, our index and its share of the LFL files; disk 2 = the other LFL files; an empty disk for saved games.
-#   make c65_disks                          Zak: zak1.d81, zak2.d81, zaksave.d81 (RELEASE as make c65)
-#   make c65_disks GAME=mm GAME_LANG=en     Maniac Mansion: mm.d81, mmsave.d81
+#   make c65_disks GAME_LANG=en     Maniac Mansion: mm.d81, mmsave.d81 (RELEASE as make c65)
 #   make c65_disks GAMEDATA=DIR DISKS=OUT   of the files in DIR, Amiga or DOS version; the disks go to OUT
 # GAME: zak or mm. The engine on the disks is that of this tree, so it must be one for the game. GAME_LANG: en, de or es, none: the version in
 # disk1/, disk2/. GAMEDATA: the user's game (default: its folder in gamedata/), the LFL files of the Amiga or DOS version in disk1/, disk2/ (or disk1_en/ ...) or in the folder itself. C64DATA: the D64s of the
 # C64 version, if they are not in GAMEDATA (default then: gamedata/zak or gamedata/mm).
-GAME      ?= zak
+GAME      ?= mm
 GAME_LANG ?=
 GAMES     = $(SPEC)/gamedata
 DISKS    ?= $(OUT)

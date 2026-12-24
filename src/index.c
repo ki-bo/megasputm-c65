@@ -23,15 +23,16 @@
 #pragma clang section data="cdata_diskio"
 
 char disk_header[29] = { 0x28, 0x03, 0x44, 0x00, 
-                         'Z', 'A', 'K', ' ', 'M', 'C', 'K', 'R', 'A', 'C', 'K', 'E', 'N', 0xa0, 0xa0, 0xa0, 
+                         'M', 'A', 'N', 'I', 'A', 'C', ' ', 'M', 'A', 'N', 'S', 'I', 'O', 'N', 0xa0, 0xa0, 
                          0xa0, 0xa0, 
-                         'Z', 0x00,
+                         'M', 0x00,
                          0xa0, 0x33, 0x44, 0xa0, 0xa0 };
 
 uint16_t index_lang_chks[LANG_COUNT] = {
-  [LANG_EN] = 0x8213,
-  [LANG_DE] = 0x4220
+  [LANG_EN] = 0xdd69,
+  [LANG_DE] = 0xcfe5,
+  [LANG_ES] = 0x1132
 };
 
-char disk_image[] = "zak0.d81";
-char disk_saves[] = "zaksaves.d81";
+char disk_image[] = "mm0.d81";
+char disk_saves[] = "mmsaves.d81";

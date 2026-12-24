@@ -8,25 +8,31 @@
 ;;; $d610 queue: every frame the nine columns are read, a new press gives its code from two tables (plain, shifted), one
 ;;; key at a time while `input_key_pressed` is unread. Cursor keys move the cursor (4 pixels a frame; SHIFT inverts: the
 ;;; C65's up and left keys are down and right with right shift), TAB is the left button (RETURN is a game key).
-;;; Cursor: hardware sprite 0, the cross of gfx.c, hotspot 7, 7, data and pointer in the VIC window (matrix + $3f8, both matrices).
+;;; Cursor: hardware sprite 0, the cross of gfx.c, hotspot 7, 7, or sprite 1, the snail of the C64 version (ScummVM's
+;;; c64_dos_snail_cursor, hotspot 11, 10) while the main loop is idle; data and pointers in the VIC window (matrix + $3f8, both matrices).
 ;;; INPUT_TEST (development builds): `input_test_*` replace what the hardware gives.
 
 		.rtmodel	cpu, "*"
 
 		.extern		ui_state, vm_state, random_state, raster_irq_counter, display_picture_shown
-		.extern		dma_trigger, _Zp
+		.extern		dma_trigger, _Zp, script_watchdog
 
 VAR_OVERRIDE_KEY_AT:	.equ		780 + 40		; vm_state.variables_lo[VAR_OVERRIDE_KEY]: NUM_GAME_OBJECTS + 40 (index.h, vm.h)
 UI_FLAGS_ENABLE_CURSOR:	.equ		0x10			; vm.h
 INPUT_BUTTON_LEFT:	.equ		1			; input.h
 HOTSPOT_OFFSET_X:	.equ		7
 HOTSPOT_OFFSET_Y:	.equ		7
+SNAIL_HOTSPOT_X:	.equ		11			; the snail, sprite 1: ScummVM's setSnailCursor
+SNAIL_HOTSPOT_Y:	.equ		10
 SPRITE_X_OFFSET:	.equ		24 - HOTSPOT_OFFSET_X	; the left edge of the display is sprite x 24
 SPRITE_Y_OFFSET:	.equ		51 - HOTSPOT_OFFSET_Y	; PAL: y 0 is line 52, the first of the dialog
+SNAIL_X_OFFSET:		.equ		24 - SNAIL_HOTSPOT_X	; 13: sprite x 13 at cursor x 0, no wrap
+SNAIL_Y_OFFSET:		.equ		51 - SNAIL_HOTSPOT_Y
+WATCHDOG_TIMEOUT:	.equ		100			; vm.h: frames without a main loop cycle, then the snail
 KEY_STEP:		.equ		4			; pixels a frame of a cursor key (the joystick: 2)
 SPRITE_POINTER_AT:	.equ		0x0bf8			; window A: the sprite pointers of the dialog's matrix ($0800 + $3f8)
 SPRITE_POINTER_BOTTOM:	.equ		0x3bf8			; and of the matrix below the room ($3800 + $3f8)
-SPRITE_DATA_AT:		.equ		0x0c00			; pointer value $30
+SPRITE_DATA_AT:		.equ		0x0c00			; pointer value $30; the snail at +64 (pointer $31)
 KEY_OVERRIDE:		.equ		0xff			; code table value: the override key (RUN/STOP, ESC, F4); no key code is $ff (F5 is 3)
 
 CIA1_PRA:		.equ		0xdc00			; columns 0-7 out (low = selected), joystick 2, bits 7-6 the pots' port
@@ -39,6 +45,8 @@ POT_X:			.equ		0xd419			; SID 1: the 1351 in port 1
 POT_Y:			.equ		0xd41a
 VIC_SPRITE_X:		.equ		0xd000
 VIC_SPRITE_Y:		.equ		0xd001
+VIC_SNAIL_X:		.equ		0xd002			; sprite 1
+VIC_SNAIL_Y:		.equ		0xd003
 VIC_SPRITE_X_MSB:	.equ		0xd010
 VIC_SPRITE_ENABLE:	.equ		0xd015
 VIC_SPRITE_EXPAND_Y:	.equ		0xd017
@@ -46,6 +54,7 @@ VIC_SPRITE_PRIORITY:	.equ		0xd01b
 VIC_SPRITE_MULTI:	.equ		0xd01c
 VIC_SPRITE_EXPAND_X:	.equ		0xd01d
 VIC_SPRITE_COLOR:	.equ		0xd027
+VIC_SNAIL_COLOR:	.equ		0xd028
 VIC_RASTER:		.equ		0xd012
 VIC_SPEED:		.equ		0xd031			; bit 6 FAST
 
@@ -87,9 +96,27 @@ cursor_frames:		.space		1
 seed_mixed:		.space		1			; not 0 once the first input event went into random_state
 matrix_cur:		.space		9			; keys down, per column (bit = row)
 matrix_prev:		.space		9			; keys taken (a new press = down, not in here)
+matrix_seen:		.space		9			; keys of the last scan, down or not yet confirmed (behind the two above: input_init)
 key_column:		.space		1
 
 		.section	code_input
+
+;;; scan_column (private): matrix_cur,X and matrix_seen,X from the rows of the selected column. Port 1 (mouse, joystick)
+;;; pulls rows 0-4 low in every column, at any time in the scan: a row low in `joy1` keeps its last state (no key lost or
+;;; repeated), and a key is down only when two scans in a row saw it (a press or bounce behind the `joy1` read is gone
+;;; or in `joy1` by then).  In: X = column.  Out: -.  Clobbers: A, Y.
+scan_column:	.macro
+		lda		CIA1_PRB
+		eor		#0xff			; down = 1
+		eor		matrix_cur,x		; where joy1 is 0: matrix_cur, else the scan
+		and		joy1
+		eor		matrix_cur,x
+		tay
+		and		matrix_seen,x
+		sta		matrix_cur,x
+		tya
+		sta		matrix_seen,x
+		.endm
 
 ;;; void input_update(void);   (input.c:70) The cursor from mouse, joystick and cursor keys, the button, the key. Called
 ;;; by the vblank handler with this bank mapped; B = 0.  Uses: A, X, Y, Z.
@@ -154,17 +181,14 @@ input_update:
 		sta		joy1
 4$:
 #endif
-		; the keyboard matrix: column 0-7 on port A, rows on port B; a row a mouse or joystick in port 1 holds low is no key
+		; the keyboard matrix: column 0-7 on port A, rows on port B
 		ldx		#0
 		lda		#0xfe
 5$:		sta		CIA1_PRA
 		pha
 		nop
 		nop
-		lda		CIA1_PRB
-		eor		#0xff
-		and		joy1
-		sta		matrix_cur,x
+		scan_column
 		pla
 		sec
 		rol		a
@@ -177,10 +201,7 @@ input_update:
 		sta		PORT_E
 		nop
 		nop
-		lda		CIA1_PRB
-		eor		#0xff
-		and		joy1
-		sta		matrix_cur+8
+		scan_column				; X = 8
 		lda		#0x02
 		sta		PORT_E
 		lda		#0x40			; the mouse port for the next frame's pots (input.c:94)
@@ -463,8 +484,9 @@ cursor_flags:	lda		ui_state
 		rts
 
 ;;; void gfx_update_cursor(uint8_t snail_override);   (gfx.c:1654) Sprite 0 at the cursor, off without
-;;; UI_FLAGS_ENABLE_CURSOR and before the first picture; the colour goes on every 8 frames as in gfx.c, but fades grey and white (cursor_color). The snail
-;;; cursor is not ported (the argument is ignored).  Uses: A, X.
+;;; UI_FLAGS_ENABLE_CURSOR and before the first picture; the cross's colour goes on every 8 frames as in gfx.c, but fades grey and white (cursor_color).
+;;; Both sprites are placed every frame; the enable register chooses: the snail (sprite 1) when script_watchdog has reached
+;;; WATCHDOG_TIMEOUT (the argument is not read: irq.s counts the watchdog), else the cross.  Cycles: about 46 more than the cross alone.  Uses: A, X.
 		.public		gfx_update_cursor
 gfx_update_cursor:
 		jsr		cursor_flags
@@ -485,6 +507,19 @@ gfx_update_cursor:
 		clc
 		adc		#SPRITE_Y_OFFSET
 		sta		VIC_SPRITE_Y
+		lda		input_cursor_x		; the snail: the same position, other hotspot; X MSB of sprite 1 is bit 1
+		clc
+		adc		#SNAIL_X_OFFSET
+		sta		VIC_SNAIL_X
+		lda		input_cursor_x+1
+		adc		#0
+		asl		a
+		ora		VIC_SPRITE_X_MSB
+		sta		VIC_SPRITE_X_MSB
+		lda		input_cursor_y
+		clc
+		adc		#SNAIL_Y_OFFSET
+		sta		VIC_SNAIL_Y
 		lda		cursor_frames		; a new colour in one frame of 8
 		inc		cursor_frames
 		bit		#7
@@ -496,9 +531,12 @@ gfx_update_cursor:
 		tax
 		lda		cursor_color,x
 		sta		VIC_SPRITE_COLOR
-2$:
-		lda		#1
-		sta		VIC_SPRITE_ENABLE
+2$:		lda		script_watchdog
+		cmp		#WATCHDOG_TIMEOUT
+		lda		#1			; the cross; the loads keep the carry
+		bcc		4$
+		lda		#2			; the snail
+4$:		sta		VIC_SPRITE_ENABLE
 		rts
 
 		.section	cdata_input
@@ -529,8 +567,7 @@ key_code_shifted:
 		.byte		0, 0, 0, 0, 0x20, 0, 0, KEY_OVERRIDE
 		.byte		0, 0, 0, 0x1f, 0, 0, 0, KEY_OVERRIDE
 
-;;; void input_init(void);   (input.c:48, code_init) The ports, the sprite (cross and pointers into the VIC window, sprite 0
-;;; only), cursor 0, 0. After gfx_init (it clears the window), the bank loaded.  Uses: A, X, _Zp 0-1.
+;;; void input_init(void);   (input.c:48, code_init) The ports, the sprites (cross, snail and pointers into the VIC window), cursor 0, 0. After gfx_init (it clears the window), the bank loaded.  Uses: A, X, _Zp 0-1.
 		.section	code_init
 		.public		input_init
 input_init:	lda		#0
@@ -544,8 +581,8 @@ input_init:	lda		#0
 		sta		cursor_frames
 		sta		old_pot
 		sta		old_pot+1
-		ldx		#8
-1$:		sta		matrix_prev,x
+		ldx		#3 * 9 - 1		; matrix_cur, matrix_prev, matrix_seen
+1$:		sta		matrix_cur,x
 		dex
 		bpl		1$
 #ifdef INPUT_TEST
@@ -567,6 +604,8 @@ input_init:	lda		#0
 		sta		VIC_SPRITE_EXPAND_X
 		sta		VIC_SPRITE_EXPAND_Y
 		sta		VIC_SPRITE_X_MSB
+		lda		#1			; the snail stays white, as on the C64
+		sta		VIC_SNAIL_COLOR
 		lda		#.byte0 sprite_job	; pointers and data to the window by DMA (through the dispatcher)
 		sta		zp:_Zp
 		lda		#.byte1 sprite_job
@@ -600,7 +639,7 @@ pointer_job:	.byte		0			; COPY the 8 pointers to the matrix below the room
 		.byte		0
 		.word		0
 
-sprite_image:	.byte		SPRITE_DATA_AT / 64, 0, 0, 0, 0, 0, 0, 0	; the 8 sprite pointers (0: $30), then sprite 0
+sprite_image:	.byte		SPRITE_DATA_AT / 64, SPRITE_DATA_AT / 64 + 1, 0, 0, 0, 0, 0, 0	; the 8 sprite pointers ($30, $31), then sprites 0, 1
 		.byte		0b00000001, 0b00000000, 0b00000000	; cursor_cross_init of gfx.c
 		.byte		0b00000001, 0b00000000, 0b00000000
 		.byte		0b00000101, 0b01000000, 0b00000000
@@ -618,4 +657,27 @@ sprite_image:	.byte		SPRITE_DATA_AT / 64, 0, 0, 0, 0, 0, 0, 0	; the 8 sprite poi
 		.byte		0b00000001, 0b00000000, 0b00000000
 		.byte		0, 0, 0, 0, 0, 0, 0, 0, 0, 0	; the pad to 64 bytes
 		.byte		0, 0, 0, 0, 0, 0, 0, 0, 0
+snail_image:	; the snail: c64_dos_snail_cursor of ScummVM (cursor.cpp), $0f = a set bit
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0b11001100, 0b00000000, 0b00000000
+		.byte		0b10001000, 0b00000000, 0b00000000
+		.byte		0b10001000, 0b00000000, 0b00000000
+		.byte		0b01001000, 0b00000011, 0b11100000
+		.byte		0b01101000, 0b00001111, 0b11111000
+		.byte		0b00111000, 0b00011110, 0b00111100
+		.byte		0b00111100, 0b00011101, 0b11011110
+		.byte		0b00111110, 0b00111101, 0b11101111
+		.byte		0b00000011, 0b01011110, 0b01101111
+		.byte		0b00000011, 0b11010011, 0b11011111
+		.byte		0b00000001, 0b11001000, 0b00111111
+		.byte		0b00000001, 0b11101111, 0b11111110
+		.byte		0b00000000, 0b11011111, 0b11111101
+		.byte		0b00000000, 0b00111111, 0b11111011
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0b00000000, 0b00000000, 0b00000000
+		.byte		0				; the pad to 64 bytes
 sprite_image_end:

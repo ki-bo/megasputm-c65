@@ -11,7 +11,7 @@
 
 		.rtmodel	cpu, "*"
 
-		.extern		dma_trigger, _Zp, room_palette, room_palette_changed
+		.extern		dma_trigger, _Zp, room_palette, display_palette, room_palette_changed
 
 		.section	rec_vic_a
 		.section	rec_vic_b
@@ -33,6 +33,11 @@ font_dst:	.space		2
 		.section	zdata,bss
 		.public		display_flip_request, display_shown_buffer, display_blank_request, display_picture_shown
 display_flip_request: .space	1			; non-zero: the line 252 handler shows the other plane set (irq.s)
+		.public		display_flip_hold, display_flip_frame, display_next_flip_frame, display_cycle_paced
+display_flip_hold: .space	1			; frames until a flip may come, counted down by the line 252 handler; 0: at once
+display_flip_frame: .space	1			; the frame of this cycle from which on its picture may show
+display_next_flip_frame: .space	1			; the same for the next cycle (gfx_update_main_screen)
+display_cycle_paced: .space	1			; non-zero: the intro's pace made this cycle's length, not VAR_TIMER_NEXT (vm.c)
 display_blank_request: .space	1			; non-zero: the line 252 handler blanks the room (gfx2_fade_out)
 display_shown_buffer: .space	1			; 0 or 1
 display_picture_shown: .space	1			; 0 until the first flip: no mouse cursor on the black screen (input.s)
@@ -49,11 +54,25 @@ gfx2_fade_out:
 		inc		display_blank_request
 2$:		lda		display_blank_request	; the line 252 handler clears it
 		bne		2$
+		sta		display_flip_hold	; A = 0: the picture that ends the blank shows at once
 		; falls through
 
 ;;; void gfx2_fade_in(void);   (gfx.c:591) Nothing to do: the first flip has ended the blank.
 		.public		gfx2_fade_in
 gfx2_fade_in:	rts
+
+;;; void display_start_cycle(void);   The wait of vm_mainloop has ended: this cycle's picture shows at the line 252 of frame
+;;; display_flip_frame of the cycle, not before, so that steps are even. Frame 4 again for the
+;;; next cycle, unless this one makes a picture and keeps a later frame (gfx_update_main_screen).  Uses: A.  Cycles: 29.
+FLIP_FRAME:	.equ		4
+		.public		display_start_cycle
+display_start_cycle:
+		lda		display_next_flip_frame
+		sta		display_flip_frame
+		sta		display_flip_hold
+		lda		#FLIP_FRAME
+		sta		display_next_flip_frame
+		rts
 
 ;;; void gfx_enable_flashlight(void);  void gfx_disable_flashlight(void);   (gfx.c:1333, 1371) Nothing to do: every picture
 ;;; looks at the lights variable and the size of the light itself (gfx_picture.c, gfx_light.c).
@@ -96,7 +115,8 @@ gfx_init:	ldx		#0			; the jobs of init_jobs, 12 bytes each
 		lda		palette_blue,x
 		sta		0xd310,x
 		txa
-		sta		room_palette,x		; the engine's copy (palette.s)
+		sta		room_palette,x		; the engine's copies (palette.s)
+		sta		display_palette,x
 		dex
 		bpl		2$
 		lda		#0
@@ -104,6 +124,9 @@ gfx_init:	ldx		#0			; the jobs of init_jobs, 12 bytes each
 		sta		0xd021
 		sta		0xd015			; no sprites
 		sta		display_flip_request
+		sta		display_flip_hold
+		sta		display_next_flip_frame
+		sta		display_cycle_paced
 		sta		display_blank_request
 		sta		room_palette_changed
 		sta		display_shown_buffer

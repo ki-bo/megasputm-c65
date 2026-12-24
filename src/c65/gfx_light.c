@@ -512,6 +512,7 @@ void light_follow_cursor(void)
     light_col1 = col1;
     light_line = line;
     light_lines = lines;
+    display_flip_hold = 0;                             // the light follows the cursor at once
     vm_update_actors();
   }
 }

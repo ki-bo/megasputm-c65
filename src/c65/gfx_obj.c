@@ -43,12 +43,15 @@
 #define QUEUE_SIZE    16
 #define WINDOW_STRIPS 40
 
+// display.s
+extern volatile uint8_t display_flip_request;
+
 void gfx_end_redraw(void);
 void gfx_object_state_changed(uint8_t local_id);
 
 #pragma clang section bss="zdata"
 // in zdata: fwd_gfx_lights sets it with the script bank mapped, not ours
-uint8_t objects_full_redraw;         // set by the room entry, lights op, room colour: the next pass is a full redraw
+uint8_t objects_full_redraw;         // set by the room entry, lights op, room colour (REDRAW_*): the next pass is a full redraw
 
 #pragma clang section text="code_gfx" rodata="cdata_gfx" data="data_gfx" bss="bss_gfx"
 
@@ -79,8 +82,26 @@ static uint8_t queue[QUEUE_SIZE];             // the objects of drawObject since
 static uint8_t strips_waiting;                // 0: no strip out of the window is to be restored (saves gfx_decode_ahead's search)
 static uint8_t queue_count;                   // ... at placed_x, placed_y
 static uint8_t object_entry[16];              // table entry for the decoders (strip.s): the image and mask state
+static uint8_t canvas_colour[16];             // the room palette in the pixels of the canvas and of the object blocks ...
+static uint8_t canvas_coloured;               // ... 1: it changes a colour
 
 //-----------------------------------------------------------------------------------------------
+
+/** Nothing decoded is of use any more: every strip is to be made again, every object decoded at its next draw. */
+static void canvas_forget(void)
+{
+  block_next = gfx_addr_objects;
+  if (room_strips <= MASK_BEHIND_STRIPS) {
+    block_next = 0;                                  // the mask plane is not in this bank: the objects have all of it
+  }
+  loose_strips = 0;
+  for (uint8_t i = 0; i < MAX_OBJECTS; ++i) {
+    object_decoded[i] = 0;
+  }
+  for (uint8_t s = 0; s < MAX_STRIPS; ++s) {
+    strip_flags[s] = FLAG_STAMPED | FLAG_RESTORE;    // not decoded: made as a strip with stamps to remove
+  }
+}
 
 /** A new room (room_strips is set): no objects registered, nothing stamped, the next pass is a full redraw. */
 void objects_room_start(void)
@@ -90,23 +111,15 @@ void objects_room_start(void)
   object_keep0_count = 0;
 #endif
   object_count = 0;
-  block_next = gfx_addr_objects;
-  if (room_strips <= MASK_BEHIND_STRIPS) {
-    block_next = 0;                                  // the mask plane is not in this bank: the objects have all of it
-  }
   draw_count = 0;
   queue_count = 0;
-  loose_strips = 0;
   pass_active = 0;
-  objects_full_redraw = 1;
+  objects_full_redraw = REDRAW_ALL | REDRAW_COLOURS;
+  canvas_forget();
   for (uint8_t i = 0; i < MAX_OBJECTS; ++i) {
-    object_decoded[i] = 0;
     placed_x[i] = NONE;
     placed_y[i] = 0;
     drawn_x[i] = NONE;
-  }
-  for (uint8_t s = 0; s < MAX_STRIPS; ++s) {
-    strip_flags[s] = FLAG_STAMPED | FLAG_RESTORE;    // not decoded yet: made as a strip with stamps to remove
   }
 }
 
@@ -339,7 +352,7 @@ static void queue_object(uint8_t id, uint8_t x, uint8_t y)
   }
   if (queue_count == QUEUE_SIZE) {
     queue_drop();
-    objects_full_redraw = 1;
+    objects_full_redraw |= REDRAW_ALL;
   }
   if (old_x != NONE && (old_x != x || old_y != y)) {
     mark_strips(id, old_x, FLAG_STAMPED, FLAG_LOOSE);     // the image there is a copy now
@@ -415,6 +428,45 @@ static void queue_flush(void)
   }
 }
 
+/** Brings the room palette (RoomColor) to the screen. The actors share the planes and the palette entries with the room, but
+ *  the room palette is not theirs (gfx.c: palette 14 is the room's alone). So the colours go into the pixels: strips and object
+ *  images are decoded again in them, the palette entries stay the engine's. That takes as long as a room entry: only with a
+ *  room entry or a lights op, and in a room that has such colours. Else it is an effect (the flashes of scripts 64 and 66, a
+ *  change every turn or two): it changes the palette entries, which come with the flip of this picture (palette.s), and the
+ *  actors flash too. */
+static void apply_room_palette(void)
+{
+  uint8_t in_pixels = (objects_full_redraw & REDRAW_COLOURS) | canvas_coloured;
+  uint8_t changed = 0;
+
+  while (display_flip_request) {                     // a flip still to come shows a picture of the old entries
+  }
+  canvas_coloured = 0;
+  for (uint8_t i = 0; i < 16; ++i) {
+    uint8_t colour = room_palette[i];
+    uint8_t entry = colour;
+
+    if (in_pixels) {
+      entry = i;
+      if (canvas_colour[i] != colour) {
+        canvas_colour[i] = colour;
+        changed = 1;
+      }
+      if (colour != i) {
+        canvas_coloured = 1;
+      }
+    }
+    if (display_palette[i] != entry) {
+      display_palette[i] = entry;
+      room_palette_changed = 1;
+    }
+  }
+  if (changed) {
+    strip_set_colours(canvas_colour);
+    canvas_forget();
+  }
+}
+
 /** Starts a pass (gfx_draw_bg): decides full redraw or changes only. */
 void objects_begin_pass(uint8_t lights)
 {
@@ -423,6 +475,9 @@ void objects_begin_pass(uint8_t lights)
 
   num_objects_drawn = 0;
   pass_active = 0;
+  if (objects_full_redraw) {
+    apply_room_palette();
+  }
   if (room_strips == 0) {
     return;
   }
@@ -679,7 +734,7 @@ void gfx_decode_ahead(void)
 /** A lights op (script.c): the next pass is a full redraw, whether or not the value changed. */
 void fwd_gfx_lights(void)
 {
-  objects_full_redraw = 1;
+  objects_full_redraw = REDRAW_ALL | REDRAW_COLOURS;
   PICTURE_INVALIDATE();
 }
 

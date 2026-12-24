@@ -9,14 +9,17 @@
  * blocks of the old file free. Each step is read back. Whatever goes wrong between two steps costs free blocks at most.
  *
  * Status of the functions here: 0, STATUS_REFUSED, or the status of a sector that could not be read or written (f011.s).
- * A read error on the way to a file that is looked for or loaded is shown to the player, who can try again. A save that
- * goes wrong just ends: the save screen says so.
+ * What the player can mend is asked for (ask_for_disk): RETURN tries again, the override key (ESC) gives up and leaves the
+ * save screen. The list of games comes first, so the disk is looked at there: is it one for what the player wants?
  */
 
 #include "diskio.h"
 #include "gfx_c65.h"
+#include "input.h"
 #include "save_disk.h"
+#include "ui_strings.h"
 #include "util.h"
+#include "vm.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -37,11 +40,20 @@
 #define SAVE_BANK_OFFSET 0xc000
 #define FDC_STATUS_A (*(volatile uint8_t *)0xd082)
 #define FDC_STATUS_B (*(volatile uint8_t *)0xd083)
-#define STATUS_A_PROTECTED 0x02
 #define STATUS_B_DISK_IN 0x08
 
-#define STATUS_REFUSED 1             // no such file, a disk or a file that is not as it has to be, no room
-#define STATUS_NO_DISK 0x20          // as f011.s
+// bit 0 is none of f011.s
+#define STATUS_REFUSED 1             // no such file, or one that is not as it has to be: the player is not asked
+#define STATUS_FULL 3                // no room for the file or its entry
+#define STATUS_OTHER_DISK 5          // a game disk, no 1581 disk, a load and no saved games: another one is wanted
+#define STATUS_NOT_AS_WRITTEN 7
+#define STATUS_GAME_THERE 9          // a game of this name that the list of games may not have shown
+#define STATUS_PROTECTED 0x02        // as f011.s
+#define STATUS_NO_DISK 0x20
+
+#define SLOT_AT 8                    // the digit in ZAK.SAV.0
+#define VAR_SAVE_SCREEN_BUTTON 121   // script 7: the object of the button, 703 save, 704 load
+#define BUTTON_LOAD 0xc0             // the low byte of 704
 
 extern const uint8_t save_heap_bank;  // save_disk.s: DMA address of the resource heap, bits 16-23
 extern const uint16_t save_file_page; // the file in the REC, bits 8-23
@@ -76,6 +88,8 @@ static uint8_t file_blocks;
 static uint8_t directory_block;                // the block of the entry, or the last one of the directory
 static struct directory_entry *entry;          // the file's, else a free one, else NULL
 static uint8_t entry_found;
+static uint8_t saves_on_disk;                  // find_entry has seen a saved game, of any slot
+static uint8_t list_given_up;                  // the player left the list of games: no more questions in it
 
 static const char game_disk_name[] = "ZAK MCKRACKEN";
 
@@ -83,6 +97,8 @@ static void copy_job(uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_b
 static void copy_to_file(uint16_t src, uint8_t src_bank, uint16_t position, uint16_t count);
 static void copy_from_file(uint16_t position, uint8_t *target, uint16_t count);
 static uint8_t disk_is_in(void);
+static uint8_t ask_for_disk(uint8_t status);
+static uint8_t check_save_disk(void);
 static uint8_t read_sector(uint8_t track, uint8_t sector, uint8_t *target);
 static uint8_t find_entry(const char *filename);
 static uint8_t name_matches(const struct directory_entry *candidate, const char *filename);
@@ -105,7 +121,7 @@ static uint8_t write_directory_block(uint8_t block);
 static uint8_t start_directory_block(uint8_t block);
 static uint8_t link_directory_block(uint8_t block);
 static void fill_entry(const char *filename, uint8_t file_type);
-static uint8_t write_file(const char *filename, uint8_t file_type);
+static uint8_t write_file(const char *filename, uint8_t file_type, uint8_t may_replace);
 static uint8_t read_file(const char *filename, uint8_t file_type);
 
 //-----------------------------------------------------------------------------------------------
@@ -114,7 +130,8 @@ static uint8_t read_file(const char *filename, uint8_t file_type);
 /**
   * @brief Looks for a file on the disk in the drive
   *
-  * The save screen asks for ten files in a row: the directory stays in the track buffer as long as the motor runs.
+  * The save screen asks for ten files in a row: the directory stays in the track buffer as long as the motor runs. With
+  * the first one the player is asked for a save disk if this is none.
   *
   * @return 1 if it is there
   *
@@ -124,16 +141,34 @@ uint8_t diskio_file_exists(const char *filename)
 {
   uint8_t found = 0;
   uint8_t status;
+  uint8_t is_first = filename[SLOT_AT] == '0';
+  if (is_first) {
+    list_given_up = 0;
+  }
+  if (list_given_up) {
+    return 0;
+  }
   while (1) {
     save_drive_open_far(1);
     status = STATUS_NO_DISK;
     if (disk_is_in()) {
       status = find_entry(filename);
+      if (is_first) {
+        if (status == STATUS_REFUSED) {
+          status = STATUS_OTHER_DISK;
+        }
+        else if (status == 0) {
+          status = check_save_disk();
+        }
+      }
     }
     if (status == 0 || status == STATUS_REFUSED) {
       break;
     }
-    save_drive_retry_far();
+    if (!ask_for_disk(status)) {
+      list_given_up = 1;
+      break;
+    }
   }
   if (status == 0 && entry_found) {
     found = entry->file_type == FILE_TYPE_SEQ;
@@ -145,7 +180,7 @@ uint8_t diskio_file_exists(const char *filename)
 /**
   * @brief Reads a whole file into the REC, for diskio_read
   *
-  * @return 0, or STATUS_REFUSED if there is no such file or it is broken; the file is closed then
+  * @return 0, or a status if there is no such file, it is broken or the player gave up; the file is closed then
   *
   * Code section: code_save
   */
@@ -159,11 +194,16 @@ uint8_t diskio_open_for_reading(const char *filename, uint8_t file_type)
     status = STATUS_NO_DISK;
     if (disk_is_in()) {
       status = read_file(filename, file_type);
+      if (status == STATUS_REFUSED && !saves_on_disk) {
+        status = STATUS_OTHER_DISK;
+      }
     }
     if (status == 0 || status == STATUS_REFUSED) {
       break;
     }
-    save_drive_retry_far();
+    if (!ask_for_disk(status)) {
+      break;
+    }
   }
   if (status != 0) {
     save_drive_close_far();
@@ -241,18 +281,32 @@ void diskio_write(const uint8_t __huge *data, uint16_t size)
 /**
   * @brief Writes the file to the disk in the drive
   *
-  * @return 0, or a status if the file was not written: no disk, write protected, not a 1581 disk, a game disk, full,
-  *         another file of that name, an error of the drive. An old file of the name is still there then.
+  * No disk, write protected, not a 1581 disk, a game disk, full, another file of that name, an error of the drive: the
+  * player is asked and it tries again; the file stays in the REC meanwhile. After that it may be a disk whose games
+  * the list has not shown: one of the same name is replaced only if the player says so.
+  *
+  * @return 0, or a status if the file was not written. An old file of the name is still there then.
   *
   * Code section: code_save
   */
 uint8_t diskio_close_for_writing(const char *filename, uint8_t file_type)
 {
   uint8_t status = STATUS_REFUSED;
-  if (file_size != 0 && file_size <= FILE_SIZE_MAX && disk_is_in()) {
-    uint8_t is_protected = FDC_STATUS_A & STATUS_A_PROTECTED;
-    if (!is_protected) {
-      status = write_file(filename, file_type);
+  if (file_size != 0 && file_size <= FILE_SIZE_MAX) {
+    uint8_t may_replace = 1;
+    while (1) {
+      status = STATUS_NO_DISK;
+      if (disk_is_in()) {
+        status = FDC_STATUS_A & STATUS_PROTECTED;
+        if (status == 0) {
+          status = write_file(filename, file_type, may_replace);
+        }
+      }
+      if (status == 0 || !ask_for_disk(status)) {
+        break;
+      }
+      may_replace = status == STATUS_GAME_THERE;
+      save_drive_open_far(0);
     }
   }
   save_drive_close_far();
@@ -298,6 +352,59 @@ static uint8_t disk_is_in(void)
   return (FDC_STATUS_B & STATUS_B_DISK_IN) != 0;
 }
 
+/**
+  * @brief Tells the player what is wrong and waits
+  *
+  * @return 1: try again, with the drive opened anew; 0: the player gave up. The override key is left in input_key_pressed then
+  */
+static uint8_t ask_for_disk(uint8_t status)
+{
+  uint8_t text = UI_STR_SAVE_ERROR;
+  if (status == STATUS_OTHER_DISK || (status & STATUS_NO_DISK)) {
+    text = UI_STR_SAVE_DISK;
+  }
+  else if (status == STATUS_PROTECTED) {
+    text = UI_STR_SAVE_PROTECTED;
+  }
+  else if (status == STATUS_FULL) {
+    text = UI_STR_SAVE_FULL;
+  }
+  else if (status == STATUS_GAME_THERE) {
+    text = UI_STR_SAVE_REPLACE;
+  }
+  save_drive_ask_far(text);
+  uint8_t override_key = VAR_DIRECT8(VAR_OVERRIDE_KEY);
+  return input_key_pressed != override_key;
+}
+
+/**
+  * @brief Behind find_entry, for the list of games: can the disk do what the player wants?
+  *
+  * A load: there are saved games. A save: it is not write protected and has a BAM that can be used. Never a game disk.
+  *
+  * @return 0, STATUS_OTHER_DISK, STATUS_PROTECTED, or the status of a sector that could not be read
+  */
+static uint8_t check_save_disk(void)
+{
+  uint8_t status = read_sector(DIRECTORY_TRACK, 0, bam_low);
+  if (status != 0) {
+    return status;
+  }
+  if (is_game_disk()) {
+    return STATUS_OTHER_DISK;
+  }
+  if (VAR_DIRECT8(VAR_SAVE_SCREEN_BUTTON) == BUTTON_LOAD) {
+    if (!saves_on_disk) {
+      return STATUS_OTHER_DISK;
+    }
+    return 0;
+  }
+  if (!bam_is_good()) {
+    return STATUS_OTHER_DISK;
+  }
+  return FDC_STATUS_A & STATUS_PROTECTED;
+}
+
 /** @brief A sector (track 1-80, sector 0-19) into a buffer of this bank. */
 static uint8_t read_sector(uint8_t track, uint8_t sector, uint8_t *target)
 {
@@ -321,6 +428,7 @@ static uint8_t find_entry(const char *filename)
   uint8_t block = FIRST_DIRECTORY_BLOCK;
 
   entry_found = 0;
+  saves_on_disk = 0;
   entry = NULL;
   for (uint8_t count = 0; count < MAX_DIRECTORY_BLOCKS; ++count) {
     uint8_t *buffer = directory_buffer;
@@ -388,6 +496,9 @@ static uint8_t name_matches(const struct directory_entry *candidate, const char 
         ended = 1;
         wanted = 0xa0;
       }
+    }
+    if (i == SLOT_AT && candidate->file_type == FILE_TYPE_SEQ) {
+      saves_on_disk = 1;             // ZAK.SAV. it is
     }
     uint8_t character = candidate->filename[i];
     if (character != wanted) {
@@ -658,14 +769,14 @@ static uint8_t check_buffer(uint8_t kind, uint8_t track, uint8_t sector)
   }
   uint8_t *buffer = buffer_of(kind);
   if (memcmp(buffer, check_sector, SECTOR_SIZE) != 0) {
-    return STATUS_REFUSED;
+    return STATUS_NOT_AS_WRITTEN;
   }
   return 0;
 }
 
 static uint8_t write_and_check(uint8_t kind, uint8_t track, uint8_t sector)
 {
-  uint8_t status = STATUS_REFUSED;
+  uint8_t status = STATUS_NOT_AS_WRITTEN;
   for (uint8_t i = 0; i < WRITE_TRIES; ++i) {
     status = write_buffer(kind, track, sector);
     if (status != 0) {
@@ -779,31 +890,39 @@ static void fill_entry(const char *filename, uint8_t file_type)
   entry->file_size_blocks = file_blocks;
 }
 
-static uint8_t write_file(const char *filename, uint8_t file_type)
+static uint8_t write_file(const char *filename, uint8_t file_type, uint8_t may_replace)
 {
   uint8_t status = read_sector(DIRECTORY_TRACK, 0, bam_low);
   if (status != 0) {
     return status;
   }
   status = find_entry(filename);     // its first block brings the second half of the BAM
+  if (status == STATUS_REFUSED) {
+    return STATUS_OTHER_DISK;
+  }
   if (status != 0) {
     return status;
   }
   if (!bam_is_good() || is_game_disk()) {
-    return STATUS_REFUSED;
+    return STATUS_OTHER_DISK;
   }
-  if (entry_found && entry->file_type != file_type) {
-    return STATUS_REFUSED;           // locked, not closed or no save: not ours to replace
+  if (entry_found) {
+    if (entry->file_type != file_type) {
+      return STATUS_OTHER_DISK;      // locked, not closed or no save: not ours to replace
+    }
+    if (!may_replace) {
+      return STATUS_GAME_THERE;
+    }
   }
   uint8_t new_directory_block = 0;
   if (entry == NULL) {
     new_directory_block = allocate_directory_block();
     if (new_directory_block == 0) {
-      return STATUS_REFUSED;
+      return STATUS_FULL;
     }
   }
   if (!allocate_sectors()) {
-    return STATUS_REFUSED;
+    return STATUS_FULL;
   }
 
   status = write_data();

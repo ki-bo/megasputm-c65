@@ -31,10 +31,10 @@
 		.extern		picture_checks, picture_check_skipped
 #endif
 		.extern		palette_write, room_palette_changed
-		.extern		dma_splits_on, display_flip_request, display_shown_buffer, display_picture_shown
+		.extern		dma_splits_on, display_flip_request, display_flip_hold, display_shown_buffer, display_picture_shown
 		.extern		display_blank_request
 
-WATCHDOG_TIMEOUT:	.equ	30			; vm.h
+WATCHDOG_TIMEOUT:	.equ	100			; vm.h
 LINE_ON:		.equ	60			; BPM on, the first line of text row 1
 LINE_OFF:		.equ	188			; BPM off, YSCROLL 5: the first line of the last room row (one line earlier cuts it)
 VBLANK_LINE:		.equ	252			; YSCROLL 4, flip and frame work
@@ -318,7 +318,11 @@ split_vblank:
 		sta		0xd032
 		sta		0xd03b
 		sta		display_blank_request
-11$:		lda		display_flip_request	; show the other plane set
+11$:		lda		display_flip_hold	; the picture's frame of the cycle has not come yet (display_start_cycle)
+		beq		12$
+		dec		display_flip_hold
+		bne		2$
+12$:		lda		display_flip_request	; show the other plane set
 		beq		2$
 		lda		display_shown_buffer
 		eor		#1

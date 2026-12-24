@@ -1,5 +1,6 @@
-;;; The room colours: palette entries 16-31. The engine changes only the copy
-;;; `room_palette` (gfx_bg.c, vm.c); the colours come to the screen with the picture made for them: the line 252
+;;; The room colours: palette entries 16-31. The game's room palette is `room_palette`
+;;; (gfx_bg.c, vm.c); it goes into the pixels of the canvas, or for an effect into `display_palette`, the copy of the
+;;; entries (gfx_obj.c, apply_room_palette). The entries come to the screen with the picture made for them: the line 252
 ;;; handler (irq.s) that flips the planes also calls `palette_write`, after its frame work.
 ;;; A palette write shows as one pixel of the written entry, in the display and in the border: the writes
 ;;; wait for the vertical blanking.
@@ -10,8 +11,9 @@ BLANK_LINE_LO:	.equ		0x28			; line 296 - 256: the blanking starts at 295 (PAL) a
 VBLANK_LINE:	.equ		252			; irq.s: the handler's line
 
 		.section	zdata,bss
-		.public		room_palette, room_palette_changed
-room_palette:	.space		16			; the engine colour (0-15) of the entries 16-31; display.s: 0-15
+		.public		room_palette, display_palette, room_palette_changed
+room_palette:	.space		16			; the engine colour (0-15) the game shows a room colour in; display.s: 0-15
+display_palette: .space		16			; the engine colour of the entries 16-31; display.s: 0-15
 room_palette_changed: .space	1			; 0 the VIC has them, 1 changed: to be shown by the next flip, 2 flipped: to be written
 
 		.section	code			; the runtime: always mapped, as the handler needs it
@@ -33,7 +35,7 @@ palette_write:
 		cmp		#BLANK_LINE_LO
 		bcc		2$
 3$:		ldx		#15
-4$:		ldy		room_palette,x
+4$:		ldy		display_palette,x
 		lda		engine_red,y
 		sta		0xd110,x
 		lda		engine_green,y

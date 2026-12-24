@@ -31,6 +31,12 @@ enum {
   UI_STR_RESTART,
 #ifdef C65
   UI_STR_DISK_ERROR,
+  // asked by c65/save_disk.c, with a way out (vm_handle_error_wrong_disk)
+  UI_STR_SAVE_DISK,
+  UI_STR_SAVE_PROTECTED,
+  UI_STR_SAVE_FULL,
+  UI_STR_SAVE_ERROR,
+  UI_STR_SAVE_REPLACE,
 #endif
   UI_STR_COUNT
 };

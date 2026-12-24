@@ -325,10 +325,13 @@ __task void vm_mainloop(void)
     uint8_t elapsed_jiffies;
     uint8_t jiffy_threshold = VAR_DIRECT(VAR_TIMER_NEXT);
 #ifdef C65
+    display_cycle_paced = 0;
     if (vm_is_script_running(INTRO_SCRIPT_ID)) {
+      uint8_t script_jiffies = jiffy_threshold;
       MAP_CS_SOUND
       jiffy_threshold = intro_timing_cycle(jiffy_threshold);
       UNMAP_CS
+      display_cycle_paced = jiffy_threshold != script_jiffies;
     }
 #endif
     do {
@@ -344,6 +347,9 @@ __task void vm_mainloop(void)
     }
     while (elapsed_jiffies < jiffy_threshold);
     jiffy_quarters = 0;
+#ifdef C65
+    display_start_cycle();
+#endif
 
     if (elapsed_jiffies > 15) {
       elapsed_jiffies = 15;
@@ -479,7 +485,7 @@ __task void vm_mainloop(void)
 
 #ifdef C65
       if (screen_update_needed & (SCREEN_UPDATE_BG | SCREEN_UPDATE_ACTORS)) {
-        gfx_update_main_screen();   // the wait ends behind the flip: the picture is shown, the next cycle need not wait for it
+        gfx_update_main_screen();   // the flip comes by itself, before the next cycle (display_start_cycle)
       }
 #endif
       //VICIV.bordercol = 0x00;
@@ -716,6 +722,10 @@ void vm_set_current_room(uint8_t room_no)
   gfx2_fade_out();
   MAP_CS_GFX
   gfx_reset_room_palette();
+#ifdef C65
+  MAP_CS_SOUND
+  intro_timing_change_room(room_no);
+#endif
   UNMAP_CS
 
   if (VAR_DIRECT8(VAR_SELECTED_ROOM) != 0) {
@@ -1570,7 +1580,6 @@ uint8_t vm_load_game(uint8_t slot)
   // restore palettes
 #ifdef C65
   memcpy(room_palette, pal_ptr, 16);
-  room_palette_changed = 1;              // written with the flip of the next picture
   vm_update_bg();
 #else
   memcpy((void *)0xd100, pal_ptr, 0x300);
@@ -1638,6 +1647,9 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk)
   if (expected_disk == 0) {
     text = ui_strings[UI_STR_DISK_ERROR]; // not another disk is wanted, this one could not be read (diskio.c)
   }
+  else if (expected_disk >= UI_STR_SAVE_DISK) {
+    text = ui_strings[expected_disk];     // the save disk (c65/save_disk.c)
+  }
   uint8_t num_chars = sprintf(error_str, text, expected_disk);
 #else
   uint8_t num_chars = sprintf(error_str, ui_strings[UI_STR_SWITCH_DISK], expected_disk);
@@ -1662,6 +1674,11 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk)
         wait_for_jiffy();  // this resets the elapsed jiffies timer
         break;
       }
+#ifdef C65
+      else if (expected_disk >= UI_STR_SAVE_DISK && input_key_pressed == VAR_DIRECT8(VAR_OVERRIDE_KEY)) {
+        break;
+      }
+#endif
       else {
         // ack all other key presses
         input_key_pressed = 0;
@@ -1672,7 +1689,9 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk)
   }
 
 #ifdef C65
-  input_key_pressed = 0; // the scripts shall not see this RETURN: they load the input script, maybe from the other disk
+  if (input_key_pressed == 0x0d) {
+    input_key_pressed = 0; // the scripts shall not see this RETURN: they load the input script, maybe from the other disk
+  } // else the override key: save_disk.c gives up, then handle_input leaves the save screen by it
 #endif
 
   MAP_CS_GFX

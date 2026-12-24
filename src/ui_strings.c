@@ -41,6 +41,11 @@ void init_strings_en(void)
   ui_strings[UI_STR_RESTART]     = add_string("Are you sure you want to restart? (y/n)");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Disk error.  Press RETURN to try again.");
+  ui_strings[UI_STR_SAVE_DISK]      = add_string("Please insert a save disk.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_PROTECTED] = add_string("Disk is write protected.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_FULL]      = add_string("The disk is full.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_ERROR]     = add_string("Disk error.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_REPLACE]   = add_string("Overwrite the saved game?  RETURN/ESC");
 #endif
 
   restart_key_yes = 'y';
@@ -57,6 +62,11 @@ void init_strings_de(void)
   ui_strings[UI_STR_RESTART]     = add_string("Wollen Sie neu starten? (j/n)");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Diskettenfehler.  Best\x5ctige EINGABE.");
+  ui_strings[UI_STR_SAVE_DISK]      = add_string("Speicherdiskette einlegen.  EINGABE/ESC");
+  ui_strings[UI_STR_SAVE_PROTECTED] = add_string("Diskette schreibgesch\x5b""tzt.  EINGABE/ESC");
+  ui_strings[UI_STR_SAVE_FULL]      = add_string("Die Diskette ist voll.  EINGABE/ESC");
+  ui_strings[UI_STR_SAVE_ERROR]     = add_string("Diskettenfehler.  EINGABE/ESC");
+  ui_strings[UI_STR_SAVE_REPLACE]   = add_string("Alten Spielstand ersetzen?  EINGABE/ESC");
 #endif
 
   restart_key_yes = 'j';
@@ -73,6 +83,11 @@ void init_strings_es(void)
   ui_strings[UI_STR_RESTART]     = add_string("?Quieres reiniciar? (s/n)");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Error de disco.  Pulsa RETURN.");
+  ui_strings[UI_STR_SAVE_DISK]      = add_string("Inserta un disco de partidas. RETURN/ESC");
+  ui_strings[UI_STR_SAVE_PROTECTED] = add_string("Disco protegido.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_FULL]      = add_string("Disco sin espacio.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_ERROR]     = add_string("Error de disco.  RETURN/ESC");
+  ui_strings[UI_STR_SAVE_REPLACE]   = add_string("?Borrar la partida anterior? RETURN/ESC");
 #endif
 
   restart_key_yes = 's';

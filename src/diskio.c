@@ -1521,7 +1521,7 @@ static void start_up_wait_for_return(void)
 /**
   * @brief Shows a message in the dialog line and waits for RETURN
   *
-  * @param disk_num 1, 2: the disk to insert; 0: the disk could not be read
+  * @param disk_num 1, 2: the disk to insert; 0: the disk could not be read; UI_STR_SAVE_...: this text
   *
   * Code section: code_diskio
   * Private function
@@ -1551,7 +1551,7 @@ static void prompt_for_disk(uint8_t disk_num)
   * The disk may be another one now. The head goes back to track 0, all disk sides held are dropped and the next read
   * looks which disk it is.
   *
-  * @param disk_num 1, 2: the disk to insert; 0: the disk could not be read
+  * @param disk_num as prompt_for_disk
   *
   * Code section: code_diskio
   * Private function
@@ -1567,10 +1567,10 @@ static void ask_player(uint8_t disk_num)
   last_disk = 0xff;
 }
 
-/** @brief The message of a read error for c65/save_disk.c, through map.s */
-void save_drive_retry(void)
+/** @brief A message about the save disk (UI_STR_SAVE_...) for c65/save_disk.c, through map.s */
+void save_drive_ask(uint8_t text)
 {
-  ask_player(0);
+  ask_player(text);
 }
 
 /**

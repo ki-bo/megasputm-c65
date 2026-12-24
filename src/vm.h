@@ -34,7 +34,11 @@
 #define MAX_VERBS            22
 #define MAX_INVENTORY        80
 #define CMD_STACK_SIZE        6
+#ifdef C65
+#define WATCHDOG_TIMEOUT     100 // also in c65/irq.s and c65/input.s: 2 s (PAL), most loads are shorter
+#else
 #define WATCHDOG_TIMEOUT     30
+#endif
 
 enum {
   // bits 0-2 reserved for process state

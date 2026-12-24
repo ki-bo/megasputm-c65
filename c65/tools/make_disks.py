@@ -23,6 +23,8 @@ The LFL files keep their format, but
     scripts, sounds: as costumes
     disk sides: checksum of the first sector        2 per side, 160 of disk 1, then 160 of disk 2 (side_checksums)
   Track 0: the LFL is not on this disk; it may be on both. Room 0: no such resource. The columns lie one behind the other.
+- which LFL is on which disk, and in what order, is our own (Game.disks): what is needed everywhere
+  is on both. Scripts and costumes used far from their room move into an LFL on both disks (Game.shared, move_shared).
 
 Every file is one unbroken row of blocks, only track 40 is left out, so the engine computes a block from the start and the
 offset. The engine reads whole disk sides, so an LFL file starts at a side's first block where that saves one. check_unbroken reads each image again and stops with an error if that is not so. The disks are normal 1581 disks.
@@ -58,6 +60,28 @@ class Game:
     languages = {0x8213: 0, 0x4220: 1}          # 16 bit sum of the Amiga index (index.c): LANG_EN, LANG_DE
     disk_name = b"ZAK MCKRACKEN"
     disk_ids = (b"Z1", b"Z2")
+
+    # The LFL files of each disk in their order on it. A file on both disks is asked for as on disk 1.
+    disks = ((60, 46, 58, 55, 51, 49, 56,                               # sounds, start, intro
+              59, 1, 2, 16, 3, 4, 5, 6, 7, 50, 47,                      # shared; San Francisco; save screen
+              8, 45, 52, 11, 9, 29, 14, 48,                             # airports, plane, map, caves, drawing
+              12, 13, 42, 43, 37, 38, 39, 53,                           # Seattle, Peru, Zaire, Mexico
+              44, 17, 18, 19, 20, 22),                                  # Stonehenge, Nepal, Egypt
+             (26, 28, 27, 30, 33, 32, 36, 35, 34,                       # Mars
+              21, 23, 24, 15, 25, 57, 20, 22,                           # pyramids, finale, Egypt
+              59, 1, 2, 16, 3, 4, 5, 6, 7, 50, 47, 51,
+              8, 45, 52, 11, 9, 29, 14, 48,
+              10, 40, 54, 31, 41,                                       # Bermuda, the spaceship, Atlantis
+              37, 44, 17, 18, 19))
+    # What a version of the game with longer texts may leave off a disk (it is on the other one), the first one first
+    may_leave = ((44,), (44, 37))
+    reserve = 162                               # blocks left free behind the files of each disk (40 KB): the engine grows
+
+    # Scripts and costumes that are needed where their own LFL is not: they move into the LFL shared_room, which is on both disks.
+    # In the order of use: those of the start of the game first.
+    shared_room = 59                            # a room the game never enters
+    shared = (("scripts", (2, 4, 131, 3, 20, 10, 11, 9, 108, 5, 6, 150, 78, 71, 82, 83, 128, 133, 125)),
+              ("costumes", (3, 4, 7, 36, 8, 9, 39)))
 
 
 def error(text):
@@ -348,15 +372,13 @@ def convert(folder, game=Game):
     index.language = language
     index.objects = objects
 
-    files = ([(INDEX_FILE, index.pack())], [])          # the contents come with the places
+    rooms = {}
     for room in range(1, game.rooms):
         if room == game.sid_room:
             data, offsets = sid_sound_file(folder, game)
             index.sounds = [(room if offset else 0, offset) for offset in offsets]
-            disk = game.sid_disk
         else:
-            disk = room_disk[room]
-            if disk is None:
+            if room_disk[room] is None:
                 continue
             kept = {offset for r, offset in costumes + scripts if r == room} | {0}
             cut = {offset for r, offset in sounds if r == room}
@@ -366,11 +388,55 @@ def convert(folder, game=Game):
                 for i, (r, offset) in enumerate(old):
                     if r == room:
                         new[i] = (room, moved[offset] + longer)
+        rooms[room] = data
+    move_shared(rooms, index)
+    for room, data in rooms.items():
         if len(data) > 0xffff:
             error("%02d.LFL is over 64 KB" % room)
-        index.room_disk[room] = disk
-        files[disk].append((lfl_name(room), data))
+    if set(rooms) != set(game.disks[0] + game.disks[1]):
+        error("the rooms of the game are not those of the disk layout")
+    files = [(INDEX_FILE, index.pack())], []            # the contents come with the places
+    for disk in (1, 0):
+        for room in game.disks[disk]:
+            index.room_disk[room] = disk                # on both: the first
+            files[disk].append((lfl_name(room), rooms[room]))
     return files, index
+
+
+def move_shared(rooms, index):
+    """Moves the scripts and costumes of game.shared out of their LFL files {room: data} to the end of the one of game.shared_room."""
+    game = index.game
+    for kind, numbers in game.shared:
+        places = getattr(index, kind)
+        for number in numbers:
+            room, offset = places[number]
+            if room in (0, game.shared_room):
+                error("%s: number %d cannot be moved" % (kind, number))
+            data = rooms[room]
+            size, = struct.unpack_from("<H", data, offset)
+            rooms[room] = data[:offset] + data[offset + size:]
+            for table in (index.costumes, index.scripts):
+                for i, (other_room, other_offset) in enumerate(table):
+                    if other_room == room and other_offset > offset:
+                        table[i] = room, other_offset - size
+            places[number] = game.shared_room, len(rooms[game.shared_room])
+            rooms[game.shared_room] += data[offset:offset + size]
+
+
+def leave_reserve(files, game=Game):
+    """Takes LFL files off a disk (game.may_leave) until game.reserve blocks are free on it. files: per disk [(name, data)]."""
+    for disk, disk_files in enumerate(files):
+        names = [lfl_name(room) for room in game.may_leave[disk]]
+        while True:
+            if blocks_behind(disk_files) >= game.reserve:
+                break
+            on_other = [name for name, data in files[1 - disk]]
+            leaving = [i for name in names for i, (n, data) in enumerate(disk_files) if n == name and n in on_other]
+            if not leaving:
+                print("make_disks: disk %d has less than %d blocks in reserve" % (disk + 1, game.reserve))
+                break
+            print("make_disks: %s is not on disk %d in this version" % (disk_files[leaving[0]][0].decode(), disk + 1))
+            del disk_files[leaving[0]]
 
 
 # --- 1581 disks ---------------------------------------------------------------------------------------------------------
@@ -414,6 +480,17 @@ def aligned_place(place, blocks):
 def room_blocks(data):
     """The blocks of the room resource at the start of an LFL file."""
     return blocks_needed(data[:struct.unpack_from("<H", data)[0]])
+
+
+def blocks_behind(files):
+    """The free blocks behind the last of the files [(name, data)] on a disk, as make_d81 lays them out; below 0: they do not fit."""
+    end = 0                                     # blocks from the start of the disk on, track 40 not counted
+    for name, data in files:
+        if name.endswith(b".LFL") and name != INDEX_FILE:
+            start = aligned_place((1, end % BLOCKS_PER_TRACK), room_blocks(data))
+            end += (start[1] - end) % BLOCKS_PER_TRACK
+        end += blocks_needed(data)
+    return FREE_BLOCKS - end
 
 
 def make_d81(files, name, disk_id, stamp=b""):
@@ -515,6 +592,14 @@ def check_index(index):
                 error("%s: number %d is in %s, which is on no disk" % (kind, number, lfl_name(room).decode()))
 
 
+def check_same(files):
+    """Stops with an error if a file that is on both disks is not the same on both: the index has one offset per resource."""
+    first = dict(files[0])
+    for name, data in files[1]:
+        if name in first and first[name] != data:
+            error("%s is not the same on both disks" % name.decode())
+
+
 def game_stamp(files, index):
     """Four bytes for the header of both disks, from all that is on them: the engine takes no disk of another version, language or
     layout (diskio.c, game_disk_number)."""
@@ -544,6 +629,7 @@ def make_game_disks(files, index):
             other = 1 - index.room_disk[room]
             index.room_disk[room] = other if index.room_places[other][room][0] else 0
     check_index(index)
+    check_same(files)
     stamp = game_stamp(files, index)
 
     def images():
@@ -583,11 +669,14 @@ def main():
     for item in args.file:
         name, path = item.split("=", 1)
         further.append((name.upper().encode(), open(path, "rb").read()))
-    disks = make_game_disks([further + files[0], files[1]], index)
+    files = [further + files[0], files[1]]
+    leave_reserve(files)
+    disks = make_game_disks(files, index)
     for path, (image, free) in zip((args.disk1, args.disk2), disks):
         with open(path, "wb") as f:
             f.write(image)
         print("%s: %d blocks free (%d KB)" % (path, free, free * DATA_PER_BLOCK // 1024))
+    print("behind the last file: %d, %d blocks free" % tuple(blocks_behind(disk_files) for disk_files in files))
     print("index: %d bytes" % len(index.pack()))
     if args.save_disk:
         with open(args.save_disk, "wb") as f:

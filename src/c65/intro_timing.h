@@ -32,14 +32,28 @@ uint16_t c64_get_intro_position(void);
 uint8_t intro_timing_hold(uint8_t slot);
 
 /**
-  * @brief The length of a game cycle while the intro runs: the C64's, so that the actors arrive when they do there
+  * @brief The length of a game cycle while the intro runs: near the C64's, so that the actors arrive when they do there
+  *
+  * Also scales a delay that script 1 has begun since the last call. To be called once a cycle, before the script timers run.
   *
   * @param jiffies The length the scripts ask for (VAR_TIMER_NEXT)
-  * @return The length to use, jiffies itself where the intro is not paced
+  * @return The length to use, jiffies itself where the intro is not paced (no sound, 60 Hz)
   *
   * Code section: code_sound_sid
   */
 uint8_t intro_timing_cycle(uint8_t jiffies);
+
+/**
+  * @brief Waits in the black picture before the last room of the intro until the C64 version loads it too
+  *
+  * To be called when the old room is faded out. The music plays on. Does nothing outside the intro, without its sound,
+  * when script 1 is late, for the other rooms; the override key ends the wait.
+  *
+  * @param room_no The room that will be loaded
+  *
+  * Code section: code_sound_sid
+  */
+void intro_timing_change_room(uint8_t room_no);
 
 /**
   * @brief Stops the music for a disk prompt or disk error message in the intro. Does nothing outside the intro.

@@ -31,6 +31,8 @@ NUM_SOUND_SLOTS: .equ	6
 NUM_RES_SLOTS:	.equ	9
 SID_QUEUE_SIZE:	.equ	255
 MAX_MISSED_FRAMES: .equ	3		; more are dropped
+FINALE_START:	.equ	99		; the first sound of script 66 (the finale), then
+FINALE_SOUND:	.equ	100		; this one, below all that follows
 SNORES:		.equ	81		; the sound of the title: the intro is paced by it and by its music (intro_timing.c)
 CATCH_UP_LINE:	.equ	285		; no second frame in one handler from this line on: it has to end before line 60
 
@@ -2192,10 +2194,51 @@ get_sound_status:
 3$:		lda	#1
 		rts
 
+;;; bus_door_sound: private. A = id. Out A = the id to use: the doors of the airport bus (room 3, scripts of the objects 145-147)
+;;; have a sound of their own in the C64's scripts, the Amiga's start those of a house door. Not in sound_sid.c.  Clobbers: Y.
+BUS_ROOM:	.equ	3
+BUS_OBJECT:	.equ	145		; the first of the three
+BUS_DOOR:	.equ	47
+DOOR_OPENS:	.equ	10
+DOOR_CLOSES:	.equ	11
+bus_door_sound:
+		cmp	#DOOR_OPENS
+		beq	1$
+		cmp	#DOOR_CLOSES
+		bne	3$
+1$:		tay
+		lda	sound_context_room
+		cmp	#BUS_ROOM
+		bne	2$
+		lda	sound_context_global
+		ora	sound_context_object_id+1
+		bne	2$
+		lda	sound_context_object_id
+		sec
+		sbc	#BUS_OBJECT
+		cmp	#3
+		bcs	2$
+		lda	#BUS_DOOR
+		rts
+2$:		tya
+3$:		rts
+
+;;; The Amiga has the CashCard sound of Mars and of the shaman in two halves, 5 and 51 (scripts of room 27, script 70). The C64 has one
+;;; whole sound, which 5 starts: the start of 51 is dropped. Not in sound_sid.c.
+CARD_SECOND_HALF: .equ	51
+
 ;;; map_sound_id: A = id, X = flags. Out A = id to play, $ff = none (or 0 with flags $c0).
 map_sound_id:
 		stx	map_flags
-		ldx	#82
+		cmp	#CARD_SECOND_HALF
+		bne	22$
+		txa
+		and	#0xc0
+		bne	21$
+		lda	#0xff
+		rts
+21$:		lda	#CARD_SECOND_HALF
+22$:		ldx	#82
 		cmp	#3
 		beq	1$
 		ldx	#104
@@ -2205,7 +2248,8 @@ map_sound_id:
 		cmp	#5
 		bne	2$
 1$:		txa
-2$:		sta	map_id
+2$:		jsr	bus_door_sound
+		sta	map_id
 		sta	replace_id
 		lda	#0
 		sta	wait_frames
@@ -2328,13 +2372,23 @@ sound_start:
 3$:		rts
 
 ;;; sound_handle_triggers (c64_sound_handle_play_triggers): starts the noted sounds, frees the slots without a user.
+;;; Not in sound_sid.c: FINALE_SOUND. The Amiga's script 66 starts it three times, the C64's once: it plays on under all pictures.
 sound_handle_triggers:
 		ldx	#0
 1$:		stx	trigger_index
 		lda	sound_triggers,x
 		beq	2$
-		jsr	start_sound
-		ldx	trigger_index
+		cmp	#FINALE_SOUND
+		bne	5$
+		lda	#FINALE_START
+		jsr	get_sound_status
+		bne	2$		; stays noted until that has ended: start_sound would refuse it
+		lda	#FINALE_SOUND
+		jsr	get_sound_status
+		bne	6$		; plays: not from its start again
+		lda	#FINALE_SOUND
+5$:		jsr	start_sound
+6$:		ldx	trigger_index
 		lda	#0
 		sta	sound_triggers,x
 2$:		ldx	trigger_index

@@ -61,24 +61,12 @@ static uint8_t strip_table[(MAX_STRIPS + 1) * ENTRY_SIZE];
 //-----------------------------------------------------------------------------------------------
 
 #pragma clang section text="code_main" rodata="cdata_main" data="data_main" bss="bss_gfx"
-/** Entry `index` of the room palette (VIC entries 16-31) gets a colour of the engine. Only the copy changes: the flip that
- *  shows the next picture brings the colours to the VIC (palette.s), so every caller asks for a redraw. A flip already
- *  asked for shows a picture made before the change, it must not take them: waited for (the main loop has done so). */
-static void set_room_colour(uint8_t index, uint8_t colour)
-{
-  while (display_flip_request) {
-  }
-  if (room_palette[index] != colour) {
-    room_palette[index] = colour;
-    room_palette_changed = 1;
-  }
-}
-
-/** @brief Resets the room palette to the text palette: the 16 colours of the engine. */
+/** @brief Resets the room palette to the text palette: the 16 colours of the engine. The next pass of the objects brings it
+ *  to the screen, in the pixels or in the palette entries (gfx_obj.c, apply_room_palette), so every caller asks for a redraw. */
 void gfx_reset_room_palette(void)
 {
   for (uint8_t i = 0; i < 16; ++i) {
-    set_room_colour(i, i);
+    room_palette[i] = i;
   }
 }
 
@@ -87,11 +75,11 @@ void gfx_reset_room_palette(void)
 void gfx_copy_palette(uint8_t dst_palette, uint8_t src_idx, uint8_t dst_idx)
 {
   if (dst_palette == 14) {
-    objects_full_redraw = 1;                            // RoomColor: the original redraws everything
     uint8_t index = dst_idx & 15;
     uint8_t colour = src_idx & 15;
 
-    set_room_colour(index, colour);
+    room_palette[index] = colour;
+    objects_full_redraw |= REDRAW_ALL;                  // RoomColor: the original redraws everything
   }
   else {
     gfx_actor_copy_palette(dst_palette, src_idx, dst_idx);
@@ -173,10 +161,12 @@ static void decode_image_strip_to_lin(uint8_t strip, uint8_t seeded)
   uint8_t *entry = &strip_table[(uint16_t)strip * ENTRY_SIZE];
   uint16_t card = image_card + *(uint16_t *)entry;
   uint16_t bytes = strip_bytes(strip, 0, SRCMAX);
+  uint8_t next_routine = entry[ENTRY_SIZE + 3];
 
   gfx_dma_copy(bytes, card, gfx_bank_heap, WORK_SRCBUF, gfx_bank_decode, 0, 0);
   strip_image_limit = 128;
   strip_decode_image(seeded, entry);
+  entry[ENTRY_SIZE + 3] = next_routine;               // the decoder's holds only for the room colours of now (strip_set_colours)
   strip_gather();
 }
 
@@ -327,6 +317,10 @@ void gfx_draw_bg(uint8_t lights)
 /**
   * @brief Shows the back buffer: asks for the flip, which the line 252 handler does (irq.s).
   *
+  * The flip waits for its frame of the cycle (display_start_cycle), so that steps are even; nobody waits for it, as it comes
+  * before the next cycle begins. That needs a cycle of 5 frames: pictures of shorter cycles show at once. A picture that is
+  * late moves the frame of the following ones, until a cycle makes no picture: the step behind it is not a short one.
+  *
   * Code section: code_gfx
   */
 void gfx_update_main_screen(void)
@@ -336,5 +330,14 @@ void gfx_update_main_screen(void)
     picture_stop(FAULT_FLIP);
   }
 #endif
+  uint8_t next_frame = display_flip_frame;
+
+  if (VAR_DIRECT8(VAR_TIMER_NEXT) < FLIP_MIN_JIFFIES && !display_cycle_paced) {
+    display_flip_hold = 0;
+  }
+  if (display_flip_hold == 0) {
+    next_frame = FLIP_FRAME_LATE;
+  }
+  display_next_flip_frame = next_frame;
   display_flip_request = 1;
 }

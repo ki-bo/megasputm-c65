@@ -154,7 +154,7 @@ ov\c:		cpy		#NROWS			; run over: still inside the column?
 		lbcc		next			; yes: fetch the next run
 		tya				; no: A = rows drawn behind the column end ...
 		sbc		#NROWS			; ... (C = 1 from the CPY), 0 = ended exactly on it
-		ldx		#(\c) * 2		; X = routine index of this colour for the next column
+		ldx		strip_carry_index+\c	; X = routine index of this colour for the next column
 		jmp		colend
 od\c:		adc		#TOP - 1		; run starts in an odd row (C = 1): A = page
 		tab				; it becomes the base page
@@ -372,6 +372,31 @@ done:		lda		#0
 		colour		13, tsb, trb, tsb, tsb
 		colour		14, trb, tsb, tsb, tsb
 		colour		15, tsb, tsb, tsb, tsb
+
+;;; void strip_set_colours(const uint8_t *colours);   The colours of the strips decoded from now on: RLE colour c is drawn as
+;;; colours[c] (0-15), by the run routine of that colour, so a decode takes no longer. The index of a run that goes on in the next
+;;; column is that of an RLE colour, so it becomes one that has the drawn colour now: a next entry made by strip_decode_image
+;;; holds only until the colours change. In: _Zp[0-1] = colours. Uses: A, X, Y, Z. Cycles: about 900.
+		.public		strip_set_colours
+strip_set_colours:
+		ldz		#15			; Z = RLE colour
+1$:		tza
+		asl		a
+		tay					; Y = its routine index
+		lda		(zp:_Zp),z		; the colour it is drawn in
+		tax
+		tya
+		sta		strip_carry_index,x
+		txa
+		asl		a
+		tax
+		lda		strip_routines,x
+		sta		strip_run_dispatch,y
+		lda		strip_routines+1,x
+		sta		strip_run_dispatch+1,y
+		dez
+		bpl		1$
+		rts
 
 ;;; void strip_decode_mask(uint8_t *entry);   One mask column (128 bytes) into MLIN. In: MSRC = mask bytes from the strip's offset;
 ;;; entry +4-6 (offset, count byte left: bit 7 fill; a fill left over: the offset points at its data byte). Out: MLIN;
@@ -750,11 +775,18 @@ strip_index_table:
 		.byte	32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32
 		.byte	32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32
 
-;;; Dispatch table of the run routines, indexed by 2 * colour; entry 16 = keep run (k0 in column 0, then kskip).
+;;; The run routine that draws a colour (strip_set_colours).
+strip_routines:
+		.word		rc0, rc1, rc2, rc3, rc4, rc5, rc6, rc7, rc8, rc9, rc10, rc11, rc12, rc13, rc14, rc15
+
+;;; Dispatch table of the run routines, indexed by 2 * RLE colour; entry 16 = keep run (k0 in column 0, then kskip).
 		.section	data_gfx
 strip_run_dispatch:
 		.word		rc0, rc1, rc2, rc3, rc4, rc5, rc6, rc7, rc8, rc9, rc10, rc11, rc12, rc13, rc14, rc15
 		.word		k0
+;;; By the colour drawn: the routine index of an RLE colour that is drawn so.
+strip_carry_index:
+		.byte		0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30
 
 ;;; void strip_gather(void);   The pixel rows of the work area (strip_image_limit of them) into LIN (4 planes x 128 bytes,
 ;;; linear): per plane one DMA job, the source with modulo (2 bytes, an even and an odd row, x 64 pages), through the dispatcher.

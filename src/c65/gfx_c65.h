@@ -41,6 +41,7 @@ void dma_series_chunked(uint8_t rows);
 // strip.s
 void strip_decode_image(uint8_t seeded, uint8_t *entry);
 void strip_decode_mask(uint8_t *entry);
+void strip_set_colours(const uint8_t *colours);
 void strip_gather(void);
 void strip_mask_cells(void);
 void strip_pad_start(uint8_t rows);
@@ -71,10 +72,22 @@ void gfx_strip_mask_update(uint8_t strip);
 void objects_room_start(void);
 void objects_begin_pass(uint8_t lights);
 void gfx_decode_ahead(void);
-extern uint8_t objects_full_redraw;
+extern uint8_t objects_full_redraw;  // REDRAW_*, 0: the next pass draws only what changed
+#define REDRAW_ALL     1
+#define REDRAW_COLOURS 2             // the picture is new as a whole: a change of the room palette goes into the pixels
 
-// palette.s: the room colours, engine colours 0-15 of the VIC's entries 16-31 (zdata)
-extern uint8_t room_palette[16];
+// display.s (zdata): the frame of a cycle in which its picture shows; FLIP_FRAME is in display.s
+#define FLIP_FRAME_LATE   5          // after a late picture, until a cycle without one. No cycle is shorter:
+#define FLIP_MIN_JIFFIES  6          // 5 frames (PAL). Pictures of shorter cycles (VAR_TIMER_NEXT) are not held
+extern volatile uint8_t display_flip_hold;      // frames until a flip may come, 0: at the next line 252
+extern uint8_t display_flip_frame;              // this cycle's
+extern uint8_t display_next_flip_frame;
+extern uint8_t display_cycle_paced;             // the intro sets the length of the cycles (5 frames and more), not VAR_TIMER_NEXT
+void display_start_cycle(void);
+
+// palette.s (zdata)
+extern uint8_t room_palette[16];     // the game's: the engine colour (0-15) a colour of the room and the objects is shown in
+extern uint8_t display_palette[16];  // the engine colour of the VIC's entries 16-31
 extern volatile uint8_t room_palette_changed;   // set 1 with a change; the flip of the next picture shows it
 
 // gfx_cmap.c: the actors' colour tables, zdata

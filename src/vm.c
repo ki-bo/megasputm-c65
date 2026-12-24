@@ -42,7 +42,6 @@
 #include "c65/save_disk_config.h"
 #ifdef C65
 #include "c65/gfx_c65.h"
-#include "c65/intro_timing.h"
 #include "c65/save_disk.h"
 #endif
 #include <stdint.h>
@@ -338,14 +337,6 @@ __task void vm_mainloop(void)
     if (jiffy_threshold == 0) {
       jiffy_threshold = 1; // the original waits for the raster beam in each cycle
     }
-    display_cycle_paced = 0;
-    if (vm_is_script_running(INTRO_SCRIPT_ID)) {
-      uint8_t script_jiffies = jiffy_threshold;
-      MAP_CS_SOUND
-      jiffy_threshold = intro_timing_cycle(jiffy_threshold);
-      UNMAP_CS
-      display_cycle_paced = jiffy_threshold != script_jiffies;
-    }
 #endif
     do {
       elapsed_jiffies = jiffy_quarters >> 2;
@@ -386,13 +377,6 @@ __task void vm_mainloop(void)
     }
 #endif
     active_script_slot = 0xff;
-#ifdef C65
-    if (game_paused) {
-      // a disk prompt of the last cycle stopped the music of the intro (intro_timing_pause_music): all is loaded and shown now
-      game_paused = 0;
-      c64_mute_sounds(0);
-    }
-#endif
     handle_input();
 
     update_script_timers(elapsed_jiffies);
@@ -405,16 +389,6 @@ __task void vm_mainloop(void)
       if ((state_and_flags & 0x07) == PROC_STATE_RUNNING &&
           (state_and_flags & PROC_FLAGS_FROZEN) == 0)
       {
-#ifdef C65
-        if (vm_state.proc_script_or_object_id[slot] == INTRO_SCRIPT_ID) {
-          MAP_CS_SOUND
-          uint8_t hold = intro_timing_hold(slot);
-          UNMAP_CS
-          if (hold) {
-            continue; // the intro is ahead of its sound
-          }
-        }
-#endif
         script_execute_slot(slot);
       }
       if (vm_flags & VM_FLAGS_RESET_LOADED_GAME) {
@@ -562,7 +536,7 @@ __task void vm_mainloop(void)
     update_verb_highlighting();
     update_inventory_highlighting();
 
-#ifndef C65 // the C65 holds the intro's script at given points of its sounds instead (c65/intro_timing.c)
+#ifndef C65 // for the intro of Zak
     //dengland Here we are going to try to emulate the A500's terrible time at drawing objects, playing music and 
     //loading all at once...?  The method seems pretty good now, giving good audio cues and visual updates.  This is 
     //for NTSC though.  PAL could be slightly different again...
@@ -743,10 +717,6 @@ void vm_set_current_room(uint8_t room_no)
   gfx2_fade_out();
   MAP_CS_GFX
   gfx_reset_room_palette();
-#ifdef C65
-  MAP_CS_SOUND
-  intro_timing_change_room(room_no);
-#endif
   UNMAP_CS
 
   if (VAR_DIRECT8(VAR_SELECTED_ROOM) != 0) {
@@ -1675,11 +1645,6 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk)
   uint8_t num_chars = sprintf(error_str, text, expected_disk);
 #else
   uint8_t num_chars = sprintf(error_str, ui_strings[UI_STR_SWITCH_DISK], expected_disk);
-#endif
-
-#ifdef C65
-  MAP_CS_SOUND
-  intro_timing_pause_music();
 #endif
 
   input_key_pressed = 0; // ack the latest key in the queue

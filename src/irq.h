@@ -21,6 +21,7 @@
 
 #include <stdint.h>
 
+extern volatile uint8_t raster_irq_counter;
 extern volatile uint8_t jiffy_quarters;
 
 // code_init functions

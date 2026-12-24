@@ -2,10 +2,9 @@
 ;;; A port of its C, names 1:1, so a change there is
 ;;; ported by hand. Channels 0-2 voices, 3 filter, 4-6 pulse width.
 ;;;
-;;; The driver runs in the code window from its own bank (chip $16000). The sound file (60.LFL, decoded: u32 size, u16
+;;; The driver runs in the code window from its own bank (chip $16000). The sound file (54.LFL, decoded: u32 size, u16
 ;;; offset per sound, the sounds) stays in the REC block rec_sid_data and shows at $8000 while the driver runs: the
-;;; address of a sound is $8000 + its offset, nothing is loaded or locked in the heap. sound_c65.c loads the file and
-;;; tells the driver which script runs.
+;;; address of a sound is $8000 + its offset, nothing is loaded or locked in the heap. sound_c65.c loads the file.
 ;;;
 ;;; The frame's update runs in the line 252 handler (irq.s). A call of the main loop sets `sound_busy`: the handler then
 ;;; leaves the driver alone and plays the missed frame the next time. So the two never meet in the driver's variables,
@@ -16,8 +15,7 @@
 		.rtmodel cpu, "*"
 
 		.extern	_Zp, map_regs
-		.extern	raster_irq_counter, game_paused, irq_wait_vsync
-		.extern	sound_script_context
+		.extern	raster_irq_counter, game_paused
 
 SID1:		.equ	0xd400		; left
 SID2:		.equ	0xd420		; right
@@ -31,10 +29,7 @@ NUM_SOUND_SLOTS: .equ	6
 NUM_RES_SLOTS:	.equ	9
 SID_QUEUE_SIZE:	.equ	255
 MAX_MISSED_FRAMES: .equ	3		; more are dropped
-FINALE_START:	.equ	99		; the first sound of script 66 (the finale), then
-FINALE_SOUND:	.equ	100		; this one, below all that follows
-SCRIPT_MUSIC:	.equ	95		; the music of the Amiga's scripts, for all pieces (map_sound_id)
-SNORES:		.equ	81		; the sound of the title: the intro is paced by it and by its music (intro_timing.c)
+FIRST_SOUND:	.equ	6		; the first sound in the file: MM has none below it
 CATCH_UP_LINE:	.equ	285		; no second frame in one handler from this line on: it has to end before line 60
 
 		.section rec_sid_data
@@ -49,7 +44,6 @@ sound_file_dma_bank: .byte .byte2 file_dma ; bits 16-23; the block starts on a b
 		.public	sound_busy
 sound_busy:	.space	1		; not 0: a call runs, or c64_sound_init did not yet (irq_setup_handlers sets 1)
 sound_call_id:	.space	1		; the arguments of a call, then its result
-sound_call_flags: .space 1
 
 ;;; --- the entries: always mapped -------------------------------------------------------------------------
 
@@ -63,24 +57,19 @@ c64_sound_init:	ldx	#CALL_INIT
 		sta	sound_busy
 		rts
 
-;;; void c64_start_sound(uint8_t sound_id, uint8_t flags);   Uses: as above (all entries).
+;;; void c64_start_sound(uint8_t sound_id, uint8_t flags);   Uses: as above (all entries). MM needs no flags.
 		.public	c64_start_sound
 c64_start_sound: ldx	#CALL_START
-		bra	sound_call_2
+		bra	sound_call
 
 ;;; void c64_stop_sound(uint8_t sound_id, uint8_t flags);
 		.public	c64_stop_sound
 c64_stop_sound:	ldx	#CALL_STOP
-		bra	sound_call_2
+		bra	sound_call
 
 ;;; uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags);
 		.public	c64_sound_is_playing
 c64_sound_is_playing: ldx #CALL_IS_PLAYING
-					; falls through
-
-;;; sound_call_2: as sound_call, with the second argument of the C prototype (_Zp[0]).
-sound_call_2:	ldy	zp:_Zp
-		sty	sound_call_flags
 					; falls through
 
 ;;; sound_call: private. Maps the bank and the sound file, runs an entry of the bank, maps the caller's windows again.
@@ -144,16 +133,6 @@ c64_mute_sounds: ldx	#CALL_MUTE
 		.public	c64_get_music_timer
 c64_get_music_timer: ldx #CALL_MUSIC_TIMER
 		bra	sound_call
-
-;;; uint16_t c64_get_intro_position(void);   (intro_timing.h) The frames played so far of the music or, without one, of the
-;;; snores; 0xffff: neither plays.
-		.public	c64_get_intro_position
-c64_get_intro_position: ldx #CALL_INTRO_POSITION
-		jsr	sound_call
-		ldx	sound_call_flags
-		sta	zp:_Zp
-		stx	zp:_Zp+1
-		rts
 
 ;;; void c64_sound_update(void);   Called by the line 252 handler (irq.s) only, every frame, the I/O visible: maps the
 ;;; bank and the file and leaves them so, the handler restores the MAP from map_regs.  Uses: A, X, Y, Z.
@@ -231,7 +210,6 @@ chansWithLowerPrioCount: .space 1
 minChanPrio:	.space	1
 minChanPrioIndex: .space 1
 music_timer:	.space	1
-intro_position:	.space	2		; frames since a music or the snores began (ours)
 ;;; arrays by channel (7)
 soundQueue:	.space	7		; _soundQueue (-1 = empty; set by sound_init)
 channelMap:	.space	7
@@ -312,10 +290,6 @@ filter_blocked:	.space	1
 init_sound_x:	.space	1
 init_sound_x0:	.space	1
 vec6_offset:	.space	1
-map_id:		.space	1
-replace_id:	.space	1
-wait_frames:	.space	1
-wait_id:	.space	1
 start_sound_nr:	.space	1
 lock_resource_res_index: .space 1
 release_resource_res_index: .space 1
@@ -323,7 +297,6 @@ release_resource_flags: .space 1
 swap_vars_channel: .space 1
 swap_vars_index: .space	1
 stop_sound_nr:	.space	1
-map_flags:	.space	1
 sid_write_save_y: .space 1
 set_sid_freq_as_reg: .space 1
 get_resource_temp: .space 1
@@ -332,21 +305,13 @@ setup_song_ptr_res_index: .space 1
 release_res_channels_res_index: .space 1
 set_sid_wave_ctrl_reg_value: .space 1
 trigger_index:	.space	1
-;;; what map_sound_id asks of the VM (sound_script_context, sound_c65.c)
-		.public	sound_context_room, sound_context_global, sound_context_script_id
-		.public	sound_context_object_id
-sound_context_room: .space 1		; VAR_REAL_SELECTED_ROOM
-sound_context_global: .space 1		; not 0: a global script runs, its number in script_id
-sound_context_script_id: .space 1
-sound_context_object_id: .space 2	; else the object whose script runs
-
 ;;; --- the bank -------------------------------------------------------------------------------------------
 
 		.section cdata_sound_sid	; not in the code: check4510.py decodes that
 
 ;;; The entries sound_call jumps to; CALL_* are the offsets.
 sound_calls:	.word	sound_init, sound_start, sound_stop, sound_is_playing, sound_stop_music, stop_all_sounds
-		.word	sound_handle_triggers, sound_mute, sound_music_timer, sound_intro_position
+		.word	sound_handle_triggers, sound_mute, sound_music_timer
 CALL_INIT:	.equ	0
 CALL_START:	.equ	2
 CALL_STOP:	.equ	4
@@ -356,7 +321,6 @@ CALL_STOP_ALL:	.equ	10
 CALL_HANDLE_TRIGGERS: .equ 12
 CALL_MUTE:	.equ	14
 CALL_MUSIC_TIMER: .equ	16
-CALL_INTRO_POSITION: .equ 18
 
 BITMASK:	.byte	0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40
 BITMASK_INV:	.byte	0xfe, 0xfd, 0xfb, 0xf7, 0xef, 0xdf, 0xbf
@@ -462,7 +426,7 @@ song_set_ptr:
 ; --- start-up ---------------------------------------------------------------------------------------------------
 ;;; sound_init (c64_sound_init): clears the state, queue -1, chanBuffer, SID reset.
 sound_init:
-		lda	SOUND_FILE + 6	; the offset of sound 1, the first in the file: 4 + 2 * number of sounds
+		lda	SOUND_FILE + 4 + 2*FIRST_SOUND ; its offset: 4 + 2 * number of sounds
 		sec
 		sbc	#4
 		lsr	a
@@ -1774,8 +1738,6 @@ init_music:
 		lda	#0
 		sta	soundInQueue
 		sta	isMusicPlaying
-		sta	intro_position
-		sta	intro_position+1
 		jsr	reset_player_state
 		lda	resID_song
 		jsr	lock_resource
@@ -1909,6 +1871,8 @@ read_vec6_data:
 		sty	vec6_offset
 		pla
 		sta	soundQueue,x
+		lda	#0		; not in sound_sid.c, which clears it for the first voice only: a flag left
+		sta	chanloop,x	; on another one would end the explosion at once for get_sound_status
 		rts
 
 ;;; init_sound: A = id (mapped). Out A = id, $ff or $fe (none started).
@@ -2100,13 +2064,7 @@ init_sound:
 ;;; start_sound: A = id (sound room mapped).
 start_sound:
 		sta	start_sound_nr
-		cmp	#SNORES
-		bne	8$
-		lda	isMusicPlaying
-		bne	8$
-		sta	intro_position	; 0: the count begins (not started again while it plays: map_sound_id)
-		sta	intro_position+1
-8$:		ldx	#NUM_RES_SLOTS-1
+		ldx	#NUM_RES_SLOTS-1
 1$:		lda	res_id,x
 		cmp	start_sound_nr
 		beq	4$
@@ -2169,7 +2127,8 @@ start_sound:
 		jmp	init_sound
 7$:		rts
 
-;;; get_sound_status: A = id. Out A = 0/1.
+;;; get_sound_status: A = id. Out A = 0/1. A sound with a channel that loops counts as ended: script 62 waits for the
+;;; explosion (69), which never ends.
 get_sound_status:
 		sta	zp:temp
 		lda	isMusicPlaying
@@ -2179,188 +2138,27 @@ get_sound_status:
 		bne	1$
 		lda	#1
 		rts
-1$:		ldx	#3
+1$:		ldy	#0
+		ldx	#3
 2$:		lda	soundQueue,x
 		cmp	zp:temp
 		beq	3$
 		lda	channelMap,x
 		cmp	zp:temp
-		beq	3$
-		dex
+		bne	4$
+3$:		lda	chanloop,x
+		bne	5$
+		ldy	#1
+4$:		dex
 		bpl	2$
-		lda	#0
+		tya
 		rts
-3$:		lda	#1
-		rts
-
-;;; bus_door_sound: private. A = id. Out A = the id to use: the doors of the airport bus (room 3, scripts of the objects 145-147)
-;;; have a sound of their own in the C64's scripts, the Amiga's start those of a house door. Not in sound_sid.c.  Clobbers: Y.
-BUS_ROOM:	.equ	3
-BUS_OBJECT:	.equ	145		; the first of the three
-BUS_DOOR:	.equ	47
-DOOR_OPENS:	.equ	10
-DOOR_CLOSES:	.equ	11
-bus_door_sound:
-		cmp	#DOOR_OPENS
-		beq	1$
-		cmp	#DOOR_CLOSES
-		bne	3$
-1$:		tay
-		lda	sound_context_room
-		cmp	#BUS_ROOM
-		bne	2$
-		lda	sound_context_global
-		ora	sound_context_object_id+1
-		bne	2$
-		lda	sound_context_object_id
-		sec
-		sbc	#BUS_OBJECT
-		cmp	#3
-		bcs	2$
-		lda	#BUS_DOOR
-		rts
-2$:		tya
-3$:		rts
-
-;;; The Amiga has the CashCard sound of Mars and of the shaman in two halves, 5 and 51 (scripts of room 27, script 70). The C64 has one
-;;; whole sound, which 5 starts: the start of 51 is dropped. Not in sound_sid.c.
-CARD_SECOND_HALF: .equ	51
-
-;;; map_sound_id: A = id, X = flags. Out A = id to play, $ff = none (or 0 with flags $c0).
-;;; The driver keeps 3 to 5 for itself. 3 plays 38, which has the same bytes (sound_sid.c: 82, but object 412 starts that one
-;;; itself).
-;;; Which sounds the numbers of our own stand for (1, 47, 51, 104, 111, 119) is in c65/sound_places.txt.
-map_sound_id:
-		stx	map_flags
-		cmp	#CARD_SECOND_HALF
-		bne	22$
-		txa
-		and	#0xc0
-		bne	21$
-		lda	#0xff
-		rts
-21$:		lda	#CARD_SECOND_HALF
-22$:		ldx	#38
-		cmp	#3
-		beq	1$
-		ldx	#104
-		cmp	#4
-		beq	1$
-		ldx	#51
-		cmp	#5
-		bne	2$
-1$:		txa
-2$:		jsr	bus_door_sound
-		sta	map_id
-		sta	replace_id
-		lda	#0
-		sta	wait_frames
-		sta	wait_id
-		lda	map_id
-		cmp	#47
-		bne	3$
-		lda	sound_context_room
-		cmp	#3
-		beq	3$
-		lda	#0x10
-		sta	wait_frames
-		lda	#84
-		sta	wait_id
-		lda	#0xff
-		sta	replace_id
-3$:		lda	map_flags
-		and	#1
-		beq	6$
-		lda	map_id
-		cmp	#95
-		bne	6$
-		lda	sound_context_global
-		beq	5$
-		lda	sound_context_script_id
-		ldx	#111
-		cmp	#78
-		beq	4$
-		cmp	#135
-		beq	4$
-		ldx	#119
-		cmp	#128
-		beq	4$
-		ldx	#1
-		cmp	#149
-		bne	6$
-4$:		stx	replace_id
-		bra	6$
-5$:		lda	sound_context_object_id
-		cmp	#.byte0 432
-		bne	6$
-		lda	sound_context_object_id+1
-		cmp	#.byte1 432
-		bne	6$
-		lda	#119
-		sta	replace_id
-6$:		lda	map_flags
-		and	#0xc0
-		beq	8$
-		lda	replace_id
-		cmp	#0xff
-		bne	7$
-		lda	#0
-		rts
-7$:		lda	replace_id
-		rts
-8$:		lda	map_id
-		cmp	#81
-		bne	9$
-		lda	#81
-		jsr	get_sound_status
-		beq	9$
-		lda	#0x40
-		sta	wait_frames
-		lda	#81
-		sta	wait_id
-		lda	#0xff
-		sta	replace_id
-		bra	11$
-9$:		lda	map_id
-		cmp	#11
-		bne	10$
-		lda	#47
-		jsr	get_sound_status
-		beq	10$
-		lda	#0xff
-		sta	replace_id
-		bra	11$
-10$:		lda	map_id
-		cmp	#65
-		bne	11$
-		lda	#47
-		jsr	get_sound_status
-		beq	11$
-		lda	#0x80
-		sta	wait_frames
-		lda	#47
-		sta	wait_id
-11$:		lda	wait_frames
-		beq	12$
-		lda	wait_id
-		jsr	get_sound_status
-		beq	12$
-		dec	wait_frames
-		dec	sound_busy	; the handler plays the frame meanwhile
-		jsr	irq_wait_vsync
-		inc	sound_busy
-		bra	11$
-12$:		lda	replace_id
+5$:		lda	#0
 		rts
 
 ;;; sound_start (c64_start_sound): notes the sound for sound_handle_triggers.
 sound_start:
-		jsr	sound_script_context
 		lda	sound_call_id
-		ldx	sound_call_flags
-		jsr	map_sound_id
-		cmp	#0xff
-		beq	3$
 		sta	zp:temp
 		ldx	#0
 1$:		lda	sound_triggers,x
@@ -2371,26 +2169,16 @@ sound_start:
 		rts
 2$:		lda	zp:temp
 		sta	sound_triggers,x
-3$:		rts
+		rts
 
 ;;; sound_handle_triggers (c64_sound_handle_play_triggers): starts the noted sounds, frees the slots without a user.
-;;; Not in sound_sid.c: FINALE_SOUND. The Amiga's script 66 starts it three times, the C64's once: it plays on under all pictures.
 sound_handle_triggers:
 		ldx	#0
 1$:		stx	trigger_index
 		lda	sound_triggers,x
 		beq	2$
-		cmp	#FINALE_SOUND
-		bne	5$
-		lda	#FINALE_START
-		jsr	get_sound_status
-		bne	2$		; stays noted until that has ended: start_sound would refuse it
-		lda	#FINALE_SOUND
-		jsr	get_sound_status
-		bne	6$		; plays: not from its start again
-		lda	#FINALE_SOUND
-5$:		jsr	start_sound
-6$:		ldx	trigger_index
+		jsr	start_sound
+		ldx	trigger_index
 		lda	#0
 		sta	sound_triggers,x
 2$:		ldx	trigger_index
@@ -2411,12 +2199,7 @@ sound_handle_triggers:
 
 ;;; sound_stop (c64_stop_sound).
 sound_stop:
-		jsr	sound_script_context
-		lda	sound_call_flags
-		ora	#0x40		; C64SOUND_FLAG_STPSND
-		tax
 		lda	sound_call_id
-		jsr	map_sound_id
 		sta	stop_sound_nr
 		ldx	#5
 1$:		lda	sound_triggers,x
@@ -2458,23 +2241,8 @@ stop_all_sounds:
 		rts
 
 ;;; sound_is_playing (c64_sound_is_playing).  Out: A = 0, 1.
-;;; A script that asks for 95 means the music that plays, and not the piece that map_sound_id would start for this script: 128 and
-;;; object 432 wait for the end of what 78, 135 or 149 has started, and then start their own.
 sound_is_playing:
-		lda	sound_call_flags
-		and	#1		; C64SOUND_FLAG_SCRIPT
-		beq	1$
 		lda	sound_call_id
-		cmp	#SCRIPT_MUSIC
-		bne	1$
-		lda	isMusicPlaying
-		rts
-1$:		jsr	sound_script_context
-		lda	sound_call_flags
-		ora	#0x80		; C64SOUND_FLAG_ISPLYG
-		tax
-		lda	sound_call_id
-		jsr	map_sound_id
 		jmp	get_sound_status
 
 ;;; sound_music_timer (c64_get_music_timer): one down a call.  Out: A = the timer before.
@@ -2483,22 +2251,6 @@ sound_music_timer:
 		beq	1$
 		dec	music_timer
 1$:		rts
-
-;;; sound_intro_position (c64_get_intro_position).  Out: A = the low byte, sound_call_flags = the high byte.
-sound_intro_position:
-		lda	isMusicPlaying
-		bne	1$
-		lda	#SNORES
-		jsr	get_sound_status
-		cmp	#0
-		bne	1$
-		lda	#0xff
-		sta	sound_call_flags
-		rts
-1$:		lda	intro_position+1
-		sta	sound_call_flags
-		lda	intro_position
-		rts
 
 ;;; sound_mute (c64_mute_sounds): sound_call_id = 0: on. The handler writes the volume also while the game is paused.
 sound_mute:
@@ -2516,10 +2268,7 @@ sound_mute:
 sound_step:
 		lda	initializing
 		lbne	10$
-		inc	intro_position
-		bne	11$
-		inc	intro_position+1
-11$:		lda	soundInQueue
+		lda	soundInQueue
 		beq	3$
 		ldx	#6
 1$:		lda	soundQueue,x

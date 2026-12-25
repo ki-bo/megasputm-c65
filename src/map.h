@@ -109,12 +109,16 @@ extern union map_t __attribute__((zpage)) map_regs;
           : \
           : "x", "y", "z");
 
+#ifdef C65
+#define UNMAP_CS_GFX_HELPSCREEN UNMAP_CS
+#else
 #define UNMAP_CS_GFX_HELPSCREEN \
     __asm(" .extern unmap_cs_gfx_helpscreen\n" \
           " jsr unmap_cs_gfx_helpscreen\n" \
           : \
           : \
           : "a", "x", "y", "z");
+#endif
 
 #define UNMAP_DS \
     __asm(" .extern unmap_ds\n" \

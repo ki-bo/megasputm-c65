@@ -76,6 +76,9 @@ struct vm vm_state;
 uint8_t vm_flags;
 uint8_t proc_res_slot[NUM_SCRIPT_SLOTS];
 uint8_t lang;
+#ifdef C65
+uint8_t data_version;   // of the game data on the disks: language and platform (make_disks.py)
+#endif
 uint8_t restart_key_yes;
 uint8_t game_paused;
 
@@ -1438,6 +1441,7 @@ uint8_t vm_save_game(uint8_t slot)
 #ifdef C65
   memset(pal_ptr, 0, 0x300);
   memcpy(pal_ptr, room_palette, 16);     // the palette registers cannot be read
+  pal_ptr[16] = data_version + 1;        // not used by palettes: who made this file (savegame_open)
 #else
   memcpy(pal_ptr, (const void *)0xd100, 0x300);
 #endif
@@ -2639,6 +2643,11 @@ static void select_inventory(uint8_t inventory_ui_slot)
 
 static void show_helpscreen(void)
 {
+#ifdef C65
+  // the game's screen stays as it is behind the page (c65/gfx_help.c); the page begins behind the line 252 handler, which
+  // has muted the sound
+  irq_wait_vsync();
+#else
   MAP_CS_GFX2
   gfx2_fade_out();
   MAP_CS_GFX
@@ -2646,6 +2655,7 @@ static void show_helpscreen(void)
   gfx_clear_sentence();
   gfx_clear_verbs();
   gfx_clear_inventory();
+#endif
 
   // map 0xFF82000 to 0x2000 (CS)
   __disable_interrupts();
@@ -2654,12 +2664,14 @@ static void show_helpscreen(void)
   UNMAP_CS_GFX_HELPSCREEN
   __enable_interrupts();
 
+#ifndef C65
   vm_update_actors();
   vm_update_bg();
   vm_update_dialog();
   vm_update_sentence();
   vm_update_verbs();
   vm_update_inventory();
+#endif
 }
 
 /// @} // vm_private

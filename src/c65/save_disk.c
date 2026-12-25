@@ -91,7 +91,9 @@ static uint8_t entry_found;
 static uint8_t saves_on_disk;                  // find_entry has seen a saved game, of any slot
 static uint8_t list_given_up;                  // the player left the list of games: no more questions in it
 
-static const char game_disk_name[] = "ZAK MCKRACKEN";
+// the headers of make_disks.py: no save goes to a game disk of either game
+static const char zak_disk_name[] = "ZAK MCKRACKEN";
+static const char mm_disk_name[] = "MANIAC MANSION";
 
 static void copy_job(uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_bank, uint16_t count);
 static void copy_to_file(uint16_t src, uint8_t src_bank, uint16_t position, uint16_t count);
@@ -105,6 +107,7 @@ static uint8_t name_matches(const struct directory_entry *candidate, const char 
 static uint8_t *bam_entry_of(uint8_t track);
 static uint8_t bam_is_good(void);
 static uint8_t is_game_disk(void);
+static uint8_t disk_name_is(const char *name);
 static uint8_t allocate_sectors(void);
 static uint8_t allocate_sector(uint8_t index);
 static uint8_t allocate_directory_block(void);
@@ -555,14 +558,25 @@ static uint8_t bam_is_good(void)
 
 static uint8_t is_game_disk(void)
 {
-  uint8_t length = sizeof(game_disk_name) - 1;
-  for (uint8_t i = 0; i < length; ++i) {
-    uint8_t character = game_disk_name[i];
-    if (bam_low[4 + i] != character) {
+  uint8_t disk_id = bam_low[22];
+  if (disk_id == 0x5a) {             // ID Z1, Z2
+    return disk_name_is(zak_disk_name);
+  }
+  if (disk_id == 0x4d && bam_low[23] == 0x31) { // ID M1
+    return disk_name_is(mm_disk_name);
+  }
+  return 0;
+}
+
+static uint8_t disk_name_is(const char *name)
+{
+  uint8_t *disk_name = bam_low + 4;
+  for (uint8_t i = 0; name[i] != 0; ++i) {
+    if (disk_name[i] != (uint8_t)name[i]) {
       return 0;
     }
   }
-  return bam_low[22] == 0x5a;        // ID Z1, Z2
+  return 1;
 }
 
 /** @brief Takes the sectors of the file, from track 39 down, then from 41 up (as diskio.c). Returns 0 if the disk is full. */

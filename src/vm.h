@@ -235,6 +235,9 @@ extern uint8_t          proc_table_cleanup_needed;
 extern uint8_t          active_script_slot;
 extern uint8_t          proc_res_slot[NUM_SCRIPT_SLOTS];
 extern uint8_t          lang;
+#ifdef C65
+extern uint8_t          data_version;
+#endif
 extern uint8_t          restart_key_yes;
 extern uint8_t          room_res_slot;
 extern uint8_t          obj_page[MAX_OBJECTS];

@@ -13,6 +13,7 @@
 
 #define MAGIC_SIZE 7
 #define PALETTE_SIZE 0x300
+#define PALETTE_COLOURS 16   // used of it; the byte behind them is the version of the game data
 
 static struct object_code *saved_objects[MAX_INVENTORY];
 
@@ -38,7 +39,7 @@ uint8_t savegame_open(const char *filename, const uint8_t *magic, uint8_t versio
   return 0;
 }
 
-/** @brief The header is ours, and the parts that vm_save_game writes (vm.c) end where the file ends. */
+/** @brief The header is ours, the parts that vm_save_game writes (vm.c) end where the file ends, and it is of these game data. */
 static uint8_t is_complete(const uint8_t *magic, uint8_t version)
 {
   uint16_t size = diskio_get_file_size();
@@ -90,6 +91,20 @@ static uint8_t is_complete(const uint8_t *magic, uint8_t version)
   position += 1;
   position += num_locked_resources;
   position += num_locked_resources;
+  uint16_t version_at = position + PALETTE_COLOURS;
   position += PALETTE_SIZE;
-  return position == size;
+  if (position != size) {
+    return 0;
+  }
+
+  // The scripts of another version or language are not the same, and a script that runs would go on in the middle of a
+  // command. 0: saved before this was noted.
+  uint8_t saved_version;
+  diskio_set_read_position(version_at);
+  diskio_read(&saved_version, 1);
+  if (saved_version == 0) {
+    return 1;
+  }
+  --saved_version;
+  return saved_version == data_version;
 }

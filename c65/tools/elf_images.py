@@ -5,7 +5,7 @@
 
 PREFIX.prg: the autoboot memory (segment at $1fff; its first two bytes are the PRG load address $2001, as MEGASPUTM's
 `mega65_load_address`); PREFIX_m0-1.raw, _m0-2.raw, _m0-3.raw, _m1-2.raw: the code window of the script, main code ($4000), main
-private code image and cdata_main ($c000), the gfx bank ($14000), _m1-4.raw: the sound bank ($16000), _m1-5.raw: the cel unit's bank ($18000), _m1-6.raw the decoder's ($1a000), _m1-7.raw the text bank ($1c000), _m1-8.raw the save disk's bank ($1e000), _m1-0i.raw the input bank ($10200), loaded by the host where the boot loads them from disk.
+private code image and cdata_main ($c000), the gfx bank ($14000), _m1-4.raw: the sound bank ($16000), _m1-5.raw: the cel unit's bank ($18000), _m1-6.raw the decoder's ($1a000), _m1-7.raw the text bank ($1c000), _m1-8.raw the save disk's bank ($1e000), _m1-0i.raw the input bank ($10200), _mc-0.raw the help screen (REC, CPU address $ec000), loaded by the host where the boot loads them from disk.
 """
 import os
 import sys
@@ -24,7 +24,7 @@ def main():
     autoboot = by[0x1fff][0]
     assert autoboot[:2] == bytes([0x01, 0x20]), "autoboot image does not start with the load address $2001"
     open(sys.argv[2] + ".prg", "wb").write(autoboot)
-    for name, addr in (("m0-1", 0x2000), ("m0-2", 0x4000), ("m0-3", 0xc000), ("m1-2", 0x14000), ("m1-4", 0x16000), ("m1-5", 0x18000), ("m1-6", 0x1a000), ("m1-7", 0x1c000), ("m1-8", 0x1e000), ("m1-0i", 0x10200)):
+    for name, addr in (("m0-1", 0x2000), ("m0-2", 0x4000), ("m0-3", 0xc000), ("m1-2", 0x14000), ("m1-4", 0x16000), ("m1-5", 0x18000), ("m1-6", 0x1a000), ("m1-7", 0x1c000), ("m1-8", 0x1e000), ("m1-0i", 0x10200), ("mc-0", 0xec000)):
         cands = by.get(addr)
         if not cands:
             continue                        # nothing linked there

@@ -507,6 +507,12 @@ uint8_t c64_sound_is_playing(uint8_t sound_id, uint8_t flags)
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SOUND
 
+  // A script that asks for 95 means the music that plays. The scripts of the game over and of the epilogue wait for
+  // the end of one piece before they start another one, and all of them are 95 in the Amiga version.
+  if ((flags & C64SOUND_FLAG_SCRIPT) && sound_id == 95) {
+    return isMusicPlaying;
+  }
+
   sound_id = map_sound_id(sound_id, flags | C64SOUND_FLAG_ISPLYG);
 
   return (uint8_t)get_sound_status((int8_t)sound_id);

@@ -414,7 +414,8 @@ uint8_t diskio_load_index(void)
     release_drive();
     return 0;
   }
-  lang = header[3];
+  data_version = header[3];
+  lang = data_version & 0x0f;
   read_bytes(vm_state.global_game_objects, NUM_GAME_OBJECTS);
   read_bytes((uint8_t *)&lfl_index, sizeof(lfl_index));
   index_known = 1;

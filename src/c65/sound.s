@@ -33,6 +33,7 @@ SID_QUEUE_SIZE:	.equ	255
 MAX_MISSED_FRAMES: .equ	3		; more are dropped
 FINALE_START:	.equ	99		; the first sound of script 66 (the finale), then
 FINALE_SOUND:	.equ	100		; this one, below all that follows
+SCRIPT_MUSIC:	.equ	95		; the music of the Amiga's scripts, for all pieces (map_sound_id)
 SNORES:		.equ	81		; the sound of the title: the intro is paced by it and by its music (intro_timing.c)
 CATCH_UP_LINE:	.equ	285		; no second frame in one handler from this line on: it has to end before line 60
 
@@ -2456,8 +2457,18 @@ stop_all_sounds:
 		rts
 
 ;;; sound_is_playing (c64_sound_is_playing).  Out: A = 0, 1.
+;;; A script that asks for 95 means the music that plays, and not the piece that map_sound_id would start for this script: 128 and
+;;; object 432 wait for the end of what 78, 135 or 149 has started, and then start their own.
 sound_is_playing:
-		jsr	sound_script_context
+		lda	sound_call_flags
+		and	#1		; C64SOUND_FLAG_SCRIPT
+		beq	1$
+		lda	sound_call_id
+		cmp	#SCRIPT_MUSIC
+		bne	1$
+		lda	isMusicPlaying
+		rts
+1$:		jsr	sound_script_context
 		lda	sound_call_flags
 		ora	#0x80		; C64SOUND_FLAG_ISPLYG
 		tax

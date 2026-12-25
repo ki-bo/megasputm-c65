@@ -56,7 +56,7 @@ static const struct hold_point hold_points[] = {
   {49, 0x1e, 56, 73, 1750},   // Zak walks to the bed
   {49, 0x1e, 60, 29, 1962},   // Zak walks back
   {49, 0x1e, 54, 22, 2090},   // Zak walks behind the ankh
-  {49, 0x47, 52, 18, 2283},   // alien and ankh go, then Annie comes: bar 19, the quiet part
+  {49, 0x47, 52, 18, 2285},   // alien and ankh go, then Annie comes: bar 19, the quiet part
   {49, 0x47, 48, 17, 2500},   // four of the five Annies go
   {49, 0x47, 48, 31, 2670},   // the machine goes
   {49, 0x3b, 44, 16, 2732},   // the last Annie goes (Zak has walked up to her), then the hat comes down

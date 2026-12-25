@@ -151,14 +151,15 @@ void global_init(void)
   // the files hold no bss: the variables of the banks start at 0, not with what the last program left there
   __memset_far((uint8_t __far *)(0x14000), 0, 0x8000);
   __memset_far((uint8_t __far *)(0x1c000), 0, 0x4000);
-  // the code banks of the C65 units, each before its first use (diskio is in the boot image: start.s). gfx2 and
-  // the help screen have no code yet or are dropped.
+  // the code banks of the C65 units, each before its first use (diskio is in the boot image: start.s). gfx2 has
+  // no code of its own.
   diskio_load_file(0, "M12", (uint8_t __far *)(0x14000)); // load gfx code
   diskio_load_file(0, "M15", (uint8_t __far *)(0x18000)); // load actor drawing code
   diskio_load_file(0, "M16", (uint8_t __far *)(0x1a000)); // load cel decoder code
   diskio_load_file(0, "M17", (uint8_t __far *)(0x1c000)); // load text code
   diskio_load_file(0, "M18", (uint8_t __far *)(0x1e000)); // load save disk code
   diskio_load_file(0, "M1I", (uint8_t __far *)(0x10200)); // load input code (input_init needs it)
+  diskio_load_file(0, "MC0", (uint8_t __far *)(0x46c000)); // load gfx helpscreen code (DMA address in the REC)
 #else
   diskio_load_file(0, "M10", (uint8_t __far *)(0x11770)); // load gfx2 code
   diskio_load_file(0, "M12", (uint8_t __far *)(0x14000)); // load gfx code

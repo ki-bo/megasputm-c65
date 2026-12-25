@@ -72,6 +72,17 @@ map_cs_actor2:
 		ldx #0x21
 		bra apply_map_cs
 
+		.section bank_rec_help
+help_map:	.equ .sectionStart bank_rec_help - 0x2000 + 0x200000	// the offset; bit 21: map block 1
+		.section code, noreorder
+		.public map_cs_gfx_helpscreen		// the help screen in the REC (gfx_help.c)
+		.require gfx_helpscreen			// else the test images have no such section
+map_cs_gfx_helpscreen:
+		pha
+		lda #.byte1 help_map
+		ldx #.byte2 help_map
+		bra apply_map_cs
+
 ;;; void cel_get_far(uint8_t width, uint8_t height, uint16_t card, uint16_t offset, uint8_t mirror);
 ;;; void cel_drop_far(void);   gfx_actor.c (bank $18000) calls the decoder bank (gfx_cel.c); returns with $18000 mapped.
 ;;; Arguments (A, _Zp) are not touched by the map; the result is cel_get_addr (zdata).
@@ -383,6 +394,7 @@ map_ds_room_offset:
 		sta zp:_Zp+1
 		rts
 
+#ifndef C65
 		// maps 0xff82000 (within colram) to CS (0x2000)
 		.public map_cs_gfx_helpscreen
 map_cs_gfx_helpscreen:
@@ -410,4 +422,4 @@ unmap_cs_gfx_helpscreen:
 		map
 		eom
 		rts
-
+#endif

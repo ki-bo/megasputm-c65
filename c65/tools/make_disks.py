@@ -19,7 +19,7 @@ The LFL files keep their format, but
 - 60.LFL (MM: 54.LFL) has the sounds of the C64 version, as src/setup/room54.c makes it: u32 size, u16 offset per sound, the sounds;
 - a few bytes of a script or of a room's code may be changed (patches);
 - 00.LFL is an index of our own, which the engine reads as one block (diskio.c, lfl_index):
-    "C5", version, language (index.h LANG_*)        4
+    "C5", version, language (index.h LANG_*) + 16 for the DOS version   4
     objects: owner and state                        1 per object
     rooms: disk to ask for (0, 1)                   1 per room
     rooms: track of the LFL on disk 1 | on disk 2   1 | 1 per room
@@ -57,6 +57,7 @@ INDEX_VERSION = 3
 
 
 LANGUAGES = ("en", "de", "es")                  # index.h LANG_*
+PLATFORMS = ("Amiga", "DOS")                    # with the language the mark of a saved game (vm.c, data_version)
 
 
 def zak_sound_map():
@@ -255,6 +256,7 @@ class Index:
     def __init__(self, game=Zak):
         self.game = game
         self.language = 0
+        self.platform = PLATFORMS.index(game.platform)
         self.objects = bytes(game.objects)
         self.room_disk = [0] * game.rooms
         self.room_places = [[(0, 0)] * game.rooms, [(0, 0)] * game.rooms]
@@ -268,7 +270,7 @@ class Index:
         return [self.room_places[disk][room] for room, disk in enumerate(self.room_disk)]
 
     def pack(self):
-        out = INDEX_MAGIC + bytes((INDEX_VERSION, self.language)) + self.objects + bytes(self.room_disk)
+        out = INDEX_MAGIC + bytes((INDEX_VERSION, self.language | self.platform << 4)) + self.objects + bytes(self.room_disk)
         out += bytes(track for places in self.room_places for track, block in places)
         out += bytes(block for places in self.room_places for track, block in places)
         for kind in self.KINDS:
@@ -284,7 +286,7 @@ class Index:
         self = cls(game)
         if data[:3] != INDEX_MAGIC + bytes((INDEX_VERSION,)):
             error("00.LFL is not our index")
-        self.language = data[3]
+        self.language, self.platform = data[3] & 0x0f, data[3] >> 4      # game may be the class of another version
         position = 4
 
         def take(n):

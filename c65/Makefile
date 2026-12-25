@@ -86,6 +86,9 @@ $(OUT)/full/sprintf.o: $(SRC)/c65/sprintf.c $(T)/build_unit.py $(T)/rewrite4510.
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
 $(OUT)/full/text.o: $(SRC)/c65/text.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
+FULL_OBJ += $(OUT)/full/gfx_help.o
+$(OUT)/full/gfx_help.o: $(SRC)/c65/gfx_help.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py
+	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC))
 $(OUT)/full/map_s.o: $(SRC)/map.s
 	@mkdir -p $(OUT)/full
 	as6502 $(AS_FLAGS) -DC65 -o $@ $<
@@ -124,7 +127,7 @@ GAMES     = $(SPEC)/gamedata
 DISKS    ?= $(OUT)
 GAMEDATA ?= $(firstword $(wildcard $(GAMES)/$(GAME)_$(GAME_LANG)) $(GAMES)/$(GAME))
 C64DATA  ?= $(if $(wildcard $(GAMEDATA)/*.[dD]64),$(GAMEDATA),$(GAMES)/$(GAME))
-BANK_FILES = M01:m0-1 M02:m0-2 M03:m0-3 M12:m1-2 M14:m1-4 M15:m1-5 M16:m1-6 M17:m1-7 M18:m1-8 M1I:m1-0i
+BANK_FILES = M01:m0-1 M02:m0-2 M03:m0-3 M12:m1-2 M14:m1-4 M15:m1-5 M16:m1-6 M17:m1-7 M18:m1-8 M1I:m1-0i MC0:mc-0
 disks: full
 	@mkdir -p $(DISKS)
 	python3 -I $(T)/make_disks.py --game $(GAME) $(if $(GAME_LANG),--language $(GAME_LANG)) --data $(GAMEDATA) --c64 $(C64DATA) \

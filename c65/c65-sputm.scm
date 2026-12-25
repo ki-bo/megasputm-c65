@@ -1,7 +1,7 @@
 ;;; Memory map of MEGASPUTM on the C65 with a 1 MB RAM expansion (REC): the only file of ours with addresses.
 ;;; Derived from mega65-sputm.scm: chip RAM (128 KB) as there, where the MEGA65 puts things
 ;;; in chip RAM; what the MEGA65 puts above 128 KB lives in the REC (card offsets below); the MEGA65-only areas
-;;; (hypervisor transfer area, screen and colour RAM back buffers, bss_screenram, mod sound, help screen) are gone.
+;;; (hypervisor transfer area, screen and colour RAM back buffers, bss_screenram, mod sound) are gone.
 ;;;
 ;;; Chip RAM (CPU, bank 0 and the low half of bank 1)
 ;;;   $0002-$00ff  registers (_Zp), zzpage      $0100-$01ff  stack
@@ -20,7 +20,8 @@
 ;;;   | $34000 object blocks (from $30000 in rooms up to 102 strips) | $40000-$5ffff VIC window (EXVIC, $d0a0 = $04; CPU $c0000,
 ;;;   DMA $440000): bank A $40000 (even planes, text matrix $40800, fonts $43000 and $43800: $d018 reaches
 ;;;   16 KB only, strip table), bank B $50000 (odd planes,
-;;;   colour data at $5f800, cels) | $60000 SID data | $70000 actor scratch
+;;;   colour data at $5f800, cels) | $60000 SID data,
+;;;   $6c000 help screen: code and texts, run from there at $2000, $6e000 its colour data and the game's | $70000 actor scratch
 ;;;   half 1: $80000-$f5fff heap level 2 | $f6000-$fffff track buffer of the disk
 ;;; Code takes places as `.sectionStart` of the blocks (card offset = address - $80000; half 1 blocks sit at $100000
 ;;; here, card offset $80000): c65/lib/far.s (rec_heap_level1, rec_char, fdc_buffer).
@@ -252,6 +253,17 @@
                 )
         )
 
+        ;;;; **** BANKED MEMORY help screen: in the REC ****
+
+        (memory banked-code-11 (address (#x2000 . #x3fff))
+                (scatter-to bank_rec_help)
+                (section
+                        code_gfx_helpscreen
+                        cdata_gfx_helpscreen
+                        data_gfx_helpscreen
+                )
+        )
+
         ;;;; **** BANKED MEMORY sound (SID only) ****
 
         (memory banked-code-5 (address (#x2000 . #x3fff))
@@ -334,11 +346,12 @@
         (block rec_char         (size #x01000))
         (block rec_vic_a_top    (size #x01000))
         (block rec_vic_b        (size #x10000))
-        (block rec_sid_data     (size #x10000))
+        (block rec_sid_data     (size #x0c000))
+        (block rec_help_colours (size #x01000))
         (block rec_actor_scratch (size #x10000))
         (block rec_heap_level2  (size #x76000))
         (block rec_track_buffer (size #x0a000))
-        (memory rec_half0 (address (#x80000 . #xfffff))
+        (memory rec_half0 (address (#x80000 . #xebfff))
                 (section
                         (rec_heap_level1   #x80000)
                         (rec_decode        #x90000)
@@ -349,6 +362,15 @@
                         (rec_vic_a_top     #xcf000)
                         (rec_vic_b         #xd0000)
                         (rec_sid_data      #xe0000)
+                )
+        )
+        ; the help screen: the one code bank in the REC, run from there (MAP half 0)
+        (memory mc-0 (address (#xec000 . #xedfff))
+                (section bank_rec_help)
+        )
+        (memory rec_half0_top (address (#xee000 . #xfffff))
+                (section
+                        (rec_help_colours  #xee000)
                         (rec_actor_scratch #xf0000)
                 )
         )

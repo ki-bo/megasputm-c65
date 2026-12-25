@@ -12,8 +12,6 @@ num_objects_drawn: .space	1
 		.section	code, noreorder
 
 ;;; display and gfx
-		.public		gfx_helpscreen
-gfx_helpscreen:
 		.public		gfx_start
 gfx_start:
 		rts

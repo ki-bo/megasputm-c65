@@ -318,7 +318,7 @@ void gfx_draw_bg(uint8_t lights)
   * @brief Shows the back buffer: asks for the flip, which the line 252 handler does (irq.s).
   *
   * The flip waits for its frame of the cycle (display_start_cycle), so that steps are even; nobody waits for it, as it comes
-  * before the next cycle begins. That needs a cycle of 5 frames: pictures of shorter cycles show at once. A picture that is
+  * before the next cycle begins. That needs a cycle of 4 frames: pictures of shorter cycles show at once. A picture that is
   * late moves the frame of the following ones, until a cycle makes no picture: the step behind it is not a short one.
   *
   * Code section: code_gfx

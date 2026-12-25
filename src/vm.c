@@ -126,7 +126,7 @@ uint8_t use_sid_sounds;
 #endif
 
 #define SAVEGAME_VERSION 3
-static const uint8_t savegame_magic[] = {'M', '6', '5', 'Z', 'A', 'K', 'M'};
+static const uint8_t savegame_magic[] = {'M', '6', '5', 'M', 'C', 'M', 'N'};
 static char savegame_file[] = SAVE_NAME "0";
 static uint8_t savegames_image_mounted;
 static const uint8_t verb_keys[] = {

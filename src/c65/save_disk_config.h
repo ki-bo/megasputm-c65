@@ -5,19 +5,18 @@
 #pragma once
 
 // the files: the name ends with the slot, one character
-#define SAVE_NAME "ZAK.SAV."
+#define SAVE_NAME "MM.SAV."
 #define FIRST_SLOT '0'
 
-// The save screen of the game: does the player want to load? Script 7 has the object of the button, 703 save, 704 load
-#define SAVE_SCREEN_IS_LOAD (VAR_DIRECT8(121) == LSB(704))
+// The save screen of the game: does the player want to load? Script 163 has the object of the button, 541 save, 542 load
+#define SAVE_SCREEN_IS_LOAD (VAR_DIRECT8(206) == LSB(542))
 
-// The game disks: a C name, the two characters of the disk ID (second 0: any) and the disk's name, as make_disks.py has
-// them. Each game needs an ID of its own; the first line that fits counts. They get no saves, but for the one with a 1 at
-// the end, if the game was started from it (make_disks.py keeps the room). One of another version or language is refused
+// The game disks, which get no save: a C name, the two characters of the disk ID (second 0: any) and the disk's name,
+// as make_disks.py has them. Each game needs an ID of its own. The last is 1 if the game saves on the disk it runs from
+// (make_disks.py keeps the room for that); one of another version or language is still refused
 #define GAME_DISKS(GAME_DISK) \
-  GAME_DISK(zak_disk_1, 'Z', '1', "ZAK MCKRACKEN", 1) \
   GAME_DISK(zak, 'Z', 0, "ZAK MCKRACKEN", 0) \
-  GAME_DISK(mm, 'M', '1', "MANIAC MANSION", 0)
+  GAME_DISK(mm, 'M', '1', "MANIAC MANSION", 1)
 
 // The most that a saved game has besides the things that are carried (checked in savegame.c). make_disks.py reckons with it,
 // so that ten games fit on the game disk whatever is in them

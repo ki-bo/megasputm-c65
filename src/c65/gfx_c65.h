@@ -77,8 +77,8 @@ extern uint8_t objects_full_redraw;  // REDRAW_*, 0: the next pass draws only wh
 #define REDRAW_COLOURS 2             // the picture is new as a whole: a change of the room palette goes into the pixels
 
 // display.s (zdata): the frame of a cycle in which its picture shows; FLIP_FRAME is in display.s
-#define FLIP_FRAME_LATE   5          // after a late picture, until a cycle without one. No cycle is shorter:
-#define FLIP_MIN_JIFFIES  6          // 5 frames (PAL). Pictures of shorter cycles (VAR_TIMER_NEXT) are not held
+#define FLIP_FRAME_LATE   4          // after a late picture, until a cycle without one. No cycle is shorter:
+#define FLIP_MIN_JIFFIES  4          // 4 frames (PAL). Pictures of shorter cycles (VAR_TIMER_NEXT) are not held
 extern volatile uint8_t display_flip_hold;      // frames until a flip may come, 0: at the next line 252
 extern uint8_t display_flip_frame;              // this cycle's
 extern uint8_t display_next_flip_frame;

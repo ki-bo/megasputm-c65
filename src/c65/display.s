@@ -62,9 +62,9 @@ gfx2_fade_out:
 gfx2_fade_in:	rts
 
 ;;; void display_start_cycle(void);   The wait of vm_mainloop has ended: this cycle's picture shows at the line 252 of frame
-;;; display_flip_frame of the cycle, not before, so that steps are even. Frame 4 again for the
+;;; display_flip_frame of the cycle, not before, so that steps are even. Frame 3 again for the
 ;;; next cycle, unless this one makes a picture and keeps a later frame (gfx_update_main_screen).  Uses: A.  Cycles: 29.
-FLIP_FRAME:	.equ		4
+FLIP_FRAME:	.equ		3
 		.public		display_start_cycle
 display_start_cycle:
 		lda		display_next_flip_frame

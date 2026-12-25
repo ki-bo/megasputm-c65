@@ -125,6 +125,16 @@ uint8_t last_selected_actor;
 uint8_t use_sid_sounds;
 #endif
 
+#ifdef C65
+#define ROOM_FRONT_OF_MANSION  1
+#define ROOM_MANSION_ROAD     44
+// cel levels that show how an actor walks: the legs (one step in four cels to the side, two to the front and back), or
+// the whole tentacle (one jump in three cels)
+#define CEL_LEVEL_LEGS         1
+#define CEL_LEVEL_TENTACLE     3
+#define FOOTSTEP_PAUSE         3    // cycles between two steps at least: more than to the other foot (2)
+#endif
+
 #define SAVEGAME_VERSION 3
 static const uint8_t savegame_magic[] = {'M', '6', '5', 'M', 'C', 'M', 'N'};
 static char savegame_file[] = SAVE_NAME "0";
@@ -157,6 +167,9 @@ static uint8_t start_child_script_at_address(uint8_t script_slot, uint8_t res_sl
 static void execute_sentence_stack(void);
 static void load_room(uint8_t room_no);
 static uint8_t clamp_camera_x(uint8_t x);
+#ifdef C65
+static void play_footsteps(void);
+#endif
 static void update_actors(void);
 static void animate_actors(void);
 static void override_cutscene(void);
@@ -413,6 +426,9 @@ __task void vm_mainloop(void)
     }
 
     process_dialog(elapsed_jiffies);
+#ifdef C65
+    play_footsteps();
+#endif
     update_actors();
     animate_actors();
 
@@ -2304,6 +2320,101 @@ static uint8_t clamp_camera_x(uint8_t x)
   }
   return x;
 }
+
+#ifdef C65
+/**
+  * @brief Tells whether an actor walks and has a footstep sound.
+  *
+  * An actor that turns on the spot, or has arrived and turns, does not walk. One without a costume has no feet.
+  *
+  * @param local_id The local id of the actor, may be a free one.
+  * @return 1 if footsteps of this actor can be heard, otherwise 0
+  */
+static uint8_t has_footsteps(uint8_t local_id)
+{
+  uint8_t actor_id = local_actors.global_id[local_id];
+  if (actor_id == 0xff || !actors.sound[actor_id] || !actors.costume[actor_id]) {
+    return 0;
+  }
+  uint8_t walking = local_actors.walking[local_id];
+  return (walking & WALKING_STATE_RESTART) || walking == WALKING_STATE_TURNING || walking == WALKING_STATE_CONTINUE;
+}
+
+/**
+  * @brief Starts the footstep sound when a foot comes down.
+  *
+  * The costumes of Maniac Mansion have no sound triggers. The C64 version starts a step every 12 frames, whatever
+  * the feet do; here it follows the walk that is on the screen. This has to run before update_actors and
+  * animate_actors: until then the actors have the pose of the last cycle, which has just come on the screen.
+  *
+  * A walk begins with the picture at position 1 (position 0 is passed in the cycle that starts it): it has the first
+  * step, once the actor looks where it walks. Then there is one step a loop: to the left and right at position 0; to
+  * the front and back at 1, or at 3 if a step was just before, the pause keeps the other foot silent. A tentacle lands
+  * on its last position.
+  *
+  * Of several actors that walk one is heard, so that its rhythm stays: the selected kid, or else the last local actor.
+  * There are no steps in the two rooms outside with the crickets, which a footstep would stop.
+  */
+static void play_footsteps(void)
+{
+  static uint8_t footstep_pause; // cycles until the next step may sound
+
+  if (footstep_pause) {
+    --footstep_pause;
+  }
+
+  uint8_t room = VAR_DIRECT8(VAR_SELECTED_ROOM);
+  if (footstep_pause || room == ROOM_FRONT_OF_MANSION || room == ROOM_MANSION_ROAD) {
+    return;
+  }
+
+  uint8_t selected_actor = VAR_DIRECT8(VAR_SELECTED_ACTOR);
+  uint8_t local_id       = actors.local_id[selected_actor];
+  if (local_id == 0xff || !has_footsteps(local_id)) {
+    local_id = MAX_LOCAL_ACTORS;
+    do {
+      if (!local_id) {
+        return;
+      }
+      --local_id;
+    }
+    while (!has_footsteps(local_id));
+  }
+
+  uint8_t level = local_id * CEL_LEVELS + CEL_LEVEL_LEGS;
+  if (NEAR_U8_PTR(local_actors.cel_level_cmd_offs)[level] == 0xff) {
+    level += CEL_LEVEL_TENTACLE - CEL_LEVEL_LEGS;
+  }
+  uint8_t animation = NEAR_U8_PTR(local_actors.cel_level_animation)[level];
+  if (animation >= ANIM_STANDING) { // the walk has not begun
+    return;
+  }
+
+  uint8_t actor_id = local_actors.global_id[local_id];
+  uint8_t position = NEAR_U8_PTR(local_actors.cel_level_cmd_offs)[level];
+  position -= NEAR_U8_PTR(local_actors.cel_level_first_cmd_offs)[level];
+  if (position == 1) {
+    if (level & (CEL_LEVEL_TENTACLE - CEL_LEVEL_LEGS)) { // a tentacle is in the air
+      return;
+    }
+    if (actors.dir[actor_id] != local_actors.walk_dir[local_id]) { // still turning
+      return;
+    }
+  }
+  else {
+    uint8_t contact = 0;
+    if (animation >= ANIM_WALKING + FACING_FRONT || (level & (CEL_LEVEL_TENTACLE - CEL_LEVEL_LEGS))) {
+      contact = NEAR_U8_PTR(local_actors.cel_level_num_cmd_offs)[level];
+    }
+    if (position != contact) {
+      return;
+    }
+  }
+
+  footstep_pause = FOOTSTEP_PAUSE;
+  c64_start_sound(actors.sound[actor_id], 0);
+}
+#endif
 
 static void update_actors(void)
 {

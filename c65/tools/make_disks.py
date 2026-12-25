@@ -18,7 +18,9 @@ The LFL files keep their format, but
 - the sounds of the version (Amiga, DOS) are cut out of them. What lies behind moves up, and the index follows;
 - a room resource ends with its strip table (strip_table), so the engine can decode any strip of the room first. The word at
   offset 8 of the room header, 0 in the original, is the table's offset;
-- 60.LFL (MM: 54.LFL) has the sounds of the C64 version, as src/setup/room54.c makes it: u32 size, u16 offset per sound, the sounds;
+- which C64 sound takes the place of a sound comes from the two indexes and, for Zak, the code of both versions (match_sounds);
+  the engine has some numbers for itself (../sound_places.txt);
+- 60.LFL (MM: 54.LFL) has the sounds of the C64 version: u32 size, u16 offset per sound, the sounds;
 - a few bytes of a script or of a room's code may be changed (patches);
 - 00.LFL is an index of our own, which the engine reads as one block (diskio.c, lfl_index):
     "C5", version, language (index.h LANG_*) + 16 for the DOS version   4
@@ -40,11 +42,11 @@ import argparse
 import glob
 import hashlib
 import os
-import re
 import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SOUND_PLACES = os.path.join(HERE, "..", "sound_places.txt")
 
 DATA_PER_BLOCK = 254
 BLOCKS_PER_TRACK = 40
@@ -60,13 +62,6 @@ INDEX_VERSION = 3
 
 LANGUAGES = ("en", "de", "es")                  # index.h LANG_*
 PLATFORMS = ("Amiga", "DOS")                    # with the language the mark of a saved game (vm.c, data_version)
-
-
-def zak_sound_map():
-    """mapAmigaSnds of room54.c: the number of the C64 sound for each Amiga sound, 0: none."""
-    text = open(os.path.join(HERE, "..", "..", "src", "setup", "room54.c")).read()
-    body = re.search(r"mapAmigaSnds\[\] = \{(.*?)\};", text, re.S).group(1)
-    return [int(n) for n in re.findall(r"\d+", re.sub(r"//.*", "", body))]
 
 
 def hex_changes(table):
@@ -88,7 +83,9 @@ class Zak:
 
     sid_room = 60                               # ROOM_SID_SOUNDS
     c64_objects, c64_rooms, c64_costumes, c64_scripts, c64_sounds = 775, 59, 38, 155, 127
-    sound_map = staticmethod(zak_sound_map)     # the number of the C64 sound for each sound of the SID file, 0: none
+    # Which C64 sound each sound becomes comes from the files (match_sounds). Our own changes to that, for the patched scripts:
+    added_sounds = {}                           # new number: the number of the C64 sound
+    moved_sounds = {}                           # new number: the number in the original
 
     disk_name = b"ZAK MCKRACKEN"                # index.c, disk_header
     disk_ids = (b"Z1", b"Z2")
@@ -155,7 +152,8 @@ class MM:
 
     sid_room = 54
     c64_objects, c64_rooms, c64_costumes, c64_scripts, c64_sounds = 256, 55, 25, 160, 70
-    sound_map = staticmethod(lambda: [0] * 6 + list(range(6, 70)) + [52])
+    added_sounds = {55: 55, 70: 52}                                     # see replaced
+    moved_sounds = {}
 
     disk_name = b"MANIAC MANSION"
     disk_ids = (b"M1",)
@@ -182,9 +180,8 @@ class ZakDos(Zak):
     no_file = (59,)                             # the shared scripts and costumes go to room 47, which takes the place of 59
     disks = tuple(tuple(47 if room == 59 else room for room in disk if room != 47) for disk in Zak.disks)
     shared_room = 47
-    # The number of the C64 sound for each DOS sound: the same, but 1 is 119. The scripts' 3 and 51 become 115 and 116 (patches), for the
-    # engine takes 3 and 51 for sounds of the Amiga (map_sound_id).
-    sound_map = staticmethod(lambda: [0, 119, 2, 0, 0, 0] + list(range(6, 51)) + [0] + list(range(52, 115)) + [122, 51])
+    # The scripts' 3 and 51 become 115 and 116 (patches), for the engine takes 3 and 51 for sounds of the Amiga (map_sound_id).
+    moved_sounds = {115: 3, 116: 51}
     # $6e is a command that does nothing.
     patches = hex_changes((
         # the intro: a fast machine (variable 6), no waits for the music timer (variable 17), the delays of the Amiga version
@@ -233,6 +230,7 @@ class MMDos(MM):
     checksums = {0xdd4b: "en", 0xeb57: "en"}    # the second: the copy sold today, without the question at the security door
     leftovers = {17: 7851}                      # an old copy of sound 50
     empty = {"scripts": (134,), "sounds": (1, 2, 47, 48, 49, 53)}
+    added_sounds = {70: 52}
     replaced = ()
     patches = MM.patches + hex_changes((
         ("scripts", 32, 0xc, "2ebfe6fe18f9ff", "2ec3ffff18f1ff"),       # the clock in room 5 ticks each second, as on the Amiga
@@ -511,7 +509,7 @@ def add_strip_table(data):
     return room + table + data[size:], len(table)
 
 
-# --- the sounds of the C64 version (src/setup/room54.c) -----------------------------------------------------------------
+# --- the sounds of the C64 version ----------------------------------------------------------------------------------------
 
 D64_SECTORS = [0] + [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
 
@@ -528,40 +526,279 @@ def find_c64_disks(folder):
     return disks
 
 
-def sid_sound_file(folder, game):
-    """The LFL file of the SID sounds, decoded, and the offset of each sound in it (0: none)."""
-    disks = find_c64_disks(folder)
-    index = disks[0x31]
-    position = 2 + game.c64_objects
-    room_disk = index[position:position + game.c64_rooms]
-    room_places = index[position + game.c64_rooms:]
-    position += 3 * (game.c64_rooms + game.c64_costumes + game.c64_scripts)
-    sound_room = index[position:position + game.c64_sounds]
-    sound_offset = struct.unpack_from("<%dH" % game.c64_sounds, index, position + game.c64_sounds)
+class C64Version:
+    """What is read from the two disks of the C64 version: per kind [(room, offset)], and the disks."""
 
-    numbers = game.sound_map()
-    if len(numbers) > game.sounds:
-        error("the sound map has %d sounds, over %d" % (len(numbers), game.sounds))
+    def __init__(self, folder, game):
+        self.game = game
+        self.disks = find_c64_disks(folder)
+        self.index = self.disks[0x31]
+        self.room_disks = 2 + game.c64_objects
+        self.room_places = self.room_disks + game.c64_rooms
+        position = self.room_disks + 3 * (game.c64_rooms + game.c64_costumes)
+        self.scripts = self.places(position, game.c64_scripts)
+        self.sounds = self.places(position + 3 * game.c64_scripts, game.c64_sounds)
+
+    def places(self, position, count):
+        offsets = struct.unpack_from("<%dH" % count, self.index, position + count)
+        return list(zip(self.index[position:position + count], offsets))
+
+    def room(self, room):
+        """The disk from the first byte of the room on: its LFL file has no size of its own. b"": there is no such room."""
+        if not 0 < room < self.game.c64_rooms or self.index[self.room_disks + room] not in self.disks:
+            return b""
+        sector, track = self.index[self.room_places + 2 * room:][:2]
+        return self.disks[self.index[self.room_disks + room]][(sum(D64_SECTORS[:track]) + sector) * 256:]
+
+
+def sid_sound_file(c64, numbers):
+    """The LFL file of the SID sounds, decoded, and the offset of each sound in it (0: none). numbers: the C64 sound of each."""
+    if len(numbers) > c64.game.sounds:
+        error("the sound map has %d sounds, over %d" % (len(numbers), c64.game.sounds))
     start = 4 + 2 * len(numbers)
     offsets = []
     sounds = b""
     for number in numbers:
-        if number == 0 or sound_offset[number] == 0xffff:
+        room, offset = c64.sounds[number]
+        if number == 0 or offset == 0xffff:
             offsets.append(0)
             continue
-        room = sound_room[number]
-        if room >= game.c64_rooms or room_disk[room] not in disks:
+        data = c64.room(room)
+        if not data:
             error("the D64 images are not those of this game")
-        image = disks[room_disk[room]]
-        sector, track = room_places[2 * room], room_places[2 * room + 1]
-        at = (sum(D64_SECTORS[:track]) + sector) * 256 + sound_offset[number]
-        size, = struct.unpack_from("<H", image, at)
-        if at + size > len(image):
+        size, = struct.unpack_from("<H", data, offset)
+        if offset + size > len(data):
             error("C64 sound %d ends behind the end of its disk" % number)
         offsets.append(start + len(sounds) if size else 0)
-        sounds += image[at:at + size]
+        sounds += data[offset:offset + size]
     data = struct.pack("<I", start + len(sounds)) + struct.pack("<%dH" % len(offsets), *offsets) + sounds
     return data, offsets
+
+
+# --- which C64 sound is which Amiga sound -------------------------------------------------------------------------------
+
+# The operands of the commands in scripts and objects (SCUMM 2) and the first command of each kind. B, W: a byte, a word, or if
+# the next bit of the command is set (80, 40, 20) the number of a variable. b: byte, j: jump, t: text, z: bytes up to a 0,
+# n, N: a count and as many bytes or words, a, s, v: see commands().
+OPERANDS = {
+    "": "0020404c586e8098a0acaec0ee", "b": "2b46abc6", "bb": "2c", "bbb": "2e", "j": "18", "t": "d8", "z": "cc",
+    "B": "02121c323b3c424a526272", "W": "07172737475057606777", "bB": "03061622234356636668717b7c", "bW": "0a101a2a3a5a6a6c",
+    "Bb": "0c30", "Wb": "0b4b", "Bbb": "70", "Bt": "14", "Wt": "54", "bj": "28a8", "Wj": "0f1f2f3f4f5f6f7f", "bWj": "040838444878",
+    "BB": "112d3d", "BW": "090e36", "WB": "29", "WBj": "1d", "BBb": "0d33", "bBB": "1535", "bWW": "34", "bbBB": "1b", "bbbB": "31",
+    "WBbb": "24", "BBB": "011e", "WBB": "05", "bn": "26", "bN": "a6", "BBba": "13", "BsWWb": "19", "vB": "7a"}
+START_SOUND, STOP_SOUND, START_MUSIC, SOUND_RUNNING, DELAY, BREAK, RESOURCE = 0x1c, 0x3c, 0x02, 0x7c, 0x2e, 0x80, 0x0c
+
+
+def command_table():
+    table = {}
+    for operands, firsts in OPERANDS.items():
+        bits = sum(operand in "BW" for operand in operands)
+        for first in bytes.fromhex(firsts):
+            for variables in range(1 << bits):
+                table[first | variables << 8 - bits] = operands
+    return table
+
+
+COMMANDS = command_table()
+
+
+def commands(code, position, end):
+    """The commands of a script or object: [(position, command and operands)], without texts and jumps, which differ between the
+    versions."""
+    out = []
+    while position < end:
+        start = position
+        command = code[position]
+        if command not in COMMANDS:
+            error("unknown command %02x in a script" % command)
+        position += 1
+        kept = bytes((command,))
+        operands = COMMANDS[command]
+        bit = 0x80
+        while operands:
+            operand, operands = operands[0], operands[1:]
+            size = 1
+            if operand in "BW":
+                size = 2 if operand == "W" and not command & bit else 1
+                bit >>= 1
+            elif operand == "j":
+                position += 2
+                continue
+            elif operand == "t":
+                while code[position]:                       # 4 to 7: a code with a number behind it
+                    position += 2 if 4 <= code[position] & 0x7f < 8 else 1
+                position += 1
+                continue
+            elif operand == "z":
+                size = code.index(0, position) + 1 - position
+            elif operand in "nN":
+                size = 1 + code[position] * (2 if operand == "N" else 1)
+            elif operand == "a":                            # what to change of an actor: 2: colour, 3: name
+                operands = {2: "b", 3: "t"}.get(kept[-1], "")
+                continue
+            elif operand == "s":                            # a sentence: fb, fc have no objects
+                if kept[-1] in (0xfb, 0xfc):
+                    break
+                continue
+            elif operand == "v":                            # a verb: 0: delete, ff: state, others: place, number, key, name
+                operands = {0: "B", 0xff: "bb"}.get(code[position], "bbBbt")
+            kept += code[position:position + size]
+            position += size
+        out.append((start, kept))
+    if position != end:
+        error("a script does not end with its last command")
+    return out
+
+
+def code_blocks(room_data, scripts):
+    """The code of a version: {name: (room, data, start, end)}. room_data: the LFL file of each room. The names are the same in all
+    versions: script and number, object and number and room, enter or exit and room."""
+    blocks = {}
+    for number, (room, offset) in enumerate(scripts):
+        if room_data.get(room) and offset != 0xffff:
+            size, = struct.unpack_from("<H", room_data[room], offset)
+            if size > 4:
+                blocks["script", number] = room, room_data[room][offset:offset + size], 4, size
+    for room, data in room_data.items():
+        if not data:
+            continue
+        size, = struct.unpack_from("<H", data)
+        count = data[20]
+        leave, enter = struct.unpack_from("<2H", data, 24)
+        objects = struct.unpack_from("<%dH" % count, data, 28 + 2 * count)
+        for name, start in (("exit", leave), ("enter", enter)):
+            if start:
+                blocks[name, room] = room, data, start, min(at for at in (leave, enter, size) + objects if at > start)
+        for offset in objects:
+            length, zero, number = struct.unpack_from("<3H", data, offset)
+            name = data[offset + 14]
+            code = data.index(0, offset + name) + 1 - offset
+            if code < length:
+                blocks["object", number, room] = room, data[offset:offset + length], code, length
+    return blocks
+
+
+def sound_calls(amiga, c64):
+    """The commands that start or stop a sound at the same place in both versions, that is with the same command before or behind
+    them: [(name of the block, position, Amiga sound, position, C64 sound)]. amiga, c64: {name: commands} of match_code."""
+    def around(block, at):
+        return [block[i][1] if 0 <= i < len(block) else None for i in (at - 1, at + 1)]
+
+    calls = []
+    for name, block in amiga.items():
+        other = c64[name]
+        pairs = []
+        for i, (_, command) in enumerate(block):
+            if command[0] in (START_SOUND, STOP_SOUND, START_MUSIC):
+                for j, (_, other_command) in enumerate(other):
+                    if other_command[0] == command[0]:
+                        same = sum(a is not None and a == b for a, b in zip(around(block, i), around(other, j)))
+                        if same:
+                            pairs.append((-same, abs(i - j), i, j))
+        used, other_used = set(), set()
+        for _, _, i, j in sorted(pairs):                    # each command once, the best pairs first
+            if i not in used and j not in other_used:
+                used.add(i)
+                other_used.add(j)
+                calls.append((name, block[i][0], block[i][1][1], other[j][0], other[j][1][1]))
+    return calls
+
+
+def second_parts(amiga, c64, numbers):
+    """The Amiga sounds that go on with another one: started after it and a delay, where the C64 waits for the end of that one, which
+    is the whole sound there: [(name of the block, position, Amiga sound, the sound it follows)]."""
+    parts = []
+    for name, block in amiga.items():
+        for (_, first), (_, delay), (position, second) in zip(block, block[1:], block[2:]):
+            if (first[0], delay[0], second[0]) != (START_SOUND, DELAY, START_SOUND):
+                continue
+            number = numbers.get(first[1])
+            wait = [bytes((START_SOUND, number)), bytes((BREAK,))] if number else None
+            other = [command for _, command in c64[name]]
+            for i in range(len(other) - 2):
+                if other[i:i + 2] == wait and other[i + 2][0] == SOUND_RUNNING and other[i + 2][2] == number:
+                    parts.append((name, position, second[1], first[1]))
+    return parts
+
+
+def match_code(blocks, other_blocks):
+    """The commands of the blocks that both versions have. Which resources are loaded in advance (RESOURCE) differs."""
+    return {name: [c for c in commands(*blocks[name][1:]) if c[1][0] != RESOURCE] for name in blocks if name in other_blocks}
+
+
+def match_sounds(room_data, scripts, sounds, c64):
+    """The number of the C64 sound for each sound of the Amiga or DOS version, 0: none. room_data: the original LFL files; scripts,
+    sounds: [(room, offset)] of the original index.
+
+    Most sounds have the same number and lie in the same room in both versions, or in one that the C64 does not have. The others are
+    found by the code: what the C64 starts or stops at the same place. (Not in Maniac Mansion: its C64 scripts have other commands.)"""
+    numbers = {}
+    for number, (room, offset) in enumerate(sounds):
+        if number == 0 or room == 0 or offset == 0xffff or number in c64.game.added_sounds:
+            numbers[number] = 0
+        elif number < len(c64.sounds):
+            c64_room, c64_offset = c64.sounds[number]
+            if c64.room(c64_room) and c64_offset != 0xffff and (c64_room == room or not c64.room(room)):
+                numbers[number] = number
+    by_index = set(numbers)
+    if len(numbers) == len(sounds):                         # Maniac Mansion
+        first = min(filter(None, numbers.values()), default=len(sounds))
+        for number in range(first, len(c64.sounds)):        # what only the C64 has: script 4 can step through all numbers
+            numbers[number] = number
+        return list(numbers.values())
+    try:
+        blocks = code_blocks(room_data, scripts)
+        c64_blocks = code_blocks({room: c64.room(room) for room in range(c64.game.c64_rooms)}, c64.scripts)
+        amiga, other = match_code(blocks, c64_blocks), match_code(c64_blocks, blocks)
+    except (IndexError, ValueError, struct.error):
+        error("the scripts of the Amiga or the C64 version are damaged")
+    calls = sound_calls(amiga, other)
+    for number in set(range(len(sounds))) - by_index:
+        found = [call[4] for call in calls if call[2] == number]
+        if number in found:
+            numbers[number] = number
+        elif found:
+            best = max(sorted(set(found)), key=found.count)
+            if 2 * found.count(best) <= len(found):
+                error("sound %d: no single sound of the C64 version, but %s" % (number, sorted(set(found))))
+            numbers[number] = best
+    for name, position, number, first in second_parts(amiga, other, numbers):
+        if numbers.setdefault(number, 0) and number not in by_index:
+            error("sound %d is sound %d of the C64 version, but also a part of sound %d" % (number, numbers[number], first))
+    for number in set(range(len(sounds))) - set(numbers):
+        error("no sound of the C64 version found for sound %d" % number)
+    return [numbers[number] for number in range(len(sounds))]
+
+
+def engine_sounds(game):
+    """The sounds that the engine has under numbers of its own, from its list: {number: the number of the C64 sound, 0: none}."""
+    name = next(name for name, versions in GAMES.items() if issubclass(game, versions))
+    places = {}
+    with open(SOUND_PLACES, encoding="utf-8") as f:
+        for line in f:
+            fields = line.split("#")[0].split()
+            if fields and fields[:2] == [name, game.platform]:
+                number, sound = map(int, fields[2:])
+                places[number] = sound
+    return places
+
+
+def sound_map(game, numbers):
+    """The numbers of match_sounds with our own changes and those of the engine, up to the last sound there is."""
+    numbers = list(numbers)
+    for new, old in game.moved_sounds.items():
+        numbers[new], numbers[old] = numbers[old], 0
+    for new, number in (*game.added_sounds.items(), *engine_sounds(game).items()):
+        numbers[new] = number
+    return numbers[:max(number for number, sound in enumerate(numbers) if sound) + 1]
+
+
+def sid_sounds(folders, c64_folder, game):
+    """The LFL file of the SID sounds for the version of the game in folders (find_folders), and the offset of each sound in it."""
+    c64 = C64Version(c64_folder, game)
+    room_present, (costumes, scripts, sounds) = read_original_index(read_lfl(folders, 0), game)[2:]
+    originals = {room: read_lfl(folders, room) for room in range(1, game.rooms) if room != game.sid_room and room_present[room]}
+    return sid_sound_file(c64, sound_map(game, match_sounds(originals, scripts, sounds, c64)))
 
 
 # --- the conversion -----------------------------------------------------------------------------------------------------
@@ -580,7 +817,7 @@ def convert(folders, c64_folder, game=Zak):
     rooms = {}
     for room in range(1, game.rooms):
         if room == game.sid_room:
-            data, offsets = sid_sound_file(c64_folder, game)
+            data, offsets = sid_sounds(folders, c64_folder, game)
             for i, offset in enumerate(offsets):
                 index.sounds[i] = room if offset else 0, offset
         else:

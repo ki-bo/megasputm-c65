@@ -1,0 +1,17 @@
+# The sounds that the engine starts by numbers of its own (map_sound_id in src/c65/sound.s). What makes the game disks (make_disks.py)
+# puts them there, all other numbers come from the files of the game.
+#
+# Game, version, number, number of the sound in the C64 version (0: nothing there)
+
+# The Amiga has one piece of music, 95, where the C64 has these:
+zak Amiga 1 102
+zak Amiga 111 103
+zak Amiga 119 104
+# The driver keeps 3 to 5 for itself. 3 plays 38, which is the same sound, 4 plays 104, 5 plays 51:
+zak Amiga 3 0
+zak Amiga 4 0
+zak Amiga 5 0
+zak Amiga 104 117
+zak Amiga 51 120
+# The doors of the airport bus
+zak Amiga 47 47

@@ -1176,22 +1176,22 @@ update_freq:
 		bcs	1$
 		lda	#1
 1$:		sta	isVoiceChannel
-		lda	freqDeltaCounter_lo,x ; --freqDeltaCounter
-		bne	2$
+		lda	freqDeltaCounter_lo,x ; --freqDeltaCounter: without a sign, 0xfefe is a long time (int16_t in
+		bne	2$		; sound_sid.c ends it at once, the C64 does not)
+		lda	freqDeltaCounter_hi,x
+		beq	3$		; was 0: over
 		dec	freqDeltaCounter_hi,x
 2$:		dec	freqDeltaCounter_lo,x
-		lda	freqDeltaCounter_hi,x
-		bpl	3$
-		jsr	read_song_chunk
-		bra	4$
-3$:		lda	freqReg_lo,x
+		lda	freqReg_lo,x
 		clc
 		adc	freqDelta_lo,x
 		sta	freqReg_lo,x
 		lda	freqReg_hi,x
 		adc	freqDelta_hi,x
 		sta	freqReg_hi,x
-4$:		ldx	update_freq_channel
+		jmp	set_sid_freq_as
+3$:		jsr	read_song_chunk	; loads the counter again
+		ldx	update_freq_channel
 		jmp	set_sid_freq_as
 
 ;;; read_song_chunk: X = channel.
@@ -1879,8 +1879,6 @@ find_less_prio_channels:
 		stx	minChanPrioIndex
 3$:		dex
 		bpl	1$
-		lda	chansWithLowerPrioCount
-		beq	5$
 		lda	zp:temp
 		cmp	chanPrio+3
 		bcc	4$
@@ -1889,7 +1887,7 @@ find_less_prio_channels:
 		rts
 4$:		lda	#0
 		sta	actFilterHasLowerPrio
-5$:		rts
+		rts
 
 ;;; release_resource_by_sound: A = id.
 release_resource_by_sound:
@@ -2229,6 +2227,9 @@ bus_door_sound:
 CARD_SECOND_HALF: .equ	51
 
 ;;; map_sound_id: A = id, X = flags. Out A = id to play, $ff = none (or 0 with flags $c0).
+;;; The driver keeps 3 to 5 for itself. 3 plays 38, which has the same bytes (sound_sid.c: 82, but object 412 starts that one
+;;; itself).
+;;; Which sounds the numbers of our own stand for (1, 47, 51, 104, 111, 119) is in c65/sound_places.txt.
 map_sound_id:
 		stx	map_flags
 		cmp	#CARD_SECOND_HALF
@@ -2239,7 +2240,7 @@ map_sound_id:
 		lda	#0xff
 		rts
 21$:		lda	#CARD_SECOND_HALF
-22$:		ldx	#82
+22$:		ldx	#38
 		cmp	#3
 		beq	1$
 		ldx	#104

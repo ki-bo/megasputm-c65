@@ -6,13 +6,13 @@
 
 #include "track_buffer.h"
 #include "gfx_c65.h"
+#include "save_disk_config.h"
 #include "util.h"
 #include <stdint.h>
 
 #pragma clang section text="code_diskio" rodata="cdata_diskio" data="data_diskio" bss="bss_diskio"
 
-#define SLOTS 8
-#define LENT_SLOTS 3               // to save_disk.c (save_disk.s has the place)
+#define SLOTS TRACK_SLOTS        // the last LENT_SLOTS of them go to save_disk.c (save_disk.s has the place)
 #define SLOT_FREE 0xff
 #define SECTORS_PER_SIDE 10
 #define SLOT_PAGES 20             // 10 sectors of 512 bytes

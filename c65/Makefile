@@ -54,7 +54,7 @@ FULL_C   = actor charset diskio index init inventory main resource script ui_str
 FULL_ASM = start irq palette random dma display strip gfx_rec cel actor_blit text_bank input f011 res_cache save_disk sound error_screen
 FULL_OBJ = $(FULL_C:%=$(OUT)/full/%.o) $(OUT)/full/gfx_bg.o $(OUT)/full/gfx_obj.o $(OUT)/full/gfx_cmap.o $(OUT)/full/gfx_actor.o $(OUT)/full/gfx_picture.o $(OUT)/full/gfx_light.o $(OUT)/full/gfx_cel.o $(OUT)/full/text.o $(OUT)/full/res_cache.o $(OUT)/full/track_buffer.o $(OUT)/full/save_disk.o $(OUT)/full/savegame.o $(OUT)/full/sound_c65.o $(OUT)/full/intro_timing.o $(OUT)/full/sprintf.o $(OUT)/full/map_s.o $(FULL_ASM:%=$(OUT)/full/%_s.o) $(OUT)/full/stubs_later.o
 C65SCM   = c65-sputm.scm
-$(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
+$(FULL_C:%=$(OUT)/full/%.o): $(OUT)/full/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) $(wildcard $(SRC)/c65/*.h) $(T)/build_unit.py $(T)/rewrite4510.py
 	python3 -I $(T)/build_unit.py $< $(OUT)/full
 $(OUT)/full/gfx_bg.o: $(SRC)/c65/gfx_bg.c $(wildcard $(SRC)/*.h) $(SRC)/c65/gfx_c65.h $(T)/build_unit.py $(T)/rewrite4510.py $(OUT)/irq_flags
 	python3 -I $(T)/build_unit.py $< $(OUT)/full -I$(abspath $(SRC)) $(BUILD_DEFS)
@@ -99,7 +99,9 @@ $(FULL_ASM:%=$(OUT)/full/%_s.o): $(OUT)/full/%_s.o: $(SRC)/c65/%.s
 $(OUT)/irq_flags: FORCE
 	@mkdir -p $(OUT)
 	@echo "$(BUILD_DEFS)" | cmp -s - $@ || echo "$(BUILD_DEFS)" > $@
-$(OUT)/full/irq_s.o $(OUT)/full/input_s.o: $(OUT)/irq_flags
+$(OUT)/full/irq_s.o $(OUT)/full/input_s.o $(OUT)/full/f011_s.o: $(OUT)/irq_flags
+# the save disk's values of the game, for all that include them (the rules above do not see it)
+$(OUT)/full/vm.o $(OUT)/full/save_disk.o $(OUT)/full/savegame.o $(OUT)/full/track_buffer.o $(OUT)/full/save_disk_s.o: $(SRC)/c65/save_disk_config.h
 FORCE:
 $(OUT)/full/stubs_later.o: link/stubs_later.s
 	@mkdir -p $(OUT)/full

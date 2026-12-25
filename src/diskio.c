@@ -227,8 +227,9 @@ static uint8_t disk_checked;       // the header was read, but no side since
 static uint8_t index_known;        // lfl_index is loaded
 static uint8_t directory_disk_num; // disk whose directory search_file reads
 #define NO_GAME_DISK 0xff          // current_disk: another disk, or nobody has looked
-#define STAMP_SIZE 4
-static uint8_t game_stamp[STAMP_SIZE]; // in the header of both disks: the same for disks made of the same files
+#pragma clang section bss="zdata"  // save_disk.c reads it too
+uint8_t game_stamp[STAMP_SIZE];    // in the header of both disks: the same for disks made of the same files
+#pragma clang section bss="bss_diskio"
 static uint8_t stamp_known;
 // what read_sector returns besides 0 and the status bits of the F011 layer (f011.s)
 #define STATUS_OTHER_DISK 0x01
@@ -2280,6 +2281,7 @@ static uint8_t read_sector(uint8_t disk_num, uint8_t track, uint8_t physical_sec
     disk_checked = 0; // the disk can be changed before the next side is read
     return 0;
   }
+  script_watchdog = WATCHDOG_TIMEOUT; // the snail until the next main loop cycle, as on the Amiga
   prepare_drive();
   jiffies_elapsed_since_last_drive_access = 0;
   if (current_disk != disk_num) {

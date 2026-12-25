@@ -13,7 +13,7 @@
 void track_buffer_init(void);
 
 /**
-  * @brief Drops all that is held and lends the last three slots (15 KB) to save_disk.c, until the next track_buffer_init
+  * @brief Drops all that is held and lends the last LENT_SLOTS slots to save_disk.c, until the next track_buffer_init
   */
 void track_buffer_lend(void);
 

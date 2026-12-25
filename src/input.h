@@ -31,6 +31,9 @@ enum {
 extern uint16_t input_cursor_x;
 extern uint8_t  input_cursor_y;
 extern uint8_t  input_button_pressed;
+#ifdef C65
+extern volatile uint8_t input_button_clicked; // a press not yet taken by the VM, which sets 0 when it has
+#endif
 extern uint8_t  input_key_pressed;
 
 #define HOTSPOT_OFFSET_X 7

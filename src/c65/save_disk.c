@@ -3,7 +3,8 @@
  *
  * A file goes through the REC as a whole: the writer collects it there and starts with the disk when it is complete, the
  * reader has read all of it before the first byte is used. So a bad disk leaves the game as it is, and a file that
- * cannot be written leaves the disk as it was. The place is the end of the track buffer (15 KB; the largest save has 12).
+ * cannot be written leaves the disk as it was. The place is the end of the track buffer.
+ * What differs between the games is in save_disk_config.h.
  *
  * Order of the writes: the file into free blocks, the BAM with these blocks taken, the directory entry, the BAM with the
  * blocks of the old file free. Each step is read back. Whatever goes wrong between two steps costs free blocks at most.
@@ -15,8 +16,10 @@
 
 #include "diskio.h"
 #include "gfx_c65.h"
+#include "index.h"
 #include "input.h"
 #include "save_disk.h"
+#include "save_disk_config.h"
 #include "ui_strings.h"
 #include "util.h"
 #include "vm.h"
@@ -31,13 +34,10 @@
 #define TRACKS 80
 #define BLOCKS_PER_TRACK 40
 #define BLOCK_DATA 254
+#define DISK_HEADER_SIZE sizeof(disk_header)   // the stamp lies behind it
 #define SECTOR_SIZE 512
-#define FILE_SIZE_MAX 15360          // the lent slots of the track buffer
-#define FILE_SECTORS_MAX 31          // sectors of 2 * 254 bytes
 #define WRITE_TRIES 3
 #define FDC_BUFFER_BANK 1            // the F011 sector buffer: chip RAM $10000
-#define SAVE_BANK 1                  // this bank runs at $2000 and lies at chip $1e000
-#define SAVE_BANK_OFFSET 0xc000
 #define FDC_STATUS_A (*(volatile uint8_t *)0xd082)
 #define FDC_STATUS_B (*(volatile uint8_t *)0xd083)
 #define STATUS_B_DISK_IN 0x08
@@ -45,15 +45,11 @@
 // bit 0 is none of f011.s
 #define STATUS_REFUSED 1             // no such file, or one that is not as it has to be: the player is not asked
 #define STATUS_FULL 3                // no room for the file or its entry
-#define STATUS_OTHER_DISK 5          // a game disk, no 1581 disk, a load and no saved games: another one is wanted
+#define STATUS_OTHER_DISK 5          // a game disk that gets no saves, for a save no 1581 disk: another one is wanted
 #define STATUS_NOT_AS_WRITTEN 7
 #define STATUS_GAME_THERE 9          // a game of this name that the list of games may not have shown
 #define STATUS_PROTECTED 0x02        // as f011.s
 #define STATUS_NO_DISK 0x20
-
-#define SLOT_AT 8                    // the digit in ZAK.SAV.0
-#define VAR_SAVE_SCREEN_BUTTON 121   // script 7: the object of the button, 703 save, 704 load
-#define BUTTON_LOAD 0xc0             // the low byte of 704
 
 extern const uint8_t save_heap_bank;  // save_disk.s: DMA address of the resource heap, bits 16-23
 extern const uint16_t save_file_page; // the file in the REC, bits 8-23
@@ -91,9 +87,9 @@ static uint8_t entry_found;
 static uint8_t saves_on_disk;                  // find_entry has seen a saved game, of any slot
 static uint8_t list_given_up;                  // the player left the list of games: no more questions in it
 
-// the headers of make_disks.py: no save goes to a game disk of either game
-static const char zak_disk_name[] = "ZAK MCKRACKEN";
-static const char mm_disk_name[] = "MANIAC MANSION";
+// zak_disk_name ...: the headers of the game disks
+#define DISK_NAME_OF_GAME(game, id_1, id_2, name, takes_saves) static const char game##_disk_name[] = name;
+GAME_DISKS(DISK_NAME_OF_GAME)
 
 static void copy_job(uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_bank, uint16_t count);
 static void copy_to_file(uint16_t src, uint8_t src_bank, uint16_t position, uint16_t count);
@@ -107,6 +103,7 @@ static uint8_t name_matches(const struct directory_entry *candidate, const char 
 static uint8_t *bam_entry_of(uint8_t track);
 static uint8_t bam_is_good(void);
 static uint8_t is_game_disk(void);
+static uint8_t is_disk_of_this_game(void);
 static uint8_t disk_name_is(const char *name);
 static uint8_t allocate_sectors(void);
 static uint8_t allocate_sector(uint8_t index);
@@ -133,8 +130,8 @@ static uint8_t read_file(const char *filename, uint8_t file_type);
 /**
   * @brief Looks for a file on the disk in the drive
   *
-  * The save screen asks for ten files in a row: the directory stays in the track buffer as long as the motor runs. With
-  * the first one the player is asked for a save disk if this is none.
+  * The save screen asks for the files of all slots in a row: the directory stays in the track buffer as long as the motor
+  * runs. With the first one the player is asked for a save disk if this is none.
   *
   * @return 1 if it is there
   *
@@ -144,7 +141,7 @@ uint8_t diskio_file_exists(const char *filename)
 {
   uint8_t found = 0;
   uint8_t status;
-  uint8_t is_first = filename[SLOT_AT] == '0';
+  uint8_t is_first = filename[SLOT_AT] == FIRST_SLOT;
   if (is_first) {
     list_given_up = 0;
   }
@@ -284,9 +281,9 @@ void diskio_write(const uint8_t __huge *data, uint16_t size)
 /**
   * @brief Writes the file to the disk in the drive
   *
-  * No disk, write protected, not a 1581 disk, a game disk, full, another file of that name, an error of the drive: the
-  * player is asked and it tries again; the file stays in the REC meanwhile. After that it may be a disk whose games
-  * the list has not shown: one of the same name is replaced only if the player says so.
+  * No disk, write protected, not a 1581 disk, a game disk that gets no saves, full, another file of that name, an error
+  * of the drive: the player is asked and it tries again; the file stays in the REC meanwhile. After that it may be a disk
+  * whose games the list has not shown: one of the same name is replaced only if the player says so.
   *
   * @return 0, or a status if the file was not written. An old file of the name is still there then.
   *
@@ -383,7 +380,8 @@ static uint8_t ask_for_disk(uint8_t status)
 /**
   * @brief Behind find_entry, for the list of games: can the disk do what the player wants?
   *
-  * A load: there are saved games. A save: it is not write protected and has a BAM that can be used. Never a game disk.
+  * A load: any disk that can be read. A save: it is not write protected and has a BAM that can be used. None of the
+  * game disks that is_game_disk names.
   *
   * @return 0, STATUS_OTHER_DISK, STATUS_PROTECTED, or the status of a sector that could not be read
   */
@@ -396,11 +394,8 @@ static uint8_t check_save_disk(void)
   if (is_game_disk()) {
     return STATUS_OTHER_DISK;
   }
-  if (VAR_DIRECT8(VAR_SAVE_SCREEN_BUTTON) == BUTTON_LOAD) {
-    if (!saves_on_disk) {
-      return STATUS_OTHER_DISK;
-    }
-    return 0;
+  if (SAVE_SCREEN_IS_LOAD) {
+    return 0;                        // no saved games: script 7 has its own message for that
   }
   if (!bam_is_good()) {
     return STATUS_OTHER_DISK;
@@ -501,7 +496,7 @@ static uint8_t name_matches(const struct directory_entry *candidate, const char 
       }
     }
     if (i == SLOT_AT && candidate->file_type == FILE_TYPE_SEQ) {
-      saves_on_disk = 1;             // ZAK.SAV. it is
+      saves_on_disk = 1;             // it begins with SAVE_NAME
     }
     uint8_t character = candidate->filename[i];
     if (character != wanted) {
@@ -556,16 +551,37 @@ static uint8_t bam_is_good(void)
   return 1;
 }
 
+#define RETURN_IF_GAME_DISK(game, id_1, id_2, name, takes_saves) \
+  if (disk_id == id_1 && (id_2 == 0 || bam_low[23] == id_2)) { \
+    if (takes_saves && is_disk_of_this_game()) { \
+      return 0; \
+    } \
+    return disk_name_is(game##_disk_name); \
+  }
+
+/**
+  * @brief Is it one of GAME_DISKS, which get no saves?
+  *
+  * Each game has an ID of its own: only the name of the first one that fits is compared. The disk that this game runs from
+  * counts as a save disk if its game allows it.
+  */
 static uint8_t is_game_disk(void)
 {
   uint8_t disk_id = bam_low[22];
-  if (disk_id == 0x5a) {             // ID Z1, Z2
-    return disk_name_is(zak_disk_name);
-  }
-  if (disk_id == 0x4d && bam_low[23] == 0x31) { // ID M1
-    return disk_name_is(mm_disk_name);
-  }
+  GAME_DISKS(RETURN_IF_GAME_DISK)
   return 0;
+}
+
+/** @brief Has the header (bam_low) the stamp of the disk that the game was started from? See game_disk_number in diskio.c */
+static uint8_t is_disk_of_this_game(void)
+{
+  uint8_t *stamp = bam_low + DISK_HEADER_SIZE;
+  for (uint8_t i = 0; i < STAMP_SIZE; ++i) {
+    if (stamp[i] != game_stamp[i]) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static uint8_t disk_name_is(const char *name)

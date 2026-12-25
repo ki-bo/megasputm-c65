@@ -281,7 +281,8 @@ void actor_place_at(uint8_t actor_id, uint8_t x, uint8_t y)
     actors.y[actor_id]                 = local_actors.walk_to_y[local_id];
     actors.dir[actor_id]               = local_actors.walk_dir[local_id];
   
-    if (prev_walking_state != WALKING_STATE_STOPPED) {
+    // a finished actor stands already, and may have been given another animation since
+    if (prev_walking_state != WALKING_STATE_STOPPED && prev_walking_state != WALKING_STATE_FINISHED) {
       actor_start_animation(local_id, ANIM_STANDING + actors.dir[actor_id]);
     }
 

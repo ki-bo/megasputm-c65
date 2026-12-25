@@ -38,6 +38,7 @@
 #include "ui_strings.h"
 #include "util.h"
 #include "walk_box.h"
+#include "c65/save_disk_config.h"
 #ifdef C65
 #include "c65/gfx_c65.h"
 #include "c65/intro_timing.h"
@@ -126,7 +127,7 @@ uint8_t use_sid_sounds;
 
 #define SAVEGAME_VERSION 3
 static const uint8_t savegame_magic[] = {'M', '6', '5', 'Z', 'A', 'K', 'M'};
-static char savegame_file[] = "ZAK.SAV.0";
+static char savegame_file[] = SAVE_NAME "0";
 static uint8_t savegames_image_mounted;
 static const uint8_t verb_keys[] = {
   0x71, 0x77, 0x65, 0x72, 0x74, // q w e r t
@@ -320,6 +321,9 @@ __task void vm_mainloop(void)
       UNMAP_CS
 
       script_schedule_init_script();
+#ifdef C65
+      input_button_clicked = 0;
+#endif
       wait_for_jiffy(); // this resets the elapsed jiffies timer
     }
   
@@ -328,6 +332,9 @@ __task void vm_mainloop(void)
     uint8_t elapsed_jiffies;
     uint8_t jiffy_threshold = VAR_DIRECT(VAR_TIMER_NEXT);
 #ifdef C65
+    if (jiffy_threshold == 0) {
+      jiffy_threshold = 1; // the original waits for the raster beam in each cycle
+    }
     display_cycle_paced = 0;
     if (vm_is_script_running(INTRO_SCRIPT_ID)) {
       uint8_t script_jiffies = jiffy_threshold;
@@ -415,6 +422,9 @@ __task void vm_mainloop(void)
     if (vm_flags & VM_FLAGS_RESET_LOADED_GAME) {
       wait_for_jiffy(); // this resets the elapsed jiffies timer
       vm_flags &= ~VM_FLAGS_RESET_LOADED_GAME;
+#ifdef C65
+      input_button_clicked = 0; // it was for the game before
+#endif
       continue; // restart game loop if new game was loaded
     }
 
@@ -657,6 +667,11 @@ void vm_change_ui_flags(uint8_t flags)
 
   if (flags & UI_FLAGS_APPLY_CURSOR) {
     ui_state = (ui_state & ~UI_FLAGS_ENABLE_CURSOR) | (flags & UI_FLAGS_ENABLE_CURSOR);
+#ifdef C65
+    if (!(ui_state & UI_FLAGS_ENABLE_CURSOR)) {
+      input_button_clicked = 0; // a click before a cut-scene must not act behind it
+    }
+#endif
   }
 
   if (flags & UI_FLAGS_APPLY_INTERFACE) {
@@ -1406,7 +1421,7 @@ uint8_t vm_savegame_exists(uint8_t slot)
 {
   SAVE_CS_AUTO_RESTORE
   MAP_CS_SAVE
-  savegame_file[8] = slot + 0x30;
+  savegame_file[SLOT_AT] = slot + FIRST_SLOT;
   uint8_t exists = diskio_file_exists(savegame_file);
   return exists;
 }
@@ -1446,7 +1461,7 @@ uint8_t vm_save_game(uint8_t slot)
   memcpy(pal_ptr, (const void *)0xd100, 0x300);
 #endif
 
-  savegame_file[8] = slot + 0x30;
+  savegame_file[SLOT_AT] = slot + FIRST_SLOT;
   diskio_open_for_writing();
   diskio_write((uint8_t __huge *)savegame_magic, sizeof(savegame_magic));
   diskio_write((uint8_t __huge *)&version, 1);
@@ -1512,7 +1527,7 @@ uint8_t vm_load_game(uint8_t slot)
   uint8_t     *pal_ptr          = NEAR_U8_PTR(RES_MAPPED + 0x200);
 
   SAVE_CS_AUTO_RESTORE
-  savegame_file[8] = slot + 0x30;
+  savegame_file[SLOT_AT] = slot + FIRST_SLOT;
 #ifdef C65
   // the whole file is read and checked before anything of the game that runs is changed
   MAP_CS_SAVE
@@ -1696,6 +1711,7 @@ void vm_handle_error_wrong_disk(uint8_t expected_disk)
   if (input_key_pressed == 0x0d) {
     input_key_pressed = 0; // the scripts shall not see this RETURN: they load the input script, maybe from the other disk
   } // else the override key: save_disk.c gives up, then handle_input leaves the save screen by it
+  input_button_clicked = 0; // no click from before or during the prompt
 #endif
 
   MAP_CS_GFX
@@ -1963,8 +1979,12 @@ static void redraw_screen(void)
 static void handle_input(void)
 {
   // mouse cursor handling
+#ifdef C65
+  uint8_t current_button_pressed = input_button_clicked; // also a press during a load that is over by now, once if held
+#else
   static uint8_t last_input_button_pressed = 0;
   uint8_t current_button_pressed = input_button_pressed;
+#endif
   uint8_t current_key_pressed    = input_key_pressed;
 
   uint8_t camera_offset = camera_x - 20;
@@ -2016,6 +2036,9 @@ static void handle_input(void)
           }
         }
       }
+#ifdef C65
+      input_button_clicked = 0; // only SPACE counts in a pause
+#endif
       
       vm_print_sentence();
     }
@@ -2026,6 +2049,9 @@ static void handle_input(void)
       
       // handle HELP key
       show_helpscreen();
+#ifdef C65
+      input_button_clicked = 0;
+#endif
 
       if (use_sid_sounds) {
         c64_mute_sounds(0);
@@ -2058,6 +2084,9 @@ static void handle_input(void)
           }
         }
       }
+#ifdef C65
+      input_button_clicked = 0;
+#endif
       
       gfx_clear_dialog();
     }
@@ -2097,9 +2126,15 @@ static void handle_input(void)
   }
 
   // joystick/mouse button handling is only done if no keyboard activity was detected
+#ifdef C65
+  if (current_button_pressed)
+  {
+    input_button_clicked = 0; // taken
+#else
   if (current_button_pressed != last_input_button_pressed)
   {
     last_input_button_pressed = current_button_pressed;
+#endif
 
     if (current_button_pressed == INPUT_BUTTON_LEFT)
     {

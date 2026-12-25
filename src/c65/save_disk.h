@@ -8,6 +8,9 @@
 
 #define SAVE_DISK 0xfe               // disk number of the save disk in the track buffer
 
+#define STAMP_SIZE 4
+extern uint8_t game_stamp[STAMP_SIZE];   // diskio.c: that of the disks the game runs from
+
 // save_disk.c, code_save
 void diskio_set_read_position(uint16_t position);
 uint16_t diskio_get_file_size(void);

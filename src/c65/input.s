@@ -9,7 +9,7 @@
 ;;; key at a time while `input_key_pressed` is unread. Cursor keys move the cursor (4 pixels a frame; SHIFT inverts: the
 ;;; C65's up and left keys are down and right with right shift), TAB is the left button (RETURN is a game key).
 ;;; Cursor: hardware sprite 0, the cross of gfx.c, hotspot 7, 7, or sprite 1, the snail of the C64 version (ScummVM's
-;;; c64_dos_snail_cursor, hotspot 11, 10) while the main loop is idle; data and pointers in the VIC window (matrix + $3f8, both matrices).
+;;; c64_dos_snail_cursor, hotspot 11, 10) while the disk is read or the main loop is idle; data and pointers in the VIC window (matrix + $3f8, both matrices).
 ;;; INPUT_TEST (development builds): `input_test_*` replace what the hardware gives.
 
 		.rtmodel	cpu, "*"
@@ -28,7 +28,7 @@ SPRITE_X_OFFSET:	.equ		24 - HOTSPOT_OFFSET_X	; the left edge of the display is s
 SPRITE_Y_OFFSET:	.equ		51 - HOTSPOT_OFFSET_Y	; PAL: y 0 is line 52, the first of the dialog
 SNAIL_X_OFFSET:		.equ		24 - SNAIL_HOTSPOT_X	; 13: sprite x 13 at cursor x 0, no wrap
 SNAIL_Y_OFFSET:		.equ		51 - SNAIL_HOTSPOT_Y
-WATCHDOG_TIMEOUT:	.equ		100			; vm.h: frames without a main loop cycle, then the snail
+WATCHDOG_TIMEOUT:	.equ		100			; vm.h: frames without a main loop cycle, or a read from the disk (diskio.c), then the snail
 KEY_STEP:		.equ		4			; pixels a frame of a cursor key (the joystick: 2)
 SPRITE_POINTER_AT:	.equ		0x0bf8			; window A: the sprite pointers of the dialog's matrix ($0800 + $3f8)
 SPRITE_POINTER_BOTTOM:	.equ		0x3bf8			; and of the matrix below the room ($3800 + $3f8)
@@ -62,10 +62,11 @@ VIC_SPEED:		.equ		0xd031			; bit 6 FAST
 win_a_dma:	.equ		.sectionStart rec_vic_a - 0x80000 + 0x400000	; DMA address of window A ($440000)
 
 		.section	zdata,bss
-		.public		input_cursor_x, input_cursor_y, input_button_pressed, input_key_pressed, input_ready
+		.public		input_cursor_x, input_cursor_y, input_button_pressed, input_button_clicked, input_key_pressed, input_ready
 input_cursor_x:		.space		2			; 0-319
 input_cursor_y:		.space		1			; 0-199
 input_button_pressed:	.space		1			; INPUT_BUTTON_LEFT or 0
+input_button_clicked:	.space		1			; INPUT_BUTTON_LEFT from a press until the VM takes it (sets 0), 0 without one
 input_key_pressed:	.space		1			; the code of a key not yet taken; the VM sets 0 when it has
 input_ready:		.space		1			; not 0 once input_init ran (the vblank handler calls the bank then)
 #ifdef INPUT_TEST
@@ -290,7 +291,20 @@ input_update:
 		and		#0x02
 		beq		17$			; A = 0: no button
 16$:		lda		#INPUT_BUTTON_LEFT
-17$:		sta		input_button_pressed
+17$:
+#ifdef INPUT_TEST
+		tax
+		lda		input_test_flags
+		and		#0x02
+		beq		29$
+		ldx		input_test_button
+29$:		txa
+#endif
+		ldx		input_button_pressed	; up in the frame before: a press, kept for the VM, which looks only once a cycle
+		bne		30$
+		tsb		input_button_clicked
+30$:		sta		input_button_pressed
+		tax
 		beq		18$
 		jsr		input_event
 18$:		; the keys: a release clears the key from matrix_prev; then the first new press if the last key was taken
@@ -351,20 +365,14 @@ input_update:
 #ifdef INPUT_TEST
 		lda		input_test_flags
 		lsr		a
-		bcc		29$
-		pha
+		bcc		31$
 		lda		input_test_x
 		sta		input_cursor_x
 		lda		input_test_x+1
 		sta		input_cursor_x+1
 		lda		input_test_y
 		sta		input_cursor_y
-		pla
-29$:		lsr		a
-		bcc		30$
-		lda		input_test_button
-		sta		input_button_pressed
-30$:
+31$:
 #endif
 		rts
 
@@ -486,7 +494,7 @@ cursor_flags:	lda		ui_state
 ;;; void gfx_update_cursor(uint8_t snail_override);   (gfx.c:1654) Sprite 0 at the cursor, off without
 ;;; UI_FLAGS_ENABLE_CURSOR and before the first picture; the cross's colour goes on every 8 frames as in gfx.c, but fades grey and white (cursor_color).
 ;;; Both sprites are placed every frame; the enable register chooses: the snail (sprite 1) when script_watchdog has reached
-;;; WATCHDOG_TIMEOUT (the argument is not read: irq.s counts the watchdog), else the cross.  Cycles: about 46 more than the cross alone.  Uses: A, X.
+;;; WATCHDOG_TIMEOUT (the argument is not read: irq.s counts the watchdog, a read from the disk sets it), else the cross.  Cycles: about 46 more than the cross alone.  Uses: A, X.
 		.public		gfx_update_cursor
 gfx_update_cursor:
 		jsr		cursor_flags
@@ -576,6 +584,7 @@ input_init:	lda		#0
 		sta		input_cursor_y
 		sta		input_key_pressed
 		sta		input_button_pressed
+		sta		input_button_clicked
 		sta		seed_mixed
 		sta		old_joy1
 		sta		cursor_frames

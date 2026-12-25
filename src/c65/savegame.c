@@ -5,6 +5,7 @@
 #include "actor.h"
 #include "diskio.h"
 #include "save_disk.h"
+#include "save_disk_config.h"
 #include "vm.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +17,13 @@
 #define PALETTE_COLOURS 16   // used of it; the byte behind them is the version of the game data
 
 static struct object_code *saved_objects[MAX_INVENTORY];
+
+#ifdef SAVE_SIZE_FIXED
+// What vm_save_game writes besides the things that are carried, with as many locked resources as it can note. Here the
+// compiler counts padding too, which the structures do not have in memory: 8 bytes
+_Static_assert(MAGIC_SIZE + 1 + sizeof(struct vm) + sizeof(actors_t) + 1 + 2 * 255 + PALETTE_SIZE <= SAVE_SIZE_FIXED,
+               "make_disks.py keeps too little room for saved games on the game disk");
+#endif
 
 static uint8_t is_complete(const uint8_t *magic, uint8_t version);
 

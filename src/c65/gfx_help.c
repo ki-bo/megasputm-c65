@@ -104,7 +104,7 @@ void gfx_helpscreen(void)
       print_helpscreen_en();
       break;
   }
-  print_helpscreen_text(71,  23, "2.0-ZAK", HELP_PURPLE);
+  print_helpscreen_text(71,  23, "2.1-ZAK", HELP_PURPLE);
 
   help_wait_vblank();
   help_copy(HELP_CELLS, help_colours, help_bank, COLOURS, help_bank_win_b);

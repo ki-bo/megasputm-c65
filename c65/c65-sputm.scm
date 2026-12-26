@@ -38,7 +38,6 @@
                 (section
                         (autoboot_load_address #x1fff)
                         (c65_basic             #x2001)
-                        (c65_start             #x2012)
                         data_init_table
                         (runtime_copy          #x2200)
                         (section
@@ -46,6 +45,7 @@
                                 cdata_init
                                 data_init
                                                #x4000)
+                        (c65_start             #x5e00)   ; SYS 24065 in c65_basic: behind boot_error
                         (diskio_copy           #x6000)   ; the diskio bank, copied to chip $12000 by c65_start (the other banks come from the disk)
                 )
         )

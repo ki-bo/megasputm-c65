@@ -23,7 +23,7 @@ uint8_t track_buffer_is_lent(void);
 /**
   * @brief Copies a sector into the F011 sector buffer if it is held.
   *
-  * @param disk_num Disk number (0-1, SAVE_DISK)
+  * @param disk_num Disk number (0-1, SAVE_DISK, SAVE_DISK + 1)
   * @param track Physical track number (0-79)
   * @param sector Sector of both sides, 0-19
   * @return 1 if the sector was held, else 0

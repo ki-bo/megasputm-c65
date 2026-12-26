@@ -12,7 +12,8 @@
 ;;;   $4000-$7fff  main code; $8000-$9fff heap block; $a000-$bfff bss_init (temporary, the LFL index), then free (DS window over the resource heap)
 ;;;   $c000-$e1ff  main_private code image (run in the CS window), cdata_main at $e000
 ;;;   $e200-$feff  zdata, C stack; $ff00-$ffef test I/O block (tio.s of the test sources); $fff0-$ffff vectors
-;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image; $12000 diskio (carried in the autoboot image at $6000, copied by c65_start);
+;;;   $10000-$11fff fdc_buffer (F011 sector buffer), free for gfx; $11770 gfx2 image (empty); $11d80 checksums of the
+;;;   disk sides (diskio.c); $12000 diskio (carried in the autoboot image at $6000, copied by c65_start);
 ;;;   $14000 gfx; $16000 sound (code_sound_sid); $18000 actor drawing, $1a000 cel decoder (code_actor);
 ;;;   $1c000 text (code_text); $1e000 save disk (code_save); $10200-$1176f input (code_input)
 ;;; REC (card offsets; CPU $80000 + offset by MAP in half 0, DMA $400000 + offset)
@@ -155,7 +156,7 @@
 
         ;;;; **** BANKED MEMORY gfx2 ****
 
-        (memory banked-code-0 (address (#x3770 . #x3fff))
+        (memory banked-code-0 (address (#x3770 . #x3d7f))
                 (scatter-to bank1_1770)
                 (section
                         code_gfx2
@@ -304,8 +305,16 @@
                 (section bank1_0200)
         )
 
-        (memory m1-0 (address (#x11770 . #x11fff))
+        (memory m1-0 (address (#x11770 . #x11d7f))
                 (section bank1_1770)
+        )
+
+        ; the checksums of the disk sides from the index: 2 disks, 160 sides, 2 bytes (diskio.c, side_checksum_table)
+        (block side_checksum_table (size #x0280))
+        (memory m1-0c (address (#x11d80 . #x11fff))
+                (section
+                        (side_checksum_table #x11d80)
+                )
         )
 
         (memory m1-2 (address (#x14000 . #x15fff))

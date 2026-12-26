@@ -55,10 +55,18 @@ error_stop:	sei
 ;;; In: A = number, X = text.  Out: -.  Clobbers: A, X, Y.
 		.public		error_show
 error_show:	pha
+		phx
 		lda		#RED
 		sta		0xd020
-		lda		#0
-		sta		FDC_CONTROL		; motor and LED off
+		ldy		#3
+0$:		lda		motors_off,y		; motors and LEDs off
+		sta		FDC_CONTROL
+		ldx		#0			; the F011 is busy for up to 112 us: 256 * 3 cycles, no poll that could hang
+11$:		dex
+		bne		11$
+		dey
+		bpl		0$
+		plx
 		ldy		#0
 1$:		lda		error_texts,x
 		beq		2$
@@ -151,6 +159,7 @@ wait_line:	cmp		0xd012			; no line above 255 has the low byte of one of these (P
 		rts
 
 		.section	cdata
+motors_off:	.byte		0, 2, 1, 2		; from the last on: drive 1 and drive 0, absent drive 2 before each (f011.s)
 error_texts:
 text_error:	.asciz		"error: "
 text_late_irq:	.asciz		"error: late irq "

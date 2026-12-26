@@ -14,6 +14,9 @@
 ;;; Status of a sector, A: 0 good, else of the last try: RNF $10, CRC $08, LOST $04, write protected $02 as
 ;;; the F011's STAT A, no disk in the drive $20, BUSY that does not end $40, a short read $80.
 ;;; Test builds (INPUT_TEST) can make tries fail: f011_test_*.
+;;;
+;;; Two drives: f011_motor_on takes the number (0, 1) of the one that all calls after it mean. Each has its motor, spin-up and
+;;; head position. The F011 protects CONTROL while the drive select changes: absent drive 2 is selected in between (set_control).
 
 		.rtmodel	cpu, "*"
 
@@ -36,7 +39,8 @@ SETTLE_LINES:	.equ		375			; head settle after a seek: 24 ms, raster lines of 64 
 SPINUP_LINES:	.equ		7800			; motor spin-up when the motor was off: 500 ms
 FRAME_LINES:	.equ		312			; raster lines of a PAL frame
 TRIES:		.equ		4
-BUSY_LIMIT:	.equ		6			; * 256 * 256 polls, about 4 s: a search ends by itself after 1.2 s
+BUSY_LIMIT:	.equ		6			; * 256 * 256 polls, about 4 s: a search ends by itself after 1.2 s; 1 without a
+							; disk in drive 1
 NO_DISK:	.equ		0x20
 TIMEOUT:	.equ		0x40
 SHORT_READ:	.equ		0x80
@@ -53,13 +57,17 @@ saved_z:	.space		1
 cylinder:	.space		1
 side:		.space		1
 sector:		.space		1			; 1-10
-current_cylinder: .space	1			; where the head is
+drive:		.space		1			; 0, 1: the drive in use
+		.public		f011_drive_1
+f011_drive_1:	.space		1			; 1: there is a drive 1 (f011_find_drive_1)
+current_cylinder: .space	2			; of each drive: where the head is, $ff: nobody knows
+motor_is_on:	.space		2			; of each drive
 control_current: .space		1
 tries:		.space		1
 moved:		.space		1			; a seek stepped: the head settles first
 delay:		.space		2
-spinup_pending:	.space		1			; 1: the motor was just switched on, no sector read since
-spinup_frame:	.space		1			; the frame of that
+spinup_pending:	.space		2			; of each drive: 1: the motor was just switched on, no sector read since
+spinup_frame:	.space		2			; the frame of that
 
 		.section	data_diskio
 busy_polls:	.byte		0, 0, 0			; polls of the F011 since busy_start
@@ -167,57 +175,111 @@ fdc_sector_sum:	jsr		map_in
 		stx		zp:_Zp+1
 		jmp		map_out
 
-;;; void f011_motor_on(void);   motor on (side 0). If it was off, the next f011_start_sector waits for what is left of the
-;;; spin-up then. Head position as it is (f011_home first). Uses: A, X, Y.
+;;; void f011_motor_on(uint8_t drive);   A = drive (0, 1): it is the one in use, motor on, side 0. If the motor was off, the next
+;;; f011_start_sector waits for what is left of the spin-up then. The other drive stays as it is.  Uses: A, X.
 		.public		f011_motor_on
-f011_motor_on:	jsr		clear_timeout
+f011_motor_on:	tax
+		stx		drive
+		jsr		clear_timeout
 		lda		#STEP_TIME
 		sta		FDC_STEP
-		lda		FDC_CONTROL
-		and		#0x20			; motor running already?
+		lda		motor_is_on,x
+		bne		1$
+		inc		motor_is_on,x
+		lda		FDC_CONTROL		; at the start the ROM's motor may still run
+		and		#0x27
+		eor		#0x20
+		eor		drive
+		beq		1$
+		lda		raster_irq_counter	; a motor that was off needs its time to reach speed (seek_to)
+		sta		spinup_frame,x
+		lda		#1
+		sta		spinup_pending,x
+1$:		txa
+		ora		#0x28			; motor on, side 0
+		jsr		set_control
+		jmp		clear_buffer_pointer
+
+;;; void f011_motor_off(void);   motor and LED of both drives off; f011_motor_on comes next.  Uses: A.
+		.public		f011_motor_off
+f011_motor_off:	jsr		clear_timeout
+		lda		motor_is_on+1
+		beq		1$
+		lda		#0x01
+		jsr		set_control
+1$:		lda		#0
+		sta		motor_is_on
+		sta		motor_is_on+1
+		; falls through
+
+;;; set_control (private): A to CONTROL, by way of absent drive 2 if it selects the other drive.  Keeps X, Y.
+set_control:	cmp		control_current
+		beq		2$
 		pha
-		lda		#0x28			; motor on, side 0
+		eor		control_current
+		and		#0x07
+		beq		1$
+		lda		#0x02
+		sta		FDC_CONTROL
+		jsr		wait_not_busy
+1$:		pla
 		sta		control_current
 		sta		FDC_CONTROL
 		jsr		wait_not_busy
-		pla
-		bne		1$
-		lda		raster_irq_counter	; a motor that was off needs its time to reach speed (seek_to)
-		sta		spinup_frame
-		lda		#1
-		sta		spinup_pending
-1$:		jmp		clear_buffer_pointer
+2$:		rts
 
-;;; void f011_motor_off(void);   motor and LED off.  Uses: A, X.
-		.public		f011_motor_off
-f011_motor_off:	jsr		clear_timeout
-		lda		#0
-		sta		control_current
-		sta		FDC_CONTROL
-		jmp		wait_not_busy
-
-;;; void f011_home(void);   head to cylinder 0 (step out until TK0, at most 90 steps).  Uses: A, X.
+;;; void f011_home(void);   the head of each drive goes to cylinder 0 before its next sector.  Uses: A.
 		.public		f011_home
-f011_home:	jsr		clear_timeout
-		inc		moved
-		ldx		#90
+f011_home:	lda		#0xff
+		sta		current_cylinder
+		sta		current_cylinder+1
+		rts
+
+;;; home_head (private): head to cylinder 0 (step out until TK0, at most 90 steps).  In: X = drive.  Clobbers: A, Y.
+home_head:	inc		moved
+		ldy		#90
 1$:		lda		FDC_STATA
 		lsr		a			; TK0
 		bcs		2$
 		lda		#0x10			; step out
 		sta		FDC_COMMAND
 		jsr		wait_not_busy
-		dex
+		dey
 		bne		1$
 2$:		lda		#0
-		sta		current_cylinder
+		sta		current_cylinder,x
 		rts
+
+;;; void f011_find_drive_1(void);   sets f011_drive_1, once at the start; drive 0 is in use before and after it. An absent drive 1
+;;; shows TK0 always, so TK0 has to fall when the head steps in. No sector is read: the search of an empty drive never
+;;; ends.  Uses: A, X, Y.  Cycles: 10 ms (3 steps).
+		.section	code_init
+		.public		f011_find_drive_1
+f011_find_drive_1:
+		lda		#1
+		jsr		f011_motor_on
+		ldy		#3
+1$:		lda		#0x18			; step in
+		sta		FDC_COMMAND
+		jsr		wait_not_busy
+		dey
+		bne		1$
+		lda		FDC_STATA
+		and		#0x01			; TK0
+		eor		#0x01
+		sta		f011_drive_1
+		lda		#0x01			; its motor off until it is needed
+		jsr		set_control
+		lda		#0
+		sta		motor_is_on+1
+		jmp		f011_motor_on		; drive 0 again
+		.section	code_diskio
 
 ;;; void f011_start_sector(uint16_t location);   location = cylinder * 256 + side * 10 + sector - 1 in _Zp[0-1]. Seeks
 ;;; and starts the read of the sector into the F011's own 512 byte buffer; f011_finish_sector takes it from there. Up
 ;;; to a sector's time (16 ms) may pass in between: the caller copies the sector before it out of the sector buffer
 ;;; then, so that this command is not late for a sector that follows at once. Motor on (f011_motor_on).
-;;; Uses: A, X.
+;;; Uses: A, X, Y.
 		.public		f011_start_sector
 f011_start_sector:
 		jsr		take_location
@@ -243,16 +305,13 @@ take_location:	jsr		clear_timeout
 		sta		tries
 		rts
 
-;;; place_head (private): the head on the track and side of the sector, the registers of the search.  Clobbers: A, X.
+;;; place_head (private): the head on the track and side of the sector, the registers of the search.  Clobbers: A, X, Y.
 place_head:	jsr		seek_to
 		ldx		side
 		lda		control_table,x
-		cmp		control_current
-		beq		same
-		sta		control_current
-		sta		FDC_CONTROL
-		jsr		wait_not_busy
-same:		lda		cylinder
+		ora		drive
+		jsr		set_control
+		lda		cylinder
 		sta		FDC_TRACK
 		lda		sector
 		sta		FDC_SECTOR
@@ -421,7 +480,7 @@ put_byte:	sta		FDC_DATA
 		inx
 		rts
 
-control_table:	.byte		0x28, 0x20		; CONTROL: motor, drive 0; bit 3 set = side 0
+control_table:	.byte		0x28, 0x20		; CONTROL: motor; bit 3 set = side 0
 
 ;;; wait_not_busy (private): until the F011 is not busy, or for BUSY_LIMIT: then the command is cancelled and timed_out
 ;;; set.  Keeps A, X, Y.
@@ -458,10 +517,15 @@ still_busy:	bit		timed_out		; V = 1: given up, N = 0
 		bne		3$
 		inc		busy_polls+2
 		pha
-		lda		busy_polls+2
+		lda		drive			; drive 1 without a disk has no index pulses: a search would never end
+		beq		5$
+		lda		FDC_STATB
+		and		#0x08
+		beq		6$
+5$:		lda		busy_polls+2
 		cmp		#BUSY_LIMIT
 		bne		4$
-		lda		#TIMEOUT
+6$:		lda		#TIMEOUT
 		sta		timed_out
 		lda		#0x00			; CAN
 		sta		FDC_COMMAND
@@ -489,21 +553,25 @@ clear_buffer_pointer:
 		sta		FDC_COMMAND
 		bra		wait_not_busy
 
-;;; seek_to (private): step until the head is on `cylinder`, settle after a move, wait for the motor.  Clobbers: A, X.
-seek_to:	lda		cylinder
-		cmp		current_cylinder
+;;; seek_to (private): step until the head is on `cylinder`, settle after a move, wait for the motor.  Clobbers: A, X, Y.
+seek_to:	ldx		drive
+		lda		current_cylinder,x
+		bpl		5$
+		jsr		home_head
+5$:		lda		cylinder
+		cmp		current_cylinder,x
 		beq		2$
 		bcc		1$
-		inc		current_cylinder
+		inc		current_cylinder,x
 		lda		#0x18			; step in
 		bra		3$
-1$:		dec		current_cylinder
+1$:		dec		current_cylinder,x
 		lda		#0x10			; step out
 3$:		sta		FDC_COMMAND
 		inc		moved
 		jsr		wait_not_busy
 		bra		seek_to
-2$:		lda		spinup_pending
+2$:		lda		spinup_pending,x
 		bne		spinup_wait
 		lda		moved			; the head stepped: settle before the first sector
 		bne		4$
@@ -517,16 +585,16 @@ settle:		lda		#0
 		jmp		delay_lines
 
 ;;; The first sector after the motor was switched on: the wait is what the frames since then have left of the spin-up, at least
-;;; the settle time. With the interrupts off no frame counts and the wait is the whole time.
+;;; the settle time. With the interrupts off no frame counts and the wait is the whole time. X = drive.
 spinup_wait:	lda		#0
-		sta		spinup_pending
+		sta		spinup_pending,x
 		lda		#.byte0 SPINUP_LINES
 		sta		delay
 		lda		#.byte1 SPINUP_LINES
 		sta		delay+1
 		lda		raster_irq_counter
 		sec
-		sbc		spinup_frame
+		sbc		spinup_frame,x
 		tax					; X = frames since (a wrap after 5 s only waits too long)
 		beq		settle
 1$:		lda		delay			; SETTLE_LINES + a frame or less left: the settle time will do

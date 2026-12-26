@@ -103,7 +103,7 @@ def summary_text_bytes(lst):
 def segment_picker(lst, segs):
     """Several memories may share an address range (the code windows at $2000): a fragment's bytes come from the
     segment of its own memory. Memory by the sections summary (name, start), segment by start address and the
-    memory's used bytes (memories summary)."""
+    memory's used bytes (memories summary), or the bytes of its sections where a segment has exactly as many."""
     mems = {}
     a = lst.index("Memories summary")
     for m in re.finditer(r"^(\S+)\s+([0-9a-f]{8})-([0-9a-f]{8})\s+([0-9a-f]{8})\s+([\d.]+)%", lst[a:], re.M):
@@ -113,8 +113,10 @@ def segment_picker(lst, segs):
     owner = []
     a = lst.index("Sections summary")
     b = lst.index("Placement rules")
-    for m in re.finditer(r"^(\S+)\s+([0-9a-f]{8})-([0-9a-f]{8})\s+[0-9a-f]{8}\s+(\S+)\s", lst[a:b], re.M):
-        owner.append((m.group(1), int(m.group(2), 16), int(m.group(3), 16), m.group(4)))
+    exact = {}                                   # bytes of a memory's sections: the percentage is rounded to 8 bytes of 8 KB
+    for m in re.finditer(r"^(\S+)\s+([0-9a-f]{8})-([0-9a-f]{8})\s+([0-9a-f]{8})\s+(\S+)\s", lst[a:b], re.M):
+        owner.append((m.group(1), int(m.group(2), 16), int(m.group(3), 16), m.group(5)))
+        exact[m.group(5)] = exact.get(m.group(5), 0) + int(m.group(4), 16)
 
     def pick(name, start):
         near = [sg for sg in segs if sg[0] <= start < sg[0] + len(sg[1])]
@@ -123,7 +125,8 @@ def segment_picker(lst, segs):
         mem = next(o[3] for o in owner if o[0] == name and o[1] <= start <= o[2])
         base, last, used = mems[mem]
         same = [sg for sg in near if sg[0] == base]
-        return min(same or near, key=lambda sg: abs(len(sg[1]) - used))
+        best = min(same or near, key=lambda sg: abs(len(sg[1]) - used))
+        return next((sg for sg in same or near if len(sg[1]) == exact.get(mem)), best)
     return pick
 
 

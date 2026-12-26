@@ -20,6 +20,9 @@
  */
 
 #include "ui_strings.h"
+#ifdef C65
+#include "c65/save_disk_config.h"
+#endif
 #include "vm.h"
 #include <stdlib.h>
 #include <string.h>
@@ -41,7 +44,11 @@ void init_strings_en(void)
   ui_strings[UI_STR_RESTART]     = add_string("Are you sure you want to restart? (y/n)");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Disk error.  Press RETURN to try again.");
+#ifdef SAVES_ON_DISK_1
+  ui_strings[UI_STR_SAVE_DISK]      = add_string("Insert disk 1 or a save disk. RETURN/ESC");
+#else
   ui_strings[UI_STR_SAVE_DISK]      = add_string("Please insert a save disk.  RETURN/ESC");
+#endif
   ui_strings[UI_STR_SAVE_PROTECTED] = add_string("Disk is write protected.  RETURN/ESC");
   ui_strings[UI_STR_SAVE_FULL]      = add_string("The disk is full.  RETURN/ESC");
   ui_strings[UI_STR_SAVE_ERROR]     = add_string("Disk error.  RETURN/ESC");
@@ -62,7 +69,11 @@ void init_strings_de(void)
   ui_strings[UI_STR_RESTART]     = add_string("Wollen Sie neu starten? (j/n)");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Diskettenfehler.  Best\x5ctige EINGABE.");
+#ifdef SAVES_ON_DISK_1
+  ui_strings[UI_STR_SAVE_DISK]      = add_string("Disk 1 oder Speicherdisk.  EINGABE/ESC");
+#else
   ui_strings[UI_STR_SAVE_DISK]      = add_string("Speicherdiskette einlegen.  EINGABE/ESC");
+#endif
   ui_strings[UI_STR_SAVE_PROTECTED] = add_string("Diskette schreibgesch\x5b""tzt.  EINGABE/ESC");
   ui_strings[UI_STR_SAVE_FULL]      = add_string("Die Diskette ist voll.  EINGABE/ESC");
   ui_strings[UI_STR_SAVE_ERROR]     = add_string("Diskettenfehler.  EINGABE/ESC");
@@ -83,7 +94,11 @@ void init_strings_es(void)
   ui_strings[UI_STR_RESTART]     = add_string("?Quieres reiniciar? (s/n)");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Error de disco.  Pulsa RETURN.");
+#ifdef SAVES_ON_DISK_1
+  ui_strings[UI_STR_SAVE_DISK]      = add_string("Disco 1 o de partidas.  RETURN/ESC");
+#else
   ui_strings[UI_STR_SAVE_DISK]      = add_string("Inserta un disco de partidas. RETURN/ESC");
+#endif
   ui_strings[UI_STR_SAVE_PROTECTED] = add_string("Disco protegido.  RETURN/ESC");
   ui_strings[UI_STR_SAVE_FULL]      = add_string("Disco sin espacio.  RETURN/ESC");
   ui_strings[UI_STR_SAVE_ERROR]     = add_string("Error de disco.  RETURN/ESC");

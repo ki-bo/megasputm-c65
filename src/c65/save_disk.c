@@ -12,6 +12,8 @@
  * Status of the functions here: 0, STATUS_REFUSED, or the status of a sector that could not be read or written (f011.s).
  * What the player can mend is asked for (ask_for_disk): RETURN tries again, the override key (ESC) gives up and leaves the
  * save screen. The list of games comes first, so the disk is looked at there: is it one for what the player wants?
+ * With two drives the other one is tried before a question. Only save_drive_open changes the drive, so all checks of a disk
+ * and all writes behind them are in one drive.
  */
 
 #include "diskio.h"
@@ -85,6 +87,8 @@ static uint8_t directory_block;                // the block of the entry, or the
 static struct directory_entry *entry;          // the file's, else a free one, else NULL
 static uint8_t entry_found;
 static uint8_t saves_on_disk;                  // find_entry has seen a saved game, of any slot
+static uint8_t drive_changed;                  // two drives: this is the other one, status_before is that of the first
+static uint8_t status_before;
 static uint8_t list_given_up;                  // the player left the list of games: no more questions in it
 
 // zak_disk_name ...: the headers of the game disks
@@ -95,6 +99,8 @@ static void copy_job(uint16_t src, uint8_t src_bank, uint16_t dst, uint8_t dst_b
 static void copy_to_file(uint16_t src, uint8_t src_bank, uint16_t position, uint16_t count);
 static void copy_from_file(uint16_t position, uint8_t *target, uint16_t count);
 static uint8_t disk_is_in(void);
+static uint8_t is_no_save_disk(uint8_t status);
+static uint8_t other_drive_is_next(uint8_t status);
 static uint8_t ask_for_disk(uint8_t status);
 static uint8_t check_save_disk(void);
 static uint8_t read_sector(uint8_t track, uint8_t sector, uint8_t *target);
@@ -148,6 +154,7 @@ uint8_t diskio_file_exists(const char *filename)
   if (list_given_up) {
     return 0;
   }
+  drive_changed = 0;
   while (1) {
     save_drive_open_far(1);
     status = STATUS_NO_DISK;
@@ -160,6 +167,15 @@ uint8_t diskio_file_exists(const char *filename)
         else if (status == 0) {
           status = check_save_disk();
         }
+      }
+    }
+    if (is_first) {
+      uint8_t is_wanted = status == 0;
+      if (!saves_on_disk && SAVE_SCREEN_IS_LOAD) {
+        is_wanted = 0;               // it can be taken, but the games may be in the other drive
+      }
+      if (!is_wanted && other_drive_is_next(status)) {
+        continue;
       }
     }
     if (status == 0 || status == STATUS_REFUSED) {
@@ -188,6 +204,7 @@ uint8_t diskio_open_for_reading(const char *filename, uint8_t file_type)
 {
   uint8_t status;
   read_position = 0;
+  drive_changed = 0;
   while (1) {
     file_size = 0;
     save_drive_open_far(0);
@@ -294,6 +311,7 @@ uint8_t diskio_close_for_writing(const char *filename, uint8_t file_type)
   uint8_t status = STATUS_REFUSED;
   if (file_size != 0 && file_size <= FILE_SIZE_MAX) {
     uint8_t may_replace = 1;
+    drive_changed = 0;
     while (1) {
       status = STATUS_NO_DISK;
       if (disk_is_in()) {
@@ -352,15 +370,48 @@ static uint8_t disk_is_in(void)
   return (FDC_STATUS_B & STATUS_B_DISK_IN) != 0;
 }
 
+static uint8_t is_no_save_disk(uint8_t status)
+{
+  return status == STATUS_OTHER_DISK || (status & STATUS_NO_DISK);
+}
+
+/** @brief 1: with two drives, the disk in the other one is to be tried next; it has not been yet */
+static uint8_t other_drive_is_next(uint8_t status)
+{
+  if (drive_changed) {
+    return 0;
+  }
+  drive_changed = save_drive_change_far();
+  status_before = status;
+  return drive_changed;
+}
+
 /**
-  * @brief Tells the player what is wrong and waits
+  * @brief Tells the player what is wrong and waits; before that the other drive is tried, if this one has no save disk
   *
   * @return 1: try again, with the drive opened anew; 0: the player gave up. The override key is left in input_key_pressed then
   */
 static uint8_t ask_for_disk(uint8_t status)
 {
+  if (is_no_save_disk(status) || status == STATUS_PROTECTED) {
+    if (other_drive_is_next(status)) {
+      return 1;
+    }
+  }
+  if (drive_changed) {
+    if (status_before == 0) {
+      status_before = STATUS_OTHER_DISK;
+      save_drive_change_far();        // a load, and this one has no games either: back to the first, which can be read
+      return 1;
+    }
+    if (is_no_save_disk(status)) {
+      status = status_before;         // what the first one has may say more
+    }
+  }
+  drive_changed = 0;
+
   uint8_t text = UI_STR_SAVE_ERROR;
-  if (status == STATUS_OTHER_DISK || (status & STATUS_NO_DISK)) {
+  if (is_no_save_disk(status)) {
     text = UI_STR_SAVE_DISK;
   }
   else if (status == STATUS_PROTECTED) {

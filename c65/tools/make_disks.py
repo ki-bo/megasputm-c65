@@ -8,10 +8,10 @@ read yet) in disk1/ and disk2/ or all in the folder itself. The tool finds out b
 holds the disk images of the C64 version (*.d64; default: the folder of --data). --data may hold more languages, each in two
 folders with the same ending (disk1_en, disk2_en): --language takes the one whose index is of that language, and stops if there is none.
 --file puts a further file in front on disk 1 (boot program, code banks). OUT is the folder for the images. An empty 1581 disk for
-saved games is written too (any formatted one will do that is not a game disk). Maniac Mansion saves on its game disk too: there is
-always room for all its saved games (check_save_room), and those on a disk that is replaced in OUT go over to the new one. If the
-old one cannot be read, nothing is written without --drop-saves. All that differs between the games is in the
-classes Zak and MM, what differs in their DOS versions in ZakDos and MMDos.
+saved games is written too (any formatted one will do that is not a game disk). The games save on their disk 1 too: there is room for
+ten saved games (check_save_room), and those on a disk that is replaced in OUT go over to the new one. If the old one cannot be read
+or they do not fit, nothing is written without --drop-saves. All that differs between the games is in the classes Zak and MM, what
+differs in their DOS versions in ZakDos, MMDos and MMDosSold.
 
 The LFL files keep their format, but
 - the bytes are plain: the original's ^ 0xff is undone here, the engine copies them by DMA;
@@ -104,10 +104,16 @@ class Zak:
               8, 45, 52, 11, 9, 29, 14, 48,
               10, 40, 54, 31, 41,                                       # Bermuda, the spaceship, Atlantis
               37, 44, 17, 18, 19))
-    # What a version of the game with longer texts may leave off a disk (it is on the other one), the first one first
-    may_leave = ((44,), (44, 37))
-    reserve = 162                               # blocks left free behind the files of each disk (40 KB): the engine grows
-    saves = ()                                  # the files of the saved games that the engine writes to the game disk
+    # What may be left off a disk (it is on the other one), the first one first, if there is too little room: on disk 1 for the saved
+    # games (save_sectors), which a longer engine or longer texts take away, on disk 2 for longer texts
+    may_leave = ((22, 44), (44, 37))
+    reserve = 162                               # blocks left free behind the files of disk 2 (40 KB)
+
+    saves = tuple(b"ZAK.SAV.%d" % slot for slot in range(10))           # the files that the engine writes to disk 1
+    # The largest saved game (vm.c, vm_save_game): what every one has (savegame.c, SAVE_SIZE_FIXED), and all things that can be
+    # picked up, as MM: 4651 bytes in English, 4836 in German. That is 17 sectors, for which there is no room; the engine says when
+    # the disk is full. In play it is 8 to 12, about 10 (5080 bytes): so many there are for each saved game, and for one more.
+    save_fixed, save_sectors = 3700, 10
 
     # Scripts and costumes that are needed where their own LFL is not: they move into the LFL shared_room, which is on both disks.
     # In the order of use: those of the start of the game first.
@@ -163,7 +169,6 @@ class MM:
     disks = ((54, 45, 44, 50, 53, 30, 33, 40, 49, 51,                   # sounds, title, the rest of the Amiga's disk 1
               *range(1, 30), 31, 32, *range(34, 40), 41, 42, 43, 46, 47, 48, 52),)
     may_leave = ((),)
-    reserve = 162
     shared_room, shared = None, ()
 
     # The largest saved game (vm.c, vm_save_game): what every one has (savegame.c, SAVE_SIZE_FIXED), and all things that can be
@@ -227,7 +232,7 @@ class ZakDos(Zak):
 class MMDos(MM):
     """The DOS version. Its sounds have the numbers of the C64 version, but 70, the C64's 52."""
     platform = "DOS"
-    checksums = {0xdd4b: "en", 0xeb57: "en"}    # the second: the copy sold today, without the question at the security door
+    checksums = {0xdd4b: "en"}
     leftovers = {17: 7851}                      # an old copy of sound 50
     empty = {"scripts": (134,), "sounds": (1, 2, 47, 48, 49, 53)}
     added_sounds = {70: 52}
@@ -237,8 +242,14 @@ class MMDos(MM):
         ("scripts", 163, 0x29, "22d420", "6e6e6e")))                    # no question which drive the disk for saved games is in
 
 
+class MMDosSold(MMDos):
+    """The DOS version as it is sold today. Its keypads open with a wrong last number, as the seller changed a byte in script 44."""
+    checksums = {0xeb57: "en"}
+    patches = MMDos.patches + hex_changes((("scripts", 44, 0xb6, "1a4300", "1a4301"),))
+
+
 GAMES = {"zak": Zak, "mm": MM}
-VERSIONS = {Zak: (Zak, ZakDos), MM: (MM, MMDos)}
+VERSIONS = {Zak: (Zak, ZakDos), MM: (MM, MMDos, MMDosSold)}
 
 
 def error(text):
@@ -891,19 +902,24 @@ def move_shared(rooms, index):
 
 
 def leave_reserve(files, game=Zak):
-    """Takes LFL files off a disk (game.may_leave) until game.reserve blocks are free on it. files: per disk [(name, data)]."""
+    """Takes LFL files off a disk (game.may_leave) until there is room enough on it (has_room). files: per disk [(name, data)]."""
     for disk, disk_files in enumerate(files):
         names = [lfl_name(room) for room in game.may_leave[disk]]
-        while True:
-            if blocks_behind(disk_files) >= game.reserve:
-                break
+        while not has_room(disk, disk_files, game):
             on_other = [name for other in files if other is not disk_files for name, data in other]
             leaving = [i for name in names for i, (n, data) in enumerate(disk_files) if n == name and n in on_other]
             if not leaving:
-                print("make_disks: disk %d has less than %d blocks in reserve" % (disk + 1, game.reserve))
-                break
+                break                           # for the saved games check_save_room stops then
             print("make_disks: %s is not on disk %d in this version" % (disk_files[leaving[0]][0].decode(), disk + 1))
             del disk_files[leaving[0]]
+
+
+def has_room(disk, disk_files, game):
+    """Is there room for the saved games on disk 1, the reserve on disk 2?"""
+    behind = blocks_behind(disk_files)
+    if disk != 0:
+        return behind >= game.reserve
+    return behind >= 0 and len(free_sectors(make_d81(disk_files, game.disk_name, game.disk_ids[disk])[0])) >= sectors_for_saves(game)
 
 
 # --- 1581 disks ---------------------------------------------------------------------------------------------------------
@@ -1061,12 +1077,14 @@ def bam_entry(track):
     return block_at(DIRECTORY_TRACK, 1 + (track > 40)) + 16 + 6 * ((track - 1) % 40)
 
 
+def sectors_for_saves(game):
+    """For all saved games and one more, as the engine writes the new file before it frees the old one."""
+    return (len(game.saves) + 1) * game.save_sectors
+
+
 def check_save_room(image, game):
-    """Stops with an error unless all saved games fit on the disk, each of the largest size, and one more, as the engine writes the
-    new file before it frees the old one."""
-    if not game.saves:
-        return
-    wanted, free = (len(game.saves) + 1) * game.save_sectors, len(free_sectors(image))
+    """Stops with an error unless the saved games fit on disk 1, each of save_sectors."""
+    wanted, free = sectors_for_saves(game), len(free_sectors(image))
     if free < wanted:
         error("too little room for the saved games on the game disk: %d sectors free, %d needed" % (free, wanted))
 
@@ -1111,7 +1129,8 @@ def add_saves(image, saves):
         sectors = free_sectors(image)
         blocks = [(track, 2 * sector + half) for track, sector in sectors for half in (0, 1)][:blocks_needed(data)]
         if len(blocks) < blocks_needed(data):
-            error("no room for %s on the new disk" % name.decode())
+            error("no room for the saved game %s of the old disk on the new one, so nothing was written. --drop-saves writes the disks "
+                  "without the old saved games" % name.decode())
         for i, place in enumerate(blocks):
             part = data[i * DATA_PER_BLOCK:(i + 1) * DATA_PER_BLOCK]
             link = bytes(blocks[i + 1]) if i + 1 < len(blocks) else bytes((0, len(part) + 1))
@@ -1204,9 +1223,10 @@ def make_game_disks(files, index):
                 checksums[(track - 1) * 2 + block // BLOCKS_PER_SIDE] = 0
         index.sides[disk] = checksums
     out = []
-    for image, starts, free in images():
+    for disk, (image, starts, free) in enumerate(images()):
         check_unbroken(image)
-        check_save_room(image, game)
+        if disk == 0:
+            check_save_room(image, game)
         out.append((image, free))
     return out
 
@@ -1224,8 +1244,8 @@ def write(path, data):
 
 
 def saves_there(path, game):
-    """The saved games on a game disk that is replaced."""
-    if not game.saves or not os.path.exists(path):
+    """The saved games on the disk 1 that is replaced."""
+    if not os.path.exists(path):
         return []
     try:
         return read_saves(open(path, "rb").read(), game)
@@ -1257,14 +1277,16 @@ def main():
     leave_reserve(files, game)
     for name, disk_files, (image, free) in zip(game.images, files, make_game_disks(files, index)):
         path = os.path.join(args.out, name)
-        saves = [] if args.drop_saves else saves_there(path, game)
+        is_first = name == game.images[0]           # the saved games are there, so it stops before anything is written
+        saves = saves_there(path, game) if is_first and not args.drop_saves else []
         write(path, add_saves(image, saves))
         if saves:
             print("%s: the saved games of the old disk are on the new one: %s" % (name, " ".join(save[0].decode() for save in saves)))
         print("%s: %d blocks free (%d KB), %d behind the last file" % (name, free, free * DATA_PER_BLOCK // 1024, blocks_behind(disk_files)))
-        if game.saves:
-            spare = len(free_sectors(image)) - (len(game.saves) + 1) * game.save_sectors
-            print("%s: room for %d saved games of the largest size, and %d sectors more" % (name, len(game.saves), spare))
+        if is_first:
+            spare = len(free_sectors(image)) - sectors_for_saves(game)
+            size = game.save_sectors * 2 * DATA_PER_BLOCK
+            print("%s: room for %d saved games of %d bytes and one more, and %d sectors" % (name, len(game.saves), size, spare))
     print("index: %d bytes" % len(index.pack()))
     write(os.path.join(args.out, game.save_image), make_save_disk(game))
     print("%s: empty, for saved games" % game.save_image)

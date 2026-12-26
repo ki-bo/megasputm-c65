@@ -184,11 +184,11 @@ map_cs_save:
 
 ;;; void save_drive_open_far(uint8_t keep_sides);   uint8_t save_drive_read_far(uint8_t track, uint8_t sector);
 ;;; void save_drive_close_far(void);   uint8_t save_drive_write_far(uint8_t track, uint8_t sector);
-;;; void save_drive_ask_far(uint8_t text);
+;;; void save_drive_ask_far(uint8_t text);   uint8_t save_drive_change_far(void);
 ;;; c65/save_disk.c calls diskio.c, as above. The result in A is not touched by the map.
 		.public save_drive_open_far, save_drive_close_far, save_drive_read_far, save_drive_write_far
-		.public save_drive_ask_far
-		.extern save_drive_open, save_drive_close, save_drive_read, save_drive_write, save_drive_ask
+		.public save_drive_ask_far, save_drive_change_far
+		.extern save_drive_open, save_drive_close, save_drive_read, save_drive_write, save_drive_ask, save_drive_change
 save_drive_open_far:
 		jsr map_cs_diskio
 		jsr save_drive_open
@@ -208,6 +208,10 @@ save_drive_write_far:
 save_drive_ask_far:
 		jsr map_cs_diskio
 		jsr save_drive_ask
+		jmp map_cs_save
+save_drive_change_far:
+		jsr map_cs_diskio
+		jsr save_drive_change
 		jmp map_cs_save
 #endif
 		.public map_auto_restore_cs

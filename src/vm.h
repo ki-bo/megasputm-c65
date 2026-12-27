@@ -101,13 +101,11 @@ enum {
   VAR_CURRENT_KEY = 39,
   VAR_OVERRIDE_KEY = 40,
   VAR_ACTOR_TALKING = 41,
-  // the scripts' own (Zak)
-  VAR_KEYPAD_KIND = 119,
-  VAR_KEYPAD_CODE = 139         // the four right keys, up to 142
+  // the scripts' own (Maniac Mansion)
+  VAR_KEYPAD_CODE = 63,         // the four right keys, up to 66
+  VAR_KEYPAD_ACTIVE = 69,
+  VAR_KEYPAD_WITH_SYMBOLS = 128
 };
-
-#define ROOM_KEYPAD      52
-#define KEYPAD_KIND_VISA 3
 
 enum {
   OBJ_CLASS_PICKUPABLE  = 0x10,

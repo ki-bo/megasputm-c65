@@ -2488,23 +2488,23 @@ static void update_sentence_line(void)
 }
 
 /**
-  * @brief Is the keypad for the exit visa open?
+  * @brief Is the keypad of the security door open?
   *
-  * Script 15 is the same for all codes of the game. VAR_KEYPAD_KIND is 3 for the visa, whose code stands in
-  * the papers that came with the game; the others are puzzles.
+  * Script 44 is the same for all keypads of the game: it sets VAR_KEYPAD_ACTIVE while it waits for the
+  * four keys. Only script 167, the security door, sets VAR_KEYPAD_WITH_SYMBOLS for it.
   *
   * Code section: code_main
   */
 static uint8_t is_key_code_wanted(void)
 {
-  if (VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) != ROOM_KEYPAD) {
+  if (VAR_DIRECT8(VAR_KEYPAD_ACTIVE) != 1) {
     return 0;
   }
-  return VAR_DIRECT8(VAR_KEYPAD_KIND) == KEYPAD_KIND_VISA;
+  return VAR_DIRECT8(VAR_KEYPAD_WITH_SYMBOLS) == 1;
 }
 
 /**
-  * @brief Shows the right code in the sentence line.
+  * @brief Shows the right code of the security door in the sentence line.
   *
   * In place of the code table that came with the game. The player may still enter another one, with what
   * follows from it. The script has the four keys (0-11) in VAR_KEYPAD_CODE and the variables behind it.

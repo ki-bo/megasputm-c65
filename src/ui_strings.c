@@ -42,6 +42,7 @@ void init_strings_en(void)
   ui_strings[UI_STR_PAUSED]      = add_string("Game paused, press SPACE to continue.");
   ui_strings[UI_STR_SWITCH_DISK] = add_string("Please Insert Disk %d.  Press RETURN");
   ui_strings[UI_STR_RESTART]     = add_string("Are you sure you want to restart? (y/n)");
+  ui_strings[UI_STR_KEY_CODE]    = add_string("Code:");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Disk error.  Press RETURN to try again.");
 #ifdef SAVES_ON_DISK_1
@@ -67,6 +68,7 @@ void init_strings_de(void)
   ui_strings[UI_STR_PAUSED]      = add_string("PAUSE - Zum Spielen Leertaste dr\x5b""cken.");
   ui_strings[UI_STR_SWITCH_DISK] = add_string("Diskette %d einlegen.  Best\x5ctige EINGABE.");
   ui_strings[UI_STR_RESTART]     = add_string("Wollen Sie neu starten? (j/n)");
+  ui_strings[UI_STR_KEY_CODE]    = add_string("Code:");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Diskettenfehler.  Best\x5ctige EINGABE.");
 #ifdef SAVES_ON_DISK_1
@@ -92,6 +94,7 @@ void init_strings_es(void)
   ui_strings[UI_STR_PAUSED]      = add_string("Juego pausado. ESPACIO para continuar");
   ui_strings[UI_STR_SWITCH_DISK] = add_string("Inserta el disco %d y pulsa RETURN.");
   ui_strings[UI_STR_RESTART]     = add_string("?Quieres reiniciar? (s/n)");
+  ui_strings[UI_STR_KEY_CODE]    = add_string("C\xfb""digo:");
 #ifdef C65
   ui_strings[UI_STR_DISK_ERROR]  = add_string("Error de disco.  Pulsa RETURN.");
 #ifdef SAVES_ON_DISK_1

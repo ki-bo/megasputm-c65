@@ -21,6 +21,7 @@
 
 #include "vm.h"
 #include "actor.h"
+#include "charset.h"
 #include "costume.h"
 #include "diskio.h"
 #include "error.h"
@@ -161,6 +162,8 @@ static void update_actors(void);
 static void animate_actors(void);
 static void override_cutscene(void);
 static void update_sentence_line(void);
+static uint8_t is_key_code_wanted(void);
+static void print_key_code(void);
 static void update_sentence_highlighting(void);
 static void add_string_to_sentence(const char *str, uint8_t prepend_space);
 static void update_verb_interface(void);
@@ -2397,12 +2400,58 @@ static void update_sentence_line(void)
 {
   if (!(ui_state & UI_FLAGS_ENABLE_SENTENCE)) {
     gfx_clear_sentence();
+    if (is_key_code_wanted()) {
+      print_key_code();
+    }
     return;
   }
 
   gfx_print_interface_text(0, 18, sentence_text, TEXT_STYLE_SENTENCE);
 
   prev_sentence_highlighted = 0;
+}
+
+/**
+  * @brief Is the keypad for the exit visa open?
+  *
+  * Script 15 is the same for all codes of the game. VAR_KEYPAD_KIND is 3 for the visa, whose code stands in
+  * the papers that came with the game; the others are puzzles.
+  *
+  * Code section: code_main
+  */
+static uint8_t is_key_code_wanted(void)
+{
+  if (VAR_DIRECT8(VAR_REAL_SELECTED_ROOM) != ROOM_KEYPAD) {
+    return 0;
+  }
+  return VAR_DIRECT8(VAR_KEYPAD_KIND) == KEYPAD_KIND_VISA;
+}
+
+/**
+  * @brief Shows the right code in the sentence line.
+  *
+  * In place of the code table that came with the game. The player may still enter another one, with what
+  * follows from it. The script has the four keys (0-11) in VAR_KEYPAD_CODE and the variables behind it.
+  *
+  * Code section: code_main
+  */
+static void print_key_code(void)
+{
+  char keys[8];
+  uint8_t at = 0;
+
+  for (uint8_t i = 0; i < 4; ++i) {
+    uint8_t key = VAR_DIRECT8(VAR_KEYPAD_CODE + i);
+    keys[at] = CHAR_CODE_KEY + key;
+    ++at;
+    keys[at] = ' ';
+    ++at;
+  }
+  keys[7] = 0;
+
+  UNMAP_DS // the string is in the heap
+  gfx_print_interface_text(12, 18, ui_strings[UI_STR_KEY_CODE], TEXT_STYLE_SENTENCE);
+  gfx_print_interface_text(20, 18, keys, TEXT_STYLE_HIGHLIGHTED);
 }
 
 static void update_sentence_highlighting(void)

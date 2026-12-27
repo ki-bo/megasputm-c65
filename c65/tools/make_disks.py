@@ -131,9 +131,7 @@ class MM:
     no_file, leftovers = (), {}
     # Their places lie behind the end of a file or inside another resource. No script uses them.
     empty = {"scripts": (134,), "sounds": (1, 2, 47, 48, 49, 53, 55, 70)}
-    # The security door: any code opens it, as in MEGASPUTM (resource.c). "If the code was wrong (variable 67), go on to the
-    # explosion, else jump to the opening door" becomes a dummy opcode and the jump alone.
-    patches = (("scripts", 167, 0x129, b"\xa8\x43", b"\x6e\x18"),)
+    patches = ()                                # the security door stays as it is: the engine shows its code (vm.c, print_key_code)
     # The Amiga version has one piece of music (58) in place of four of the C64: here the title keeps it, the others get their own again.
     # That is one tune, as 55 (the C64's 55 and 51) and as 70 (its 52), the numbers of the DOS version. The offsets differ in each language.
     replaced = hex_changes((
@@ -237,7 +235,7 @@ class MMDos(MM):
     empty = {"scripts": (134,), "sounds": (1, 2, 47, 48, 49, 53)}
     added_sounds = {70: 52}
     replaced = ()
-    patches = MM.patches + hex_changes((
+    patches = hex_changes((
         ("scripts", 32, 0xc, "2ebfe6fe18f9ff", "2ec3ffff18f1ff"),       # the clock in room 5 ticks each second, as on the Amiga
         ("scripts", 163, 0x29, "22d420", "6e6e6e")))                    # no question which drive the disk for saved games is in
 

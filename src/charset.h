@@ -21,5 +21,7 @@
 
 #pragma once
 
+#define CHAR_CODE_KEY 0x80   // the 12 keys of the keypad with symbols, in the order of their numbers
+
 // code_init functions
 void charset_init(void);

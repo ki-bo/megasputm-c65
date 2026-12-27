@@ -29,6 +29,7 @@ enum {
   UI_STR_PAUSED,
   UI_STR_SWITCH_DISK,
   UI_STR_RESTART,
+  UI_STR_KEY_CODE,
 #ifdef C65
   UI_STR_DISK_ERROR,
   // asked by c65/save_disk.c, with a way out (vm_handle_error_wrong_disk)

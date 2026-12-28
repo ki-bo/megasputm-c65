@@ -251,7 +251,7 @@ static void print_helpscreen_en(void)
   const uint8_t color1 = HELP_GREEN;
   const uint8_t color2 = HELP_PURPLE;
 
-  print_helpscreen_text(16, y, "MEGASPUTM - Graphic Adventure Engine for the C65", color1);
+  print_helpscreen_text(14, y, "MEGASPUTM/C65 - Graphic Adventure Engine for the C65", color1);
   y = 3;
   print_helpscreen_text( 2, y  , "Coding:", color2);
   print_helpscreen_text(16, y++, "Robert Steffens (kibo), Daniel England (M3wP)", color1);
@@ -296,7 +296,7 @@ static void print_helpscreen_de(void)
   const uint8_t color1 = HELP_GREEN;
   const uint8_t color2 = HELP_PURPLE;
 
-  print_helpscreen_text(15, y, "MEGASPUTM - Grafische Adventure-Engine f\x5br den C65", color1);
+  print_helpscreen_text(13, y, "MEGASPUTM/C65 - Grafische Adventure-Engine f\x5br den C65", color1);
   y = 3;
   print_helpscreen_text( 2, y  , "Programmierung:", color2);
   print_helpscreen_text(18, y++, "Robert Steffens (kibo), Daniel England (M3wP)", color1);
@@ -337,7 +337,7 @@ static void print_helpscreen_es(void)
   const uint8_t color1 = HELP_GREEN;
   const uint8_t color2 = HELP_PURPLE;
 
-  print_helpscreen_text(16, y, "MEGASPUTM - Graphic Adventure Engine para el C65", color1);
+  print_helpscreen_text(14, y, "MEGASPUTM/C65 - Graphic Adventure Engine para el C65", color1);
   y = 3;
   print_helpscreen_text( 2, y  , "Programaci\xfbn:", color2);
   print_helpscreen_text(16, y++, "Robert Steffens (kibo), Daniel England (M3wP)", color1);

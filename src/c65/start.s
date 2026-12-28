@@ -8,7 +8,8 @@
 ;;; `$d030` = 0 (no ROM banks), VIC-III NEW mode, display off, REC window on (`$d0a0` = $04, written once here),
 ;;; MAP loaded from `map_regs` (all zero: nothing mapped). Interrupts stay off until the engine's irq_setup_handlers
 ;;; and the VM start (irq.s).
-;;; On a MEGA65, or with a DMA chip other than the F018B, `c65_start` returns to BASIC at once and the stub prints the error.
+;;; On a MEGA65, with a DMA chip other than the F018B, or without a RAM Expansion Card (REC) of 1 MB or more, `c65_start`
+;;; returns to BASIC at once and the stub prints the error.
 ;;; BASIC's screen stays whole up to the end of the frame, then the screen is black (border, background, display off):
 ;;; the runtime copy overwrites BASIC's screen matrix, the REC window takes it away.
 
@@ -23,9 +24,9 @@
 		.byte		0xfe, 0x02, 0x31, 0x32, 0x38, 0x3a, 0x44, 0xb2, 0xc2, 0x28, 0x35, 0x35, 0x30, 0x34, 0x33, 0x29
 		.byte		0x3a, 0xfe, 0x02, 0x30, 0x3a, 0x9e, 0x32, 0x34, 0x30, 0x36, 0x35, 0x2c, 0x44, 0x00
 ;;; Only an error comes back from the SYS (c65_start). The texts in PETSCII, 14 = lower case set.
-line_20:	.word		line_30			; 20 IF PEEK(24064) THEN 60  (boot_error)
+line_20:	.word		line_30			; 20 ON PEEK(24064) GOTO 60,70  (boot_error)
 		.word		20
-		.byte		0x8b, 0xc2, 0x28, 0x32, 0x34, 0x30, 0x36, 0x34, 0x29, 0xa7, 0x36, 0x30, 0x00
+		.byte		0x91, 0xc2, 0x28, 0x32, 0x34, 0x30, 0x36, 0x34, 0x29, 0x89, 0x36, 0x30, 0x2c, 0x37, 0x30, 0x00
 line_30:	.word		line_35			; 30 PRINT "This is the C65 version and needs to run on the C65 core for the MEGA65"
 		.word		30
 		.byte		0x99, 0x22, 0x0e, 0xd4, 0x48, 0x49, 0x53, 0x20, 0x49, 0x53, 0x20, 0x54, 0x48, 0x45, 0x20, 0xc3
@@ -52,17 +53,30 @@ line_50:	.word		line_60			; 50 PRINT "files.mega65.org?id=5175f2a1-b8ed-4706-8d5
 		.byte		0x52, 0x47, 0x3f, 0x49, 0x44, 0x3d, 0x35, 0x31, 0x37, 0x35, 0x46, 0x32, 0x41, 0x31, 0x2d, 0x42
 		.byte		0x38, 0x45, 0x44, 0x2d, 0x34, 0x37, 0x30, 0x36, 0x2d, 0x38, 0x44, 0x35, 0x43, 0x2d, 0x42, 0x44
 		.byte		0x39, 0x36, 0x35, 0x46, 0x39, 0x34, 0x35, 0x30, 0x34, 0x41, 0x22, 0x3a, 0x80, 0x00
-line_60:	.word		basic_end			; 60 PRINT "F018B DMA chip required"
+line_60:	.word		line_70			; 60 PRINT "F018B DMA chip required":END
 		.word		60
 		.byte		0x99, 0x22, 0x0e, 0xc6, 0x30, 0x31, 0x38, 0xc2, 0x20, 0xc4, 0xcd, 0xc1, 0x20, 0x43, 0x48, 0x49
-		.byte		0x50, 0x20, 0x52, 0x45, 0x51, 0x55, 0x49, 0x52, 0x45, 0x44, 0x22, 0x00
+		.byte		0x50, 0x20, 0x52, 0x45, 0x51, 0x55, 0x49, 0x52, 0x45, 0x44, 0x22, 0x3a, 0x80, 0x00
+line_70:	.word		line_75			; 70 PRINT "RAM Expansion Card with 1 MB or more required"
+		.word		70
+		.byte		0x99, 0x22, 0x0e, 0xd2, 0xc1, 0xcd, 0x20, 0xc5, 0x58, 0x50, 0x41, 0x4e, 0x53, 0x49, 0x4f, 0x4e
+		.byte		0x20, 0xc3, 0x41, 0x52, 0x44, 0x20, 0x57, 0x49, 0x54, 0x48, 0x20, 0x31, 0x20, 0xcd, 0xc2, 0x20
+		.byte		0x4f, 0x52, 0x20, 0x4d, 0x4f, 0x52, 0x45, 0x20, 0x52, 0x45, 0x51, 0x55, 0x49, 0x52, 0x45, 0x44
+		.byte		0x22, 0x00
+line_75:	.word		basic_end			; 75 PRINT "C65 core for the MEGA65: set RAM Expansion to 1 MB REC in the Settings menu"
+		.word		75
+		.byte		0x99, 0x22, 0xc3, 0x36, 0x35, 0x20, 0x43, 0x4f, 0x52, 0x45, 0x20, 0x46, 0x4f, 0x52, 0x20, 0x54
+		.byte		0x48, 0x45, 0x20, 0xcd, 0xc5, 0xc7, 0xc1, 0x36, 0x35, 0x3a, 0x20, 0x53, 0x45, 0x54, 0x20, 0xd2
+		.byte		0xc1, 0xcd, 0x20, 0xc5, 0x58, 0x50, 0x41, 0x4e, 0x53, 0x49, 0x4f, 0x4e, 0x20, 0x54, 0x4f, 0x20
+		.byte		0x31, 0x20, 0xcd, 0xc2, 0x20, 0xd2, 0xc5, 0xc3, 0x20, 0x49, 0x4e, 0x20, 0x54, 0x48, 0x45, 0x20
+		.byte		0xd3, 0x45, 0x54, 0x54, 0x49, 0x4e, 0x47, 0x53, 0x20, 0x4d, 0x45, 0x4e, 0x55, 0x22, 0x00
 basic_end:	.word		0
 
 REC_WINDOW:	.equ		0x04			; $d0a0: EXVIC (VIC fetches from the card at $40000), CPUBANK 0
 
 		.section	c65_start, root
 		.public		c65_start
-boot_error:	.byte		0			; 1: wrong DMA chip (line 20 of the stub)
+boot_error:	.byte		0			; 1: wrong DMA chip, 2: no card of 1 MB (line 20 of the stub)
 c65_start:	tay					; $d703 as BASIC read it
 		ldx		#0
 		.byte		0x42, 0x42, 0xad	; the 45GS02 of the MEGA65: ldq cpu_probe, X = 1
@@ -72,12 +86,72 @@ c65_start:	tay					; $d703 as BASIC read it
 		tya					; the idle F018B: bit 1 set, bit 0 clear; the F018 $00, the F018A bit 0 set
 		and		#3
 		cmp		#2
+		beq		check_card
+		lda		#1
+		bra		set_error
+check_card:	lda		#0			; the I/O to $d000, where SYS maps RAM. No EOM: no interrupt until the map of
+		tax					; SYS is back
+		tay
+		taz
+		map
+		ldy		0xd0a0			; the probe of the ROM, but only for the first two 512 KB
+		sta		0xd0a0			; CART off, or the card does not answer
+		sta		0xd702
+		ldx		#.byte1 card_jobs
+		stx		0xd701
+		lda		#.byte0 card_jobs
+		sta		0xd700
+		sty		0xd0a0
+		lda		#0			; the map of SYS with BANK 0 (jmp_far of the ROM): bank 0 from $2000 up
+		ldx		#0xe0
+		tay
+		ldz		#0xf0
+		map
+		eom
+		lda		card_read		; no card: both markers went to one byte of the chip RAM
+		cmp		#CARD_MARK_1
+		bne		no_card
+		lda		card_read+1
+		cmp		#CARD_MARK_2
 		beq		is_c65
-		inc		boot_error
+no_card:	lda		#2
+set_error:	sta		boot_error
 no_start:	lda		#0			; back to BASIC for the text: nothing is changed yet
 		taz
 		rts
 cpu_probe:	.byte		0, 1, 0, 0		; A, X, Y, Z
+
+CARD_MARK_1:	.equ		0x5a
+CARD_MARK_2:	.equ		0xc3
+CARD_BANK_1:	.equ		0x40			; DMA $400000, the first 512 KB of the card
+CARD_BANK_2:	.equ		0x48			; DMA $480000, the second
+card_marks:	.byte		CARD_MARK_1, CARD_MARK_2
+card_read:	.byte		0, 0
+card_saved:	.byte		0, 0
+card_cell:	.byte		0			; its offset is the one used on the card: without a card the jobs hit this byte
+
+;;; One chained F018B list for the probe: keep a byte of each half, write the markers, read them, put the bytes back.
+copy_byte:	.macro		command, source, source_bank, target, target_bank
+		.byte		\command
+		.word		1
+		.word		\source
+		.byte		\source_bank
+		.word		\target
+		.byte		\target_bank
+		.byte		0			; command high, modulo: a plain job
+		.word		0
+		.endm
+COPY:		.equ		0x00
+COPY_CHAIN:	.equ		0x40
+card_jobs:	copy_byte	COPY_CHAIN, card_cell, CARD_BANK_1, card_saved, 0
+		copy_byte	COPY_CHAIN, card_cell, CARD_BANK_2, card_saved+1, 0
+		copy_byte	COPY_CHAIN, card_marks, 0, card_cell, CARD_BANK_1
+		copy_byte	COPY_CHAIN, card_marks+1, 0, card_cell, CARD_BANK_2
+		copy_byte	COPY_CHAIN, card_cell, CARD_BANK_1, card_read, 0
+		copy_byte	COPY_CHAIN, card_cell, CARD_BANK_2, card_read+1, 0
+		copy_byte	COPY_CHAIN, card_saved+1, 0, card_cell, CARD_BANK_2
+		copy_byte	COPY, card_saved, 0, card_cell, CARD_BANK_1
+
 is_c65:		sei
 		cld
 		see					; E = 1: 8-bit stack

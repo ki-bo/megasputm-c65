@@ -38,9 +38,9 @@
                 (section
                         (autoboot_load_address #x1fff)
                         (c65_basic             #x2001)
-                        data_init_table
                         (runtime_copy          #x2200)
                         (section
+                                data_init_table          ; not behind c65_basic: no room there
                                 code_init
                                 cdata_init
                                 data_init

@@ -1,6 +1,6 @@
 # MEGASPUTM/C65 - Graphic Adventure Engine for the C65
 
-MEGASPUTM/C65 is a port of the MEGA65 MEGASPUTM engine for the C65. It is a re-implementation of the SPUTM interpreter for the MEGA65/C65, similar to what you might know from ScummVM. The current engine version was developed and tested to support the original Amiga or PC game files of Zak McKracken (English or German version). It also uses SID sounds from the original C64 version.
+MEGASPUTM/C65 is a port of the MEGA65 MEGASPUTM engine for the C65. It is a re-implementation of the SPUTM interpreter for the MEGA65/C65, similar to what you might know from ScummVM. The current engine version was developed and tested to support the original Amiga or PC game files of Maniac Mansion (English, German or Spanish version). It also uses SID sounds from the original C64 version.
 
 Note that this version runs on a C65 or the C65 core, but _not_ on the MEGA65 core! Get the MEGA65 engine at https://codeberg.org/kibo/megasputm .
 
@@ -11,8 +11,8 @@ Note that this version runs on a C65 or the C65 core, but _not_ on the MEGA65 co
 
 ## Quick Start Steps ##
 - Use the C65 SCUMM Converter to create the game disks from your original disk images
-- Copy the resulting *.d81 files to your SD card (e.g. to /C65/SCUMM)
-- Mount zak1.d81 in the C65 core and type BOOT
+- Copy the resulting mm.d81 file to your SD card (e.g. to /C65/SCUMM)
+- Mount mm.d81 in the C65 core and type BOOT
 
 ## Prerequisites for building from source
 

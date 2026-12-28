@@ -104,7 +104,7 @@ void gfx_helpscreen(void)
       print_helpscreen_en();
       break;
   }
-  print_helpscreen_text(71,  23, "2.1-ZAK", HELP_PURPLE);
+  print_helpscreen_text(72,  23, "1.4-MM", HELP_PURPLE);
 
   help_wait_vblank();
   help_copy(HELP_CELLS, help_colours, help_bank, COLOURS, help_bank_win_b);
@@ -283,7 +283,7 @@ static void print_helpscreen_en(void)
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Mouse     Port 2 - Joystick", color1);
   print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm-c65", color2);
-  print_helpscreen_text(63,  23, "Version", color2);
+  print_helpscreen_text(64,  23, "Version", color2);
 }
 
 // strings of their own: as6502 takes the \x5c in the name that the compiler makes from a literal for an escape
@@ -328,7 +328,7 @@ static void print_helpscreen_de(void)
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Maus     Port 2 - Joystick", color1);
   print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm-c65", color2);
-  print_helpscreen_text(63,  23, "Version", color2);
+  print_helpscreen_text(64,  23, "Version", color2);
 }
 
 static void print_helpscreen_es(void)
@@ -369,5 +369,5 @@ static void print_helpscreen_es(void)
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Rat\xfbn     Port 2 - Joystick", color1);
   print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm-c65", color2);
-  print_helpscreen_text(63,  23, "Version", color2);
+  print_helpscreen_text(64,  23, "Version", color2);
 }

@@ -282,7 +282,7 @@ static void print_helpscreen_en(void)
   print_helpscreen_text(40, y++, "K,L         Lower left/right inventory", color1);
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Mouse     Port 2 - Joystick", color1);
-  print_helpscreen_text( 2,  23, "codeberg.org/kibo/megasputm", color2);
+  print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm-c65", color2);
   print_helpscreen_text(63,  23, "Version", color2);
 }
 
@@ -327,7 +327,7 @@ static void print_helpscreen_de(void)
   print_helpscreen_text(40, y++, "K,L        Inventar unten links/rechts", color1);
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Maus     Port 2 - Joystick", color1);
-  print_helpscreen_text( 2,  23, "codeberg.org/kibo/megasputm", color2);
+  print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm-c65", color2);
   print_helpscreen_text(63,  23, "Version", color2);
 }
 
@@ -368,6 +368,6 @@ static void print_helpscreen_es(void)
   print_helpscreen_text(40, y++, "K,L         Ir Abajo IZQ/DER del inv", color1);
   y += 2;
   print_helpscreen_text(22, y++, "Port 1 - Rat\xfbn     Port 2 - Joystick", color1);
-  print_helpscreen_text( 2,  23, "codeberg.org/kibo/megasputm", color2);
+  print_helpscreen_text( 2,  23, "github.com/ki-bo/megasputm-c65", color2);
   print_helpscreen_text(63,  23, "Version", color2);
 }
